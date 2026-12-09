@@ -57,9 +57,15 @@ export function App() {
   );
 
   const closeOverlay = useCallback(() => {
-    const target = overlay?.returnFocus;
+    if (!overlay) return;
+    const { returnFocus, id } = overlay;
     setOverlay(null);
-    if (target?.isConnected) requestAnimationFrame(() => target.focus());
+    // The opener may have unmounted (the dock hides while the theater is up);
+    // fall back to the card on the ground, so focus never drops to <body>.
+    requestAnimationFrame(() => {
+      const fallback = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+      (returnFocus?.isConnected ? returnFocus : fallback)?.focus();
+    });
   }, [overlay]);
 
   return (

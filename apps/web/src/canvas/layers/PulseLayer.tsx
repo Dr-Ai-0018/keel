@@ -63,7 +63,9 @@ export function PulseLayer({ resolver }: { resolver: RefObject<PulseResolver> })
 
     const fire = (kind: PulseKind, from: Endpoint, to: Endpoint, key: string, bend = 0.16) => {
       const now = performance.now();
-      if ((recent.current.get(key) ?? 0) > now - THROTTLE_MS) return;
+      const last = recent.current.get(key);
+      // performance.now() starts at page load, so "never fired" must not read as t=0.
+      if (last !== undefined && now - last < THROTTLE_MS) return;
       recent.current.set(key, now);
       const started = Date.now();
       const attempt = () => {
