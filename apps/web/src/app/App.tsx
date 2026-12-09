@@ -1,20 +1,75 @@
-import { useEffect } from "react";
-import { society, useSociety } from "../store/society";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactFlowProvider } from "@xyflow/react";
+import { society } from "../store/society";
+import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
+import { TopBar } from "./TopBar";
+import { UiContext, type UiActions, type View } from "./ui";
+
+type Overlay =
+  | { kind: "item"; id: string; returnFocus: HTMLElement | null }
+  | { kind: "agent"; id: string; returnFocus: HTMLElement | null }
+  | { kind: "theater"; id: string; returnFocus: HTMLElement | null }
+  | null;
 
 export function App() {
   useEffect(() => {
     society.start();
     return () => society.stop();
   }, []);
-  const connection = useSociety((s) => s.connection);
-  const items = useSociety((s) => s.items);
-  const lastSeq = useSociety((s) => s.lastSeq);
+
+  const [view, setView] = useState<View>(() => (window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas"));
+  const [overlay, setOverlay] = useState<Overlay>(null);
+  const canvas = useRef<CanvasApi | null>(null);
+  const secretaryAnchor = useRef<HTMLElement | null>(null);
+  const onCanvasReady = useCallback((api: CanvasApi | null) => {
+    canvas.current = api;
+  }, []);
+
+  const ui = useMemo<UiActions>(
+    () => ({
+      view,
+      setView,
+      openItem(id, opts) {
+        canvas.current?.flyTo(id);
+        setOverlay({ kind: "item", id, returnFocus: opts?.returnFocus ?? null });
+      },
+      openAgent(id, opts) {
+        setOverlay({ kind: "agent", id, returnFocus: opts?.returnFocus ?? null });
+      },
+      openTheater(id, opts) {
+        canvas.current?.flyTo(id, { zoom: 1.05, offsetY: 150 });
+        setOverlay({ kind: "theater", id, returnFocus: opts?.returnFocus ?? null });
+      },
+      focusItem(id) {
+        canvas.current?.flyTo(id);
+      },
+      secretaryAnchor,
+    }),
+    [view],
+  );
+
+  const closeOverlay = useCallback(() => {
+    setOverlay((current) => {
+      current?.returnFocus?.focus?.();
+      return null;
+    });
+  }, []);
+  void closeOverlay;
 
   return (
-    <main className="grid h-full place-items-center text-ink-2">
-      <p>
-        {connection} · {items.size} 张卡片 · seq {lastSeq}
-      </p>
-    </main>
+    <UiContext.Provider value={ui}>
+      <ReactFlowProvider>
+        <div className="flex h-full flex-col">
+          <TopBar canvas={canvas} />
+          <main className="relative min-h-0 flex-1">
+            {view === "canvas" ? (
+              <SocietyCanvas onReady={onCanvasReady} onOpenItem={(id, returnFocus) => ui.openItem(id, { returnFocus })} />
+            ) : (
+              <div className="p-6 text-ink-2">列表视图（M5e）</div>
+            )}
+          </main>
+        </div>
+      </ReactFlowProvider>
+    </UiContext.Provider>
   );
 }

@@ -132,7 +132,12 @@
   min-height: 0;
 }
 .react-flow__attribution {
-  display: none;
+  background: transparent;
+  font-size: 10px;
+  opacity: 0.55;
+}
+.react-flow__attribution a {
+  color: var(--color-ink-3);
 }
 
 @keyframes keel-beacon {
