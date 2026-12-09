@@ -129,6 +129,25 @@ export class SecretaryService {
     return rows.map(rowToBriefing);
   }
 
+  /** Human marks a non-divergence briefing (blocked / highlight) as seen. Divergences close via sovereign decisions. */
+  acknowledgeBriefing(briefingId: string, actor = "human-owner", note = ""): SecretaryBriefing {
+    const row = this.db.prepare(`SELECT * FROM briefings WHERE id = ?`).get(briefingId) as
+      | Record<string, unknown>
+      | undefined;
+    if (!row) {
+      throw new Error(`Briefing not found: ${briefingId}`);
+    }
+    const briefing = rowToBriefing(row);
+    if (briefing.triggerKind === "divergence.opened") {
+      throw new Error("Divergence briefings are closed by a sovereign decision, not by acknowledgement.");
+    }
+    if (briefing.status === "open") {
+      this.db.prepare(`UPDATE briefings SET status = 'handled' WHERE id = ?`).run(briefingId);
+      this.board.appendEvent(actor, "briefing.handled", { briefingId, note }, briefing.refItemId);
+    }
+    return { ...briefing, status: "handled" };
+  }
+
   applySovereignDecision(input: SovereignDecisionInput): {
     divergence: BoardItem<DivergencePayload>;
     experimentTask: BoardItem | null;
@@ -149,6 +168,7 @@ export class SecretaryService {
         author: actor,
         payload: {
           sourceDivergenceId: existing.id,
+          links: { derivedFrom: [existing.id] },
           preservedOpposition: existing.payload.options,
           sovereignOverride: true,
         },

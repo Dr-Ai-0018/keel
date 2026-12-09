@@ -149,6 +149,18 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      const ackMatch = pathname.match(/^\/api\/briefings\/([^/]+)\/ack$/);
+      if (method === "POST" && ackMatch) {
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const briefing = kernel.secretary.acknowledgeBriefing(
+          decodeURIComponent(ackMatch[1] ?? ""),
+          String(body.actor ?? "human-owner"),
+          String(body.note ?? ""),
+        );
+        sendJson(res, 200, { briefing });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/sovereign/decide") {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const result = kernel.secretary.applySovereignDecision(body as unknown as SovereignDecisionInput);

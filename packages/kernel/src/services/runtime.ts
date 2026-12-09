@@ -126,7 +126,17 @@ export class RuntimeService {
     this.board.appendEvent(
       agentId,
       "run.started",
-      { runId, sliceId: options.sliceId ?? null, resumeSessionId: options.resumeSessionId ?? null },
+      {
+        runId,
+        sliceId: options.sliceId ?? null,
+        resumeSessionId: options.resumeSessionId ?? null,
+        reads: {
+          intentId: packet.intent?.id ?? null,
+          sliceId: packet.slice?.id ?? null,
+          divergenceIds: packet.relatedDivergences.map((item) => item.id),
+          inboxSeqs: packet.inbox.map((event) => event.seq),
+        },
+      },
       options.sliceId ?? null,
     );
 

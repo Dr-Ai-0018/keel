@@ -25,6 +25,7 @@ export type LedgerEventKind =
   | "mail.sent"
   | "proposal.submitted"
   | "briefing.created"
+  | "briefing.handled"
   | "sovereign.decided"
   | "run.started"
   | "run.output"
@@ -45,6 +46,33 @@ export interface BoardItem<TPayload extends Record<string, unknown> = Record<str
   payload: TPayload;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * Optional relation convention stored inside `BoardItem.payload.links`.
+ * The blackboard keeps payload free-form; visual clients draw arrows from these ids.
+ */
+export interface BoardItemLinks {
+  derivedFrom?: string[];
+}
+
+export function readItemLinks(item: Pick<BoardItem, "payload">): BoardItemLinks {
+  const raw = item.payload.links;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return {};
+  }
+  const derivedFrom = (raw as Record<string, unknown>).derivedFrom;
+  return Array.isArray(derivedFrom)
+    ? { derivedFrom: derivedFrom.filter((id): id is string => typeof id === "string") }
+    : {};
+}
+
+/** What an agent's context packet contained when a run started (`run.started` payload.reads). */
+export interface RunReads {
+  intentId: string | null;
+  sliceId: string | null;
+  divergenceIds: string[];
+  inboxSeqs: number[];
 }
 
 export interface LedgerEvent<TPayload extends Record<string, unknown> = Record<string, unknown>> {
