@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
+import { AnimatePresence } from "motion/react";
+import { Toaster } from "sonner";
+import { SecretaryDock } from "../secretary/SecretaryDock";
+import { DecisionTheater } from "../sovereign/DecisionTheater";
+import { AgentPanel } from "../agents/AgentPanel";
+import { ItemDrawer } from "../items/ItemDrawer";
 import { society } from "../store/society";
 import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
 import { TopBar } from "./TopBar";
@@ -49,12 +55,10 @@ export function App() {
   );
 
   const closeOverlay = useCallback(() => {
-    setOverlay((current) => {
-      current?.returnFocus?.focus?.();
-      return null;
-    });
-  }, []);
-  void closeOverlay;
+    const target = overlay?.returnFocus;
+    setOverlay(null);
+    if (target?.isConnected) requestAnimationFrame(() => target.focus());
+  }, [overlay]);
 
   return (
     <UiContext.Provider value={ui}>
@@ -67,8 +71,17 @@ export function App() {
             ) : (
               <div className="p-6 text-ink-2">列表视图（M5e）</div>
             )}
+            {overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
+            <AnimatePresence>
+              {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}
+              {overlay?.kind === "agent" && <AgentPanel key={`agent:${overlay.id}`} agentId={overlay.id} onClose={closeOverlay} />}
+              {overlay?.kind === "theater" && (
+                <DecisionTheater key={`theater:${overlay.id}`} divergenceId={overlay.id} onClose={closeOverlay} />
+              )}
+            </AnimatePresence>
           </main>
         </div>
+        <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>
     </UiContext.Provider>
   );

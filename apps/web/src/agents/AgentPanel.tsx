@@ -1,0 +1,155 @@
+import { useId, useMemo, useState } from "react";
+import { toast } from "sonner";
+import { api } from "../lib/api";
+import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
+import { useSociety } from "../store/society";
+import { useUi } from "../app/ui";
+import { Field, Sheet } from "../ui/Sheet";
+
+/** Bypass the secretary: see what a member is doing and call on it directly. */
+export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void }) {
+  const ui = useUi();
+  const agents = useSociety((s) => s.agents);
+  const items = useSociety((s) => s.items);
+  const events = useSociety((s) => s.events);
+  const running = useSociety((s) => s.running);
+  const agent = agents.find((a) => a.id === agentId);
+  const promptId = useId();
+  const [prompt, setPrompt] = useState("");
+  const [withSlice, setWithSlice] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  const slice = useMemo(
+    () => [...items.values()].find((item) => item.owner === agentId && item.status === "active"),
+    [items, agentId],
+  );
+  const recent = useMemo(
+    () =>
+      events
+        .filter((event) => event.actor === agentId && event.kind !== "run.output")
+        .slice(-8)
+        .reverse(),
+    [events, agentId],
+  );
+
+  if (!agent) return null;
+  const run = running[agentId];
+  const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
+
+  const send = async () => {
+    if (!prompt.trim()) {
+      setError("先写下你想让它做什么");
+      return;
+    }
+    setError(null);
+    setSending(true);
+    const text = prompt.trim();
+    setPrompt("");
+    toast(`已直接点名 ${name}`, { description: "运行结果会出现在共享背景里" });
+    try {
+      const result = await api.invoke(agent.id, text, withSlice ? slice?.id : undefined);
+      if (result.ok) toast.success(`${name} 回应了`, { description: result.output.slice(0, 140) });
+      else toast.error(`${name} 运行失败`, { description: result.error });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "点名失败");
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return (
+    <Sheet
+      side="left"
+      onClose={onClose}
+      width={360}
+      eyebrow={
+        <>
+          <span className="grid size-5 place-items-center rounded-full border border-line-strong text-[10px] font-semibold text-ink">
+            {agentInitials(agent)}
+          </span>
+          成员 · {agent.adapter}
+        </>
+      }
+      title={name}
+      footer={
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            void send();
+          }}
+        >
+          <label htmlFor={promptId} className="text-[12.5px] font-medium">
+            直接对话，不经过秘书
+          </label>
+          <textarea
+            id={promptId}
+            rows={3}
+            value={prompt}
+            onChange={(event) => {
+              setPrompt(event.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void send();
+            }}
+            aria-invalid={Boolean(error)}
+            placeholder="这个调度为什么要设跳数上限？"
+            className="field mt-1.5 resize-none"
+          />
+          {error && <p className="mt-1 text-[12.5px] text-danger">{error}</p>}
+          <div className="mt-2 flex items-center gap-2">
+            {slice && (
+              <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+                <input type="checkbox" checked={withSlice} onChange={(event) => setWithSlice(event.target.checked)} />
+                带上「{slice.title}」
+              </label>
+            )}
+            <button type="submit" className="btn btn-primary ml-auto" disabled={sending}>
+              {sending ? "运行中…" : "点名"}
+            </button>
+          </div>
+          <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">会立即运行这名成员；接入真实 CLI 时会消耗对应额度。</p>
+        </form>
+      }
+    >
+      <dl>
+        <Field label="状态">
+          {run ? <span className="text-write">运行中 · 始于 {relativeTime(run.startedAt)}</span> : agent.status === "error" ? <span className="text-danger">上次运行出错</span> : "空闲"}
+        </Field>
+        <Field label="持有">
+          {slice ? (
+            <button type="button" className="text-left underline decoration-line-strong underline-offset-2 hover:decoration-ink" onClick={() => ui.focusItem(slice.id)}>
+              {slice.title} · {OWNER_STATE_LABEL[slice.ownerState]}
+            </button>
+          ) : (
+            <span className="text-ink-3">无，在休息区</span>
+          )}
+        </Field>
+        <Field label="能力">
+          <span className="flex flex-wrap gap-1">
+            {agent.capabilities.map((cap) => (
+              <span key={cap} className="rounded bg-ink/[0.06] px-1.5 text-[12px] text-ink-2">
+                {cap}
+              </span>
+            ))}
+          </span>
+        </Field>
+      </dl>
+
+      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">最近动向</h3>
+      {recent.length === 0 ? (
+        <p className="text-[13px] text-ink-3">最近还没有动作。</p>
+      ) : (
+        <ol className="space-y-1.5">
+          {recent.map((event) => (
+            <li key={event.seq} className="text-[13px] leading-snug">
+              <span className="text-ink">{describeEvent(event, items, agents)}</span>
+              <span className="ml-1.5 text-[11.5px] text-ink-3">{relativeTime(event.at)}</span>
+            </li>
+          ))}
+        </ol>
+      )}
+    </Sheet>
+  );
+}
