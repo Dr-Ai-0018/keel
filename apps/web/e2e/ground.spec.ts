@@ -1,0 +1,67 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const pulses = (page: Page) => page.locator('svg[aria-hidden="true"] > g');
+
+async function writeArtifact(request: import("@playwright/test").APIRequestContext, title: string) {
+  const res = await request.post("/api/board/items", {
+    data: { zone: "artifacts", kind: "report", title, summary: "冒烟写入", author: "codex-member" },
+  });
+  expect(res.ok()).toBe(true);
+}
+
+async function waitLive(page: Page) {
+  await expect(page.getByRole("status")).toHaveText(/实时/, { timeout: 15_000 });
+}
+
+test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {
+  await page.goto("/");
+  await waitLive(page);
+  await writeArtifact(request, `写入脉冲 ${Date.now()}`);
+  await expect(pulses(page).locator("circle").first()).toBeAttached({ timeout: 5_000 });
+});
+
+test("reduced motion keeps the path but drops the travelling dot", async ({ page, request }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  await writeArtifact(request, `静态脉冲 ${Date.now()}`);
+  await expect(pulses(page).locator("path").first()).toBeAttached({ timeout: 5_000 });
+  await expect(pulses(page).locator("circle")).toHaveCount(0);
+});
+
+test("after a dropped stream the ground catches up on what it missed", async ({ page, request }) => {
+  // Keep handles on the page's EventSources so the test can sever one mid-session.
+  await page.addInitScript(() => {
+    const Native = window.EventSource;
+    const live: EventSource[] = [];
+    (window as unknown as { __keelStreams: EventSource[] }).__keelStreams = live;
+    window.EventSource = class extends Native {
+      constructor(url: string | URL, init?: EventSourceInit) {
+        super(url, init);
+        live.push(this);
+      }
+    } as typeof EventSource;
+  });
+  await page.goto("/");
+  await waitLive(page);
+
+  // Refuse new streams, then drop the open one the way a network blip would.
+  await page.route("**/api/events/stream**", (route) => route.abort());
+  await page.evaluate(() => {
+    for (const es of (window as unknown as { __keelStreams: EventSource[] }).__keelStreams) {
+      es.close();
+      es.onerror?.(new Event("error"));
+    }
+  });
+  await expect(page.getByRole("status")).toHaveText(/重连中|内核离线/, { timeout: 5_000 });
+
+  const title = `断线期间写入 ${Date.now()}`;
+  await writeArtifact(request, title);
+
+  await page.unroute("**/api/events/stream**");
+  await waitLive(page);
+  const card = page.getByRole("group", { name: new RegExp(title) });
+  await expect(card).toBeAttached({ timeout: 15_000 });
+  // Caught up exactly once: no duplicate card from replay + live overlap.
+  await expect(card).toHaveCount(1);
+});
