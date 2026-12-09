@@ -210,6 +210,19 @@ export class SocietyStore {
     if (this.catchingUp) return;
     this.catchingUp = true;
     try {
+      if (refreshSnapshots && this.state.lastSeq > 0) {
+        // Same ledger? The event we last saw must still be there with the same id.
+        const known = this.state.events.at(-1);
+        const [probe] = await api.events(this.state.lastSeq - 1, 1);
+        if (!probe || (known && probe.id !== known.id)) {
+          this.catchingUp = false;
+          this.bootstrapped = false;
+          this.pending = [];
+          this.set({ lastSeq: 0, events: [], running: {} });
+          await this.bootstrap();
+          return;
+        }
+      }
       for (;;) {
         const page = await api.events(this.state.lastSeq, 500);
         if (page.length > 0) this.apply(page, true);
