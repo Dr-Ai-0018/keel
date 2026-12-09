@@ -1,0 +1,30 @@
+import { createContext, useContext } from "react";
+
+export type View = "canvas" | "list";
+
+export interface UiActions {
+  view: View;
+  setView(view: View): void;
+  /** Open the reading drawer for a board item (and fly to it on the canvas). */
+  openItem(itemId: string, opts?: { returnFocus?: HTMLElement | null }): void;
+  /** Open the member panel: bypass the secretary and talk to an agent directly. */
+  openAgent(agentId: string, opts?: { returnFocus?: HTMLElement | null }): void;
+  /** Fly to a divergence and dock the decision theater under it. */
+  openTheater(divergenceId: string, opts?: { returnFocus?: HTMLElement | null }): void;
+  /** Move the camera to an item without opening anything. */
+  focusItem(itemId: string): void;
+  /** The secretary dock element, used as the far end of attention pulses. */
+  secretaryAnchor: React.RefObject<HTMLElement | null>;
+}
+
+export const UiContext = createContext<UiActions | null>(null);
+
+export function useUi(): UiActions {
+  const ui = useContext(UiContext);
+  if (!ui) throw new Error("useUi must be used inside <UiContext>");
+  return ui;
+}
+
+export function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}

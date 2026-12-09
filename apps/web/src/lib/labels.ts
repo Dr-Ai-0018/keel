@@ -1,0 +1,147 @@
+import type { AgentDescriptor, BoardItem, LedgerEvent, LedgerEventKind, OwnerState } from "@keel/shared";
+
+export const HUMAN_ID = "human-owner";
+export const SECRETARY_ID = "tianqing-secretary";
+
+/** Every ledger kind the kernel can stream; EventSource needs one listener per named event. */
+export const LEDGER_KINDS = [
+  "intent.set",
+  "item.created",
+  "item.amended",
+  "item.superseded",
+  "owner.claimed",
+  "owner.released",
+  "divergence.opened",
+  "divergence.resolved",
+  "task.blocked",
+  "highlight.flagged",
+  "mail.sent",
+  "proposal.submitted",
+  "briefing.created",
+  "briefing.handled",
+  "sovereign.decided",
+  "run.started",
+  "run.output",
+  "run.finished",
+] as const satisfies readonly LedgerEventKind[];
+
+const INITIALS: Record<string, string> = {
+  "codex-member": "Cx",
+  "claude-member": "Cl",
+  "agy-member": "Ag",
+  "grok-member": "Gr",
+  "dsh-member": "DS",
+  "pi-member": "Pi",
+  [SECRETARY_ID]: "秘",
+};
+
+const SHORT_NAMES: Record<string, string> = {
+  "codex-member": "Codex",
+  "claude-member": "Claude",
+  "agy-member": "Agy",
+  "grok-member": "Grok",
+  "dsh-member": "DeepSeek",
+  "pi-member": "Pi",
+  [SECRETARY_ID]: "天晴小秘书",
+  [HUMAN_ID]: "你",
+  "keel-dispatcher": "调度器",
+};
+
+export function agentInitials(agent: Pick<AgentDescriptor, "id" | "name">): string {
+  return INITIALS[agent.id] ?? agent.name.slice(0, 2);
+}
+
+export function actorName(actorId: string | null | undefined, agents?: AgentDescriptor[]): string {
+  if (!actorId) return "未知";
+  if (SHORT_NAMES[actorId]) return SHORT_NAMES[actorId]!;
+  return agents?.find((agent) => agent.id === actorId)?.name ?? actorId;
+}
+
+export type ZoneKey = "intent" | "tasks" | "divergences" | "artifacts" | "ideas" | "proposals";
+
+export const ZONE_META: Record<ZoneKey, { label: string; noun: string }> = {
+  intent: { label: "原始构想", noun: "构想" },
+  tasks: { label: "任务", noun: "任务" },
+  divergences: { label: "分歧", noun: "分歧" },
+  artifacts: { label: "产出", noun: "产出" },
+  ideas: { label: "灵感 · 假设", noun: "灵感" },
+  proposals: { label: "提案 · 社会成长", noun: "提案" },
+};
+
+export function zoneOf(item: Pick<BoardItem, "zone">): ZoneKey {
+  return (item.zone in ZONE_META ? item.zone : "tasks") as ZoneKey;
+}
+
+export const OWNER_STATE_LABEL: Record<OwnerState, string> = {
+  idle: "无人认领",
+  editing: "编辑中",
+  waiting: "等待中",
+  reviewing: "审阅中",
+  done: "已完成",
+};
+
+export function itemTitle(items: Map<string, BoardItem>, id: string | null | undefined): string {
+  if (!id) return "";
+  return items.get(id)?.title ?? "某张卡片";
+}
+
+/** One-line human description of a ledger event, used by the timeline and list view. */
+export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>, agents: AgentDescriptor[]): string {
+  const who = actorName(event.actor, agents);
+  const p = event.payload;
+  const title = itemTitle(items, event.refId) || String(p.title ?? "");
+  switch (event.kind) {
+    case "intent.set":
+      return `${who}更新了原始构想「${String(p.title ?? "")}」`;
+    case "item.created":
+      return `${who}在${ZONE_META[(p.zone as ZoneKey) ?? "tasks"]?.noun ?? "黑板"}区写下「${String(p.title ?? title)}」`;
+    case "proposal.submitted":
+      return `${who}提交了提案「${String(p.title ?? title)}」`;
+    case "item.amended":
+      return `${who}修订了「${title}」`;
+    case "item.superseded":
+      return `「${title}」被新版本替代`;
+    case "owner.claimed":
+      return `${who}认领了「${title}」`;
+    case "owner.released":
+      return `${who}放下了「${title}」`;
+    case "divergence.opened":
+      return `${who}发起分歧「${String(p.topic ?? title)}」`;
+    case "divergence.resolved":
+      return `分歧「${title}」已了结`;
+    case "task.blocked":
+      return `「${title}」受阻：${String(p.reason ?? "")}`;
+    case "highlight.flagged":
+      return `${who}标记了值得一看的发现「${title}」`;
+    case "mail.sent":
+      return `${who} → ${actorName(String(p.to ?? ""), agents)}：${String(p.subject ?? "")}`;
+    case "briefing.created":
+      return `秘书整理了简报：${String(p.headline ?? "")}`;
+    case "briefing.handled":
+      return `${who}已阅一条简报`;
+    case "sovereign.decided":
+      return `${who}行使主权：${SOVEREIGN_LABEL[String(p.action) as keyof typeof SOVEREIGN_LABEL] ?? String(p.action)}`;
+    case "run.started":
+      return `${who}开始运行${title ? `，处理「${title}」` : ""}`;
+    case "run.output":
+      return `${who}输出了一段内容`;
+    case "run.finished":
+      return p.ok === false ? `${who}运行失败：${String(p.error ?? "")}` : `${who}完成一次运行`;
+    default:
+      return `${who} · ${event.kind}`;
+  }
+}
+
+export const SOVEREIGN_LABEL = {
+  adopt: "采纳方案",
+  debate: "继续辩论",
+  override_experiment: "坚持做实验",
+} as const;
+
+export function relativeTime(iso: string, now = Date.now()): string {
+  const diff = Math.max(0, now - new Date(iso).getTime());
+  if (diff < 45_000) return "刚刚";
+  if (diff < 3_600_000) return `${Math.round(diff / 60_000)} 分钟前`;
+  if (diff < 86_400_000) return `${Math.round(diff / 3_600_000)} 小时前`;
+  return new Date(iso).toLocaleDateString("zh-CN");
+}

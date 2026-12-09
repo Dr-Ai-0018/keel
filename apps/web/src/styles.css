@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@import "@xyflow/react/dist/base.css";
+
+/*
+ * Visual thesis: a quiet shared ground. Activity appears as pulses along real
+ * relations; strong color is reserved for the human anchor and for attention.
+ */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", ui-sans-serif, "PingFang SC", "Microsoft YaHei UI", "Noto Sans SC", sans-serif;
+  --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+
+  --color-canvas: #f3f2ee;
+  --color-canvas-dot: #d9d6ce;
+  --color-surface: #ffffff;
+  --color-surface-muted: #f8f7f4;
+  --color-ink: #1d1c1a;
+  --color-ink-2: #55524c;
+  --color-ink-3: #7c7870;
+  --color-line: #e3e0d8;
+  --color-line-strong: #c9c5bb;
+
+  --color-intent: #4338ca;
+  --color-intent-soft: #eef0fd;
+  --color-read: #2563eb;
+  --color-write: #0d8a63;
+  --color-write-soft: #e6f4ee;
+  --color-mail: #7c3aed;
+  --color-attention: #b45309;
+  --color-attention-soft: #fdf3e3;
+  --color-attention-line: #f0b766;
+  --color-decision: #3f6b12;
+  --color-decision-soft: #eef5e3;
+  --color-danger: #b91c1c;
+  --color-danger-soft: #fdecec;
+
+  --radius-card: 10px;
+  --radius-control: 8px;
+
+  --shadow-float: 0 1px 2px rgb(29 28 26 / 0.06), 0 6px 20px rgb(29 28 26 / 0.08);
+  --shadow-card: 0 1px 2px rgb(29 28 26 / 0.05);
+
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+  body {
+    @apply bg-canvas text-ink font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: "tnum" 0;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-intent);
+    outline-offset: 2px;
+  }
+  button {
+    cursor: pointer;
+  }
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-[13px] font-medium text-ink transition-colors duration-150;
+    min-height: 32px;
+  }
+  .btn:hover {
+    @apply bg-surface-muted border-ink-3;
+  }
+  .btn-primary {
+    @apply border-transparent bg-ink text-white;
+  }
+  .btn-primary:hover {
+    @apply bg-ink-2 border-transparent;
+  }
+  .btn-ghost {
+    @apply border-transparent bg-transparent;
+  }
+  .btn-ghost:hover {
+    @apply bg-ink/5 border-transparent;
+  }
+  .icon-btn {
+    @apply inline-flex size-8 items-center justify-center rounded-[var(--radius-control)] text-ink-2 transition-colors duration-150;
+  }
+  .icon-btn:hover {
+    @apply bg-ink/5 text-ink;
+  }
+  .field {
+    @apply w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 py-2 text-[13px] text-ink placeholder:text-ink-3;
+  }
+  .field:focus-visible {
+    outline-offset: 0;
+  }
+  .panel {
+    @apply rounded-[12px] border border-line bg-surface;
+    box-shadow: var(--shadow-float);
+  }
+  .eyebrow {
+    @apply text-[12px] text-ink-3;
+  }
+}
+
+/* React Flow surface tuning */
+.react-flow {
+  --xy-background-color: var(--color-canvas);
+  --xy-edge-stroke: var(--color-line-strong);
+  --xy-edge-stroke-width: 1.25;
+}
+.react-flow__node {
+  cursor: grab;
+}
+.react-flow__node.dragging {
+  cursor: grabbing;
+}
+.react-flow__node:focus-visible {
+  outline: none;
+}
+.react-flow__node:focus-visible > .keel-node {
+  outline: 2px solid var(--color-intent);
+  outline-offset: 3px;
+}
+.react-flow__handle {
+  opacity: 0;
+  pointer-events: none;
+  width: 6px;
+  height: 6px;
+  min-width: 0;
+  min-height: 0;
+}
+.react-flow__attribution {
+  display: none;
+}
+
+@keyframes keel-beacon {
+  0% {
+    transform: scale(1);
+    opacity: 0.55;
+  }
+  100% {
+    transform: scale(1.12);
+    opacity: 0;
+  }
+}
+.keel-beacon {
+  animation: keel-beacon 1.8s var(--ease-out-soft) infinite;
+}
+@keyframes keel-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.keel-breathe {
+  animation: keel-breathe 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .keel-beacon {
+    animation: none;
+    opacity: 0.5;
+    transform: scale(1.04);
+  }
+  .keel-breathe {
+    animation: none;
+  }
+}

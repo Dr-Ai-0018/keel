@@ -46,3 +46,7 @@ data/
 *.sqlite
 *.sqlite-wal
 *.sqlite-shm
+
+# Playwright
+test-results/
+playwright-report/
