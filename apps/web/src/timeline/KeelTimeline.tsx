@@ -1,0 +1,113 @@
+import { useMemo, useState } from "react";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import type { LedgerEvent } from "@keel/shared";
+import { describeEvent } from "../lib/labels";
+import { useSociety } from "../store/society";
+import { useUi } from "../app/ui";
+
+const FILTERS = [
+  { key: "all", label: "全部", kinds: null },
+  { key: "work", label: "写入与认领", kinds: ["item.created", "item.amended", "owner.claimed", "owner.released", "proposal.submitted"] },
+  { key: "talk", label: "邮件", kinds: ["mail.sent"] },
+  { key: "decide", label: "分歧与决定", kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged"] },
+  { key: "runs", label: "运行", kinds: ["run.started", "run.finished"] },
+] as const;
+
+const DOT: Partial<Record<LedgerEvent["kind"], string>> = {
+  "item.created": "bg-write",
+  "item.amended": "bg-write",
+  "proposal.submitted": "bg-write",
+  "mail.sent": "bg-mail",
+  "run.started": "bg-read",
+  "divergence.opened": "bg-attention",
+  "highlight.flagged": "bg-attention",
+  "task.blocked": "bg-danger",
+  "sovereign.decided": "bg-decision",
+  "divergence.resolved": "bg-decision",
+  "intent.set": "bg-intent",
+};
+
+function time(iso: string): string {
+  return new Date(iso).toLocaleTimeString("zh-CN", { hour12: false });
+}
+
+/** The keel: the append-only ledger, newest first. Nothing here is ever rewritten. */
+export function KeelTimeline() {
+  const ui = useUi();
+  const events = useSociety((s) => s.events);
+  const items = useSociety((s) => s.items);
+  const agents = useSociety((s) => s.agents);
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+
+  const visible = useMemo(() => {
+    const kinds = FILTERS.find((f) => f.key === filter)?.kinds as readonly string[] | null;
+    return events
+      .filter((event) => event.kind !== "run.output" && (!kinds || kinds.includes(event.kind)))
+      .slice(-120)
+      .reverse();
+  }, [events, filter]);
+  const latest = visible[0];
+
+  return (
+    <section aria-label="龙骨账本" className="shrink-0 border-t border-line bg-surface">
+      <div className="flex h-10 items-center gap-3 px-4">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="keel-ledger"
+          onClick={() => setOpen((v) => !v)}
+          className="flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-2 hover:text-ink"
+        >
+          {open ? <ChevronDown size={15} strokeWidth={1.75} /> : <ChevronUp size={15} strokeWidth={1.75} />}
+          龙骨账本
+        </button>
+        {!open && latest && (
+          <p className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3" aria-live="off">
+            <span className="mr-2 font-mono text-[11px] tabular-nums">#{latest.seq}</span>
+            {describeEvent(latest, items, agents)}
+          </p>
+        )}
+        {open && (
+          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label="筛选事件">
+            {FILTERS.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                aria-pressed={filter === f.key}
+                onClick={() => setFilter(f.key)}
+                className={`h-6 shrink-0 rounded-full px-2.5 text-[12px] ${filter === f.key ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5"}`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+      {open && (
+        <ol id="keel-ledger" className="max-h-[min(240px,32vh)] overflow-y-auto border-t border-line px-4 py-1.5">
+          {visible.length === 0 && <li className="py-3 text-[13px] text-ink-3">这一类事件还没有发生。</li>}
+          {visible.map((event) => {
+            const target = event.refId && items.has(event.refId) ? event.refId : null;
+            const text = describeEvent(event, items, agents);
+            return (
+              <li key={event.seq}>
+                <button
+                  type="button"
+                  disabled={!target}
+                  onClick={(e) => target && ui.openItem(target, { returnFocus: e.currentTarget })}
+                  className="flex w-full items-center gap-2.5 rounded-[6px] px-1.5 py-1 text-left text-[13px] enabled:hover:bg-ink/[0.04] disabled:cursor-default"
+                >
+                  <span className="w-11 shrink-0 font-mono text-[11px] text-ink-3 tabular-nums">#{event.seq}</span>
+                  <span className={`size-1.5 shrink-0 rounded-full ${DOT[event.kind] ?? "bg-line-strong"}`} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-ink">{text}</span>
+                  <span className="shrink-0 font-mono text-[11px] text-ink-3">{time(event.at)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
+  );
+}

@@ -17,7 +17,7 @@ const KIND = {
  * The secretary sits beside the human, not above the swarm: quiet by default,
  * it only surfaces divergences, blocks and highlights, and never decides.
  */
-export function SecretaryDock({ compact = false }: { compact?: boolean }) {
+export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   const ui = useUi();
   const briefings = useSociety((s) => s.briefings);
   const items = useSociety((s) => s.items);
@@ -49,13 +49,17 @@ export function SecretaryDock({ compact = false }: { compact?: boolean }) {
   return (
     <aside
       aria-label="天晴小秘书"
-      className={`panel pointer-events-auto absolute top-3 right-3 z-20 w-[300px] max-w-[calc(100%-24px)] ${compact ? "" : ""}`}
+      className={inline ? "panel md:sticky md:top-5" : "panel pointer-events-auto absolute top-3 right-3 z-20 w-[300px] max-w-[calc(100%-24px)]"}
     >
       <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
         <span
-          ref={(el) => {
-            ui.secretaryAnchor.current = el;
-          }}
+          ref={
+            inline
+              ? undefined
+              : (el) => {
+                  ui.secretaryAnchor.current = el;
+                }
+          }
           className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-[13px] font-semibold text-write"
           aria-hidden="true"
         >

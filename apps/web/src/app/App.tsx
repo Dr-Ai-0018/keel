@@ -6,6 +6,8 @@ import { SecretaryDock } from "../secretary/SecretaryDock";
 import { DecisionTheater } from "../sovereign/DecisionTheater";
 import { AgentPanel } from "../agents/AgentPanel";
 import { ItemDrawer } from "../items/ItemDrawer";
+import { KeelTimeline } from "../timeline/KeelTimeline";
+import { ListView } from "../views/ListView";
 import { society } from "../store/society";
 import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
 import { TopBar } from "./TopBar";
@@ -69,9 +71,9 @@ export function App() {
             {view === "canvas" ? (
               <SocietyCanvas onReady={onCanvasReady} onOpenItem={(id, returnFocus) => ui.openItem(id, { returnFocus })} />
             ) : (
-              <div className="p-6 text-ink-2">列表视图（M5e）</div>
+              <ListView />
             )}
-            {overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
+            {view === "canvas" && overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
             <AnimatePresence>
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}
               {overlay?.kind === "agent" && <AgentPanel key={`agent:${overlay.id}`} agentId={overlay.id} onClose={closeOverlay} />}
@@ -80,6 +82,7 @@ export function App() {
               )}
             </AnimatePresence>
           </main>
+          <KeelTimeline />
         </div>
         <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>
