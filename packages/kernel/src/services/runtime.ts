@@ -3,9 +3,21 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentDescriptor, BoardItem, ContextPacket, DivergencePayload, RunResult } from "@keel/shared";
 import type { BlackboardService } from "./blackboard.ts";
 
+export interface AdapterInvokeOptions {
+  cwd: string;
+  timeoutMs: number;
+  resumeSessionId?: string;
+  onStreamEvent?: (event: { kind: string; text?: string; raw?: unknown }) => void;
+}
+
+export interface AdapterInvokeResult {
+  output: string;
+  sessionId?: string;
+}
+
 export interface AgentAdapter {
   readonly kind: AgentDescriptor["adapter"];
-  invoke(agent: AgentDescriptor, packet: ContextPacket, timeoutMs: number): Promise<{ output: string }>;
+  invoke(agent: AgentDescriptor, packet: ContextPacket, options: AdapterInvokeOptions): Promise<AdapterInvokeResult>;
 }
 
 export class RuntimeService {
@@ -13,11 +25,14 @@ export class RuntimeService {
   private readonly board: BlackboardService;
   private readonly adapters = new Map<AgentDescriptor["adapter"], AgentAdapter>();
   private readonly defaultTimeoutMs: number;
+  private readonly workspaceDir: string;
+  private readonly activeSessions = new Set<string>();
 
-  constructor(db: DatabaseSync, board: BlackboardService, defaultTimeoutMs: number) {
+  constructor(db: DatabaseSync, board: BlackboardService, defaultTimeoutMs: number, workspaceDir: string) {
     this.db = db;
     this.board = board;
     this.defaultTimeoutMs = defaultTimeoutMs;
+    this.workspaceDir = workspaceDir;
   }
 
   registerAdapter(adapter: AgentAdapter): void {
@@ -70,7 +85,7 @@ export class RuntimeService {
   async invokeAgent(
     agentId: string,
     prompt: string,
-    options: { sliceId?: string; timeoutMs?: number } = {},
+    options: { sliceId?: string; timeoutMs?: number; resumeSessionId?: string; cwd?: string } = {},
   ): Promise<RunResult> {
     const agent = this.listAgents().find((item) => item.id === agentId);
     if (!agent) {
@@ -81,6 +96,14 @@ export class RuntimeService {
       throw new Error(`No adapter registered for ${agent.adapter}`);
     }
 
+    const sessionLockKey = options.resumeSessionId ? `${agent.adapter}:${options.resumeSessionId}` : null;
+    if (sessionLockKey && this.activeSessions.has(sessionLockKey)) {
+      throw new Error(`Session ${sessionLockKey} already has an active run.`);
+    }
+    if (sessionLockKey) {
+      this.activeSessions.add(sessionLockKey);
+    }
+
     const runId = `run_${crypto.randomBytes(5).toString("hex")}`;
     const startedAt = new Date().toISOString();
     const startMs = Date.now();
@@ -88,19 +111,52 @@ export class RuntimeService {
 
     this.db.prepare(`UPDATE agents SET status = 'running' WHERE id = ?`).run(agentId);
     this.db
-      .prepare(`INSERT INTO runs (id, agent_id, slice_id, status, started_at) VALUES (?, ?, ?, 'running', ?)`)
-      .run(runId, agentId, options.sliceId ?? null, startedAt);
-    this.board.appendEvent(agentId, "run.started", { runId, sliceId: options.sliceId ?? null }, options.sliceId ?? null);
+      .prepare(
+        `INSERT INTO runs (id, agent_id, slice_id, session_id, status, started_at)
+         VALUES (?, ?, ?, ?, 'running', ?)`,
+      )
+      .run(runId, agentId, options.sliceId ?? null, options.resumeSessionId ?? null, startedAt);
+    this.board.appendEvent(
+      agentId,
+      "run.started",
+      { runId, sliceId: options.sliceId ?? null, resumeSessionId: options.resumeSessionId ?? null },
+      options.sliceId ?? null,
+    );
 
     try {
-      const { output } = await adapter.invoke(agent, packet, options.timeoutMs ?? this.defaultTimeoutMs);
+      const result = await adapter.invoke(agent, packet, {
+        cwd: options.cwd ?? this.workspaceDir,
+        timeoutMs: options.timeoutMs ?? this.defaultTimeoutMs,
+        resumeSessionId: options.resumeSessionId,
+        onStreamEvent: (streamEvent) => {
+          this.board.appendEvent(
+            agentId,
+            "run.output",
+            { runId, streamKind: streamEvent.kind, text: streamEvent.text ?? null },
+            options.sliceId ?? null,
+          );
+        },
+      });
+
+      if (options.resumeSessionId && result.sessionId && result.sessionId !== options.resumeSessionId) {
+        throw new Error(
+          `Session ID mismatch on resume: expected ${options.resumeSessionId}, got ${result.sessionId}`,
+        );
+      }
+
+      const resolvedSessionId = result.sessionId ?? options.resumeSessionId;
       const durationMs = Date.now() - startMs;
       this.db
-        .prepare(`UPDATE runs SET status = 'done', output = ?, finished_at = ? WHERE id = ?`)
-        .run(output, new Date().toISOString(), runId);
+        .prepare(`UPDATE runs SET status = 'done', session_id = ?, output = ?, finished_at = ? WHERE id = ?`)
+        .run(resolvedSessionId ?? null, result.output, new Date().toISOString(), runId);
       this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
-      this.board.appendEvent(agentId, "run.finished", { runId, ok: true, durationMs }, options.sliceId ?? null);
-      return { runId, agentId, ok: true, output, durationMs };
+      this.board.appendEvent(
+        agentId,
+        "run.finished",
+        { runId, ok: true, sessionId: resolvedSessionId ?? null, durationMs },
+        options.sliceId ?? null,
+      );
+      return { runId, agentId, ok: true, output: result.output, sessionId: resolvedSessionId, durationMs };
     } catch (err) {
       const durationMs = Date.now() - startMs;
       const error = err instanceof Error ? err.message : String(err);
@@ -110,6 +166,10 @@ export class RuntimeService {
       this.db.prepare(`UPDATE agents SET status = 'error' WHERE id = ?`).run(agentId);
       this.board.appendEvent(agentId, "run.finished", { runId, ok: false, error, durationMs }, options.sliceId ?? null);
       return { runId, agentId, ok: false, output: "", error, durationMs };
+    } finally {
+      if (sessionLockKey) {
+        this.activeSessions.delete(sessionLockKey);
+      }
     }
   }
 }

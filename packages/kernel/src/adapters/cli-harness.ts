@@ -1,10 +1,10 @@
-import { spawn } from "node:child_process";
 import type { AgentDescriptor, ContextPacket } from "@keel/shared";
-import type { AgentAdapter } from "../services/runtime.ts";
+import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "../services/runtime.ts";
+import { discoverCodexLauncher, discoverNativeExecutable } from "../infrastructure/executable-discovery.ts";
+import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
+import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
 
-const MAX_OUTPUT_CHARS = 256_000;
-
-function formatContextPrompt(packet: ContextPacket): string {
+export function formatContextPrompt(packet: ContextPacket): string {
   const parts: string[] = [];
   if (packet.intent) {
     parts.push(`# Project Intent\n${packet.intent.title}\n${packet.intent.summary}`);
@@ -18,7 +18,8 @@ function formatContextPrompt(packet: ContextPacket): string {
   }
   if (packet.inbox.length > 0) {
     const lines = packet.inbox.map(
-      (m) => `- From ${String(m.payload.from ?? m.actor)}: ${String(m.payload.subject ?? "")} — ${String(m.payload.body ?? "")}`,
+      (m) =>
+        `- From ${String(m.payload.from ?? m.actor)}: ${String(m.payload.subject ?? "")} — ${String(m.payload.body ?? "")}`,
     );
     parts.push(`# Direct Mail\n${lines.join("\n")}`);
   }
@@ -26,77 +27,236 @@ function formatContextPrompt(packet: ContextPacket): string {
   return parts.join("\n\n");
 }
 
-function runSubprocess(command: string, args: string[], timeoutMs: number): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
-    });
+export interface ParsedProtocolOutcome {
+  sessionId?: string;
+  finalMessage: string | null;
+  done: boolean;
+  reportedError: string | null;
+}
 
-    let stdout = "";
-    let stderr = "";
-    let settled = false;
+export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
+  let sessionId: string | undefined;
+  let finalMessage: string | null = null;
+  let done = false;
+  let reportedError: string | null = null;
 
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGTERM");
-        reject(new Error(`CLI harness timed out after ${timeoutMs}ms: ${command}`));
+  for (const { parsed } of events) {
+    if (!parsed) {
+      continue;
+    }
+    const type = String(parsed.type ?? "");
+    if (type === "thread.started" && typeof parsed.thread_id === "string" && parsed.thread_id.length > 0) {
+      sessionId = parsed.thread_id;
+    } else if (type === "item.completed" && typeof parsed.item === "object" && parsed.item !== null) {
+      const item = parsed.item as Record<string, unknown>;
+      if (item.type === "agent_message" && typeof item.text === "string") {
+        finalMessage = item.text;
       }
-    }, timeoutMs);
+    } else if (type === "turn.completed") {
+      done = true;
+    } else if (type === "turn.failed" || type === "error") {
+      const errObj = parsed.error as Record<string, unknown> | string | undefined;
+      reportedError =
+        typeof errObj === "string"
+          ? errObj
+          : typeof errObj?.message === "string"
+            ? errObj.message
+            : typeof parsed.message === "string"
+              ? parsed.message
+              : `Codex reported ${type}`;
+    }
+  }
 
-    child.stdout.on("data", (chunk: Buffer) => {
-      if (stdout.length < MAX_OUTPUT_CHARS) {
-        stdout += chunk.toString("utf8");
-      }
-    });
+  return { sessionId, finalMessage, done, reportedError };
+}
 
-    child.stderr.on("data", (chunk: Buffer) => {
-      if (stderr.length < MAX_OUTPUT_CHARS) {
-        stderr += chunk.toString("utf8");
-      }
-    });
+export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
+  let sessionId: string | undefined;
+  let finalMessage: string | null = null;
+  let done = false;
+  let reportedError: string | null = null;
 
-    child.on("error", (err) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      }
-    });
-
-    child.on("close", (code) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        if (code === 0) {
-          resolve(stdout.trim());
-        } else {
-          reject(new Error(`CLI harness exited with code ${code}: ${stderr.trim() || stdout.trim()}`));
+  for (const { parsed } of events) {
+    if (!parsed) {
+      continue;
+    }
+    const type = String(parsed.type ?? "");
+    // Crucial: only extract session_id from system/init, never from error/throwaway result events.
+    if (
+      type === "system" &&
+      parsed.subtype === "init" &&
+      typeof parsed.session_id === "string" &&
+      parsed.session_id.length > 0
+    ) {
+      sessionId = parsed.session_id;
+    } else if (type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
+      const msg = parsed.message as Record<string, unknown>;
+      if (Array.isArray(msg.content)) {
+        const texts = msg.content
+          .filter(
+            (block): block is { type: string; text: string } =>
+              typeof block === "object" &&
+              block !== null &&
+              (block as Record<string, unknown>).type === "text" &&
+              typeof (block as Record<string, unknown>).text === "string",
+          )
+          .map((block) => block.text);
+        if (texts.length > 0) {
+          finalMessage = texts.join("\n");
         }
       }
-    });
-  });
+    } else if (type === "result") {
+      done = true;
+      if (parsed.is_error === true || (typeof parsed.subtype === "string" && parsed.subtype !== "success")) {
+        reportedError =
+          typeof parsed.result === "string" && parsed.result.length > 0
+            ? parsed.result
+            : `Claude result error (${String(parsed.subtype ?? "unknown")})`;
+      } else if (typeof parsed.result === "string") {
+        finalMessage = parsed.result;
+      }
+    }
+  }
+
+  return { sessionId, finalMessage, done, reportedError };
 }
 
 export class CodexCliAdapter implements AgentAdapter {
   readonly kind = "codex-cli" as const;
 
-  async invoke(agent: AgentDescriptor, packet: ContextPacket, timeoutMs: number): Promise<{ output: string }> {
-    const bin = agent.command ?? "codex";
+  async invoke(
+    agent: AgentDescriptor,
+    packet: ContextPacket,
+    options: AdapterInvokeOptions,
+  ): Promise<AdapterInvokeResult> {
     const prompt = formatContextPrompt(packet);
-    const output = await runSubprocess(bin, ["exec", prompt], timeoutMs);
-    return { output };
+    if (prompt.trim() === "-") {
+      throw new Error('Codex prompt cannot be literal "-" when stdin is closed.');
+    }
+
+    const launcher = discoverCodexLauncher(options.cwd, agent.command);
+    const args: string[] = [
+      ...launcher.prefixArgs,
+      "exec",
+      "--json",
+      "--skip-git-repo-check",
+      "-C",
+      options.cwd,
+    ];
+    if (options.resumeSessionId) {
+      args.push("resume", options.resumeSessionId);
+    }
+    args.push("--", prompt);
+
+    const run = await runManagedJsonlProcess({
+      command: launcher.command,
+      args,
+      cwd: options.cwd,
+      timeoutMs: options.timeoutMs,
+      onJsonlEvent: (evt) => {
+        const parsed = evt.parsed;
+        if (!parsed) {
+          return;
+        }
+        const type = String(parsed.type ?? "");
+        if (type === "item.completed" && typeof parsed.item === "object" && parsed.item !== null) {
+          const item = parsed.item as Record<string, unknown>;
+          if (item.type === "agent_message" && typeof item.text === "string") {
+            options.onStreamEvent?.({ kind: "codex.message", text: item.text, raw: parsed });
+          }
+        }
+      },
+    });
+
+    if (run.timedOut) {
+      throw new Error(`Codex CLI timed out after ${options.timeoutMs}ms`);
+    }
+
+    const outcome = parseCodexEvents(run.events);
+    if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
+      throw new Error(
+        `Codex CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing terminal agent_message")}`,
+      );
+    }
+
+    return {
+      output: outcome.finalMessage,
+      sessionId: outcome.sessionId,
+    };
   }
 }
 
 export class ClaudeCliAdapter implements AgentAdapter {
   readonly kind = "claude-cli" as const;
 
-  async invoke(agent: AgentDescriptor, packet: ContextPacket, timeoutMs: number): Promise<{ output: string }> {
-    const bin = agent.command ?? "claude";
+  async invoke(
+    agent: AgentDescriptor,
+    packet: ContextPacket,
+    options: AdapterInvokeOptions,
+  ): Promise<AdapterInvokeResult> {
     const prompt = formatContextPrompt(packet);
-    const output = await runSubprocess(bin, ["-p", prompt], timeoutMs);
-    return { output };
+    const launcher = discoverNativeExecutable("claude", options.cwd, agent.command);
+
+    // Crucial: keep prompt immediately after -p, before any variadic options such as --tools.
+    const args: string[] = [
+      ...launcher.prefixArgs,
+      "-p",
+      prompt,
+      "--output-format",
+      "stream-json",
+      "--verbose",
+      "--disable-slash-commands",
+    ];
+    if (options.resumeSessionId) {
+      args.push("--resume", options.resumeSessionId);
+    }
+
+    const run = await runManagedJsonlProcess({
+      command: launcher.command,
+      args,
+      cwd: options.cwd,
+      timeoutMs: options.timeoutMs,
+      onJsonlEvent: (evt) => {
+        const parsed = evt.parsed;
+        if (!parsed) {
+          return;
+        }
+        if (parsed.type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
+          const msg = parsed.message as Record<string, unknown>;
+          if (Array.isArray(msg.content)) {
+            for (const block of msg.content) {
+              if (
+                typeof block === "object" &&
+                block !== null &&
+                (block as Record<string, unknown>).type === "text" &&
+                typeof (block as Record<string, unknown>).text === "string"
+              ) {
+                options.onStreamEvent?.({
+                  kind: "claude.message",
+                  text: String((block as Record<string, unknown>).text),
+                  raw: parsed,
+                });
+              }
+            }
+          }
+        }
+      },
+    });
+
+    if (run.timedOut) {
+      throw new Error(`Claude CLI timed out after ${options.timeoutMs}ms`);
+    }
+
+    const outcome = parseClaudeEvents(run.events);
+    if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
+      throw new Error(
+        `Claude CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing terminal result event")}`,
+      );
+    }
+
+    return {
+      output: outcome.finalMessage,
+      sessionId: outcome.sessionId,
+    };
   }
 }

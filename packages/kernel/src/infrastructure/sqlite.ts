@@ -73,6 +73,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       id TEXT PRIMARY KEY,
       agent_id TEXT NOT NULL,
       slice_id TEXT,
+      session_id TEXT,
       status TEXT NOT NULL,
       output TEXT,
       error TEXT,

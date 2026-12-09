@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { loadConfig, type KernelConfig } from "./config/index.ts";
 import { openDatabase } from "./infrastructure/sqlite.ts";
@@ -23,11 +24,12 @@ export function createKernel(
   options: { mockHandler?: MockHandler } = {},
 ): KeelKernel {
   const config = loadConfig(overrides);
+  fs.mkdirSync(config.workspaceDir, { recursive: true });
   const db = openDatabase(config.dbPath);
   const bus = new KernelEventBus();
   const board = new BlackboardService(db, bus);
   const secretary = new SecretaryService(db, board, bus);
-  const runtime = new RuntimeService(db, board, config.defaultRunTimeoutMs);
+  const runtime = new RuntimeService(db, board, config.defaultRunTimeoutMs, config.workspaceDir);
 
   runtime.registerAdapter(new MockAdapter(options.mockHandler));
   runtime.registerAdapter(new CodexCliAdapter());

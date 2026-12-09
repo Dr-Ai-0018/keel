@@ -1,0 +1,111 @@
+import fs from "node:fs";
+import path from "node:path";
+
+export interface ResolvedLauncher {
+  command: string;
+  prefixArgs: string[];
+  resolvedPath: string;
+}
+
+function isInsideDirectory(candidate: string, parentDir: string): boolean {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(candidate));
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+function isCodexDesktopPath(filePath: string): boolean {
+  const normalized = path.resolve(filePath).toLowerCase();
+  const roots = [
+    process.env.LOCALAPPDATA,
+    process.env.APPDATA,
+    process.env.PROGRAMFILES,
+    process.env["PROGRAMFILES(X86)"],
+  ].filter((v): v is string => Boolean(v));
+
+  return roots.some((root) => {
+    const desktopRoot = path.join(root, "OpenAI", "Codex").toLowerCase();
+    return normalized === desktopRoot || normalized.startsWith(`${desktopRoot}${path.sep}`);
+  });
+}
+
+function findOnPath(names: string[], excludeDir?: string): string[] {
+  const pathEnv = process.env.PATH ?? "";
+  const dirs = pathEnv.split(path.delimiter).filter(Boolean);
+  const found: string[] = [];
+
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path.join(dir, name);
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+        if (excludeDir && isInsideDirectory(candidate, excludeDir)) {
+          continue;
+        }
+        found.push(path.resolve(candidate));
+      }
+    }
+  }
+  return found;
+}
+
+export function discoverCodexLauncher(workspaceDir?: string, explicitCommand?: string): ResolvedLauncher {
+  if (explicitCommand && path.isAbsolute(explicitCommand) && fs.existsSync(explicitCommand)) {
+    const ext = path.extname(explicitCommand).toLowerCase();
+    if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+      return { command: process.execPath, prefixArgs: [explicitCommand], resolvedPath: explicitCommand };
+    }
+    if (ext !== ".cmd" && ext !== ".ps1" && ext !== ".bat") {
+      return { command: explicitCommand, prefixArgs: [], resolvedPath: explicitCommand };
+    }
+  }
+
+  const names =
+    process.platform === "win32"
+      ? ["codex.cmd", "codex.ps1", "codex.exe", "codex"]
+      : ["codex"];
+  const candidates = findOnPath(names, workspaceDir).filter((p) => !isCodexDesktopPath(p));
+
+  for (const candidate of candidates) {
+    const ext = path.extname(candidate).toLowerCase();
+    if (ext === ".cmd" || ext === ".ps1" || ext === ".bat") {
+      const siblingJs = path.join(path.dirname(candidate), "node_modules", "@openai", "codex", "bin", "codex.js");
+      if (fs.existsSync(siblingJs) && fs.statSync(siblingJs).isFile()) {
+        return {
+          command: process.execPath,
+          prefixArgs: [siblingJs],
+          resolvedPath: siblingJs,
+        };
+      }
+      continue;
+    }
+    return { command: candidate, prefixArgs: [], resolvedPath: candidate };
+  }
+
+  throw new Error(
+    "Unable to locate a valid Codex CLI executable outside Codex Desktop / workspace. Install @openai/codex globally.",
+  );
+}
+
+export function discoverNativeExecutable(
+  baseName: string,
+  workspaceDir?: string,
+  explicitCommand?: string,
+): ResolvedLauncher {
+  if (explicitCommand && path.isAbsolute(explicitCommand) && fs.existsSync(explicitCommand)) {
+    const ext = path.extname(explicitCommand).toLowerCase();
+    if (ext === ".cmd" || ext === ".ps1" || ext === ".bat") {
+      throw new Error(`Refusing shell shim for ${baseName}: ${explicitCommand}`);
+    }
+    return { command: explicitCommand, prefixArgs: [], resolvedPath: explicitCommand };
+  }
+
+  const names = process.platform === "win32" ? [`${baseName}.exe`, baseName] : [baseName];
+  const candidates = findOnPath(names, workspaceDir);
+  for (const candidate of candidates) {
+    const ext = path.extname(candidate).toLowerCase();
+    if (ext === ".cmd" || ext === ".ps1" || ext === ".bat") {
+      continue;
+    }
+    return { command: candidate, prefixArgs: [], resolvedPath: candidate };
+  }
+
+  throw new Error(`Unable to locate native executable for "${baseName}" on PATH.`);
+}

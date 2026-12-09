@@ -124,6 +124,7 @@ export interface RunResult {
   agentId: string;
   ok: boolean;
   output: string;
+  sessionId?: string;
   error?: string;
   durationMs: number;
 }
