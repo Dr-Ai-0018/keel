@@ -1,0 +1,34 @@
+import path from "node:path";
+
+export interface KernelConfig {
+  host: string;
+  port: number;
+  dbPath: string;
+  workspaceDir: string;
+  defaultRunTimeoutMs: number;
+  maxBodyBytes: number;
+}
+
+export function loadConfig(overrides: Partial<KernelConfig> = {}): KernelConfig {
+  const rootDir = process.cwd();
+  const config: KernelConfig = {
+    host: overrides.host ?? process.env.KEEL_HOST ?? "127.0.0.1",
+    port: overrides.port ?? Number(process.env.KEEL_PORT ?? 4318),
+    dbPath: overrides.dbPath ?? process.env.KEEL_DB_PATH ?? path.join(rootDir, "data", "keel.sqlite"),
+    workspaceDir: overrides.workspaceDir ?? process.env.KEEL_WORKSPACE_DIR ?? path.join(rootDir, "workspace"),
+    defaultRunTimeoutMs: overrides.defaultRunTimeoutMs ?? Number(process.env.KEEL_RUN_TIMEOUT_MS ?? 120_000),
+    maxBodyBytes: overrides.maxBodyBytes ?? Number(process.env.KEEL_MAX_BODY_BYTES ?? 1_048_576),
+  };
+
+  if (!Number.isInteger(config.port) || config.port < 0 || config.port > 65535) {
+    throw new Error(`Invalid KEEL_PORT: ${config.port}`);
+  }
+  if (!Number.isFinite(config.defaultRunTimeoutMs) || config.defaultRunTimeoutMs < 500) {
+    throw new Error(`Invalid KEEL_RUN_TIMEOUT_MS: ${config.defaultRunTimeoutMs}`);
+  }
+  if (!Number.isFinite(config.maxBodyBytes) || config.maxBodyBytes < 1024) {
+    throw new Error(`Invalid KEEL_MAX_BODY_BYTES: ${config.maxBodyBytes}`);
+  }
+
+  return config;
+}

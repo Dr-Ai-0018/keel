@@ -1,0 +1,186 @@
+import crypto from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type {
+  BoardItem,
+  DivergencePayload,
+  LedgerEvent,
+  SecretaryBriefing,
+  SovereignActionType,
+  SovereignDecisionInput,
+} from "@keel/shared";
+import type { BlackboardService } from "./blackboard.ts";
+import type { KernelEventBus } from "./event-bus.ts";
+
+function rowToBriefing(row: Record<string, unknown>): SecretaryBriefing {
+  return {
+    id: String(row.id),
+    triggerEventSeq: Number(row.trigger_event_seq),
+    triggerKind: String(row.trigger_kind) as SecretaryBriefing["triggerKind"],
+    refItemId: String(row.ref_item_id),
+    headline: String(row.headline),
+    summary: String(row.summary),
+    suggestedActions: JSON.parse(String(row.suggested_actions)) as SovereignActionType[],
+    status: String(row.status) as SecretaryBriefing["status"],
+    createdAt: String(row.created_at),
+  };
+}
+
+export class SecretaryService {
+  private readonly db: DatabaseSync;
+  private readonly board: BlackboardService;
+  private readonly bus: KernelEventBus;
+  private readonly secretaryId: string;
+  private readonly unsubscribers: Array<() => void> = [];
+
+  constructor(db: DatabaseSync, board: BlackboardService, bus: KernelEventBus, secretaryId = "tianqing-secretary") {
+    this.db = db;
+    this.board = board;
+    this.bus = bus;
+    this.secretaryId = secretaryId;
+    this.attachListeners();
+  }
+
+  private attachListeners(): void {
+    this.unsubscribers.push(
+      this.bus.subscribe("divergence.opened", (event) => {
+        this.recordBriefing(
+          event,
+          "divergence.opened",
+          `发现关键分歧：${String(event.payload.topic ?? "未命名议题")}`,
+          `团队产生了 ${String(event.payload.optionCount ?? 2)} 种不同方案，已保留各方论据等待你过目或拍板。`,
+          ["adopt", "debate", "override_experiment"],
+        );
+      }),
+      this.bus.subscribe("task.blocked", (event) => {
+        this.recordBriefing(
+          event,
+          "task.blocked",
+          `任务受阻：${String(event.payload.title ?? event.refId)}`,
+          String(event.payload.reason ?? "执行受阻，需要确认方向或解除阻塞。"),
+          ["debate", "override_experiment"],
+        );
+      }),
+      this.bus.subscribe("highlight.flagged", (event) => {
+        this.recordBriefing(
+          event,
+          "highlight.flagged",
+          `值得一看的发现：${String(event.payload.title ?? event.refId)}`,
+          String(event.payload.note ?? "成员标记了一条与你原始构想高度相关的发现。"),
+          ["adopt", "debate"],
+        );
+      }),
+    );
+  }
+
+  dispose(): void {
+    for (const unsub of this.unsubscribers) {
+      unsub();
+    }
+    this.unsubscribers.length = 0;
+  }
+
+  private recordBriefing(
+    event: LedgerEvent,
+    triggerKind: SecretaryBriefing["triggerKind"],
+    headline: string,
+    summary: string,
+    suggestedActions: SovereignActionType[],
+  ): SecretaryBriefing {
+    const id = `brf_${crypto.randomBytes(5).toString("hex")}`;
+    const createdAt = new Date().toISOString();
+    const refItemId = event.refId ?? "";
+    this.db
+      .prepare(
+        `INSERT INTO briefings
+         (id, trigger_event_seq, trigger_kind, ref_item_id, headline, summary, suggested_actions, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
+      )
+      .run(id, event.seq, triggerKind, refItemId, headline, summary, JSON.stringify(suggestedActions), createdAt);
+
+    this.board.appendEvent(
+      this.secretaryId,
+      "briefing.created",
+      { briefingId: id, triggerKind, headline },
+      refItemId || null,
+    );
+
+    return {
+      id,
+      triggerEventSeq: event.seq,
+      triggerKind,
+      refItemId,
+      headline,
+      summary,
+      suggestedActions,
+      status: "open",
+      createdAt,
+    };
+  }
+
+  listBriefings(status?: "open" | "handled"): SecretaryBriefing[] {
+    const rows = status
+      ? (this.db
+          .prepare(`SELECT * FROM briefings WHERE status = ? ORDER BY created_at DESC`)
+          .all(status) as Record<string, unknown>[])
+      : (this.db.prepare(`SELECT * FROM briefings ORDER BY created_at DESC`).all() as Record<
+          string,
+          unknown
+        >[]);
+    return rows.map(rowToBriefing);
+  }
+
+  applySovereignDecision(input: SovereignDecisionInput): {
+    divergence: BoardItem<DivergencePayload>;
+    experimentTask: BoardItem | null;
+  } {
+    const actor = input.actor ?? "human-owner";
+    const existing = this.board.getItem(input.divergenceId) as BoardItem<DivergencePayload> | null;
+    if (!existing || existing.zone !== "divergences") {
+      throw new Error(`Divergence item not found: ${input.divergenceId}`);
+    }
+
+    let experimentTask: BoardItem | null = null;
+    if (input.action === "override_experiment") {
+      experimentTask = this.board.createItem({
+        zone: "tasks",
+        kind: "sovereign_experiment",
+        title: input.experimentTitle ?? `主权验证实验：${existing.title}`,
+        summary: input.note,
+        author: actor,
+        payload: {
+          sourceDivergenceId: existing.id,
+          preservedOpposition: existing.payload.options,
+          sovereignOverride: true,
+        },
+      });
+    }
+
+    const resolution = {
+      action: input.action,
+      decidedBy: actor,
+      chosenOptionId: input.chosenOptionId,
+      note: input.note,
+      decidedAt: new Date().toISOString(),
+      experimentTaskId: experimentTask?.id,
+    };
+
+    const nextStatus = input.action === "debate" ? "active" : "resolved";
+    const updated = this.board.amendItem({
+      itemId: existing.id,
+      actor,
+      status: nextStatus,
+      payloadPatch: { resolution },
+      reason: `sovereign:${input.action}`,
+    }) as BoardItem<DivergencePayload>;
+
+    if (nextStatus === "resolved") {
+      this.db
+        .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
+        .run(existing.id);
+      this.board.appendEvent(actor, "divergence.resolved", resolution, existing.id);
+    }
+
+    this.board.appendEvent(actor, "sovereign.decided", resolution, existing.id);
+    return { divergence: updated, experimentTask };
+  }
+}

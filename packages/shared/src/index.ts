@@ -1,0 +1,129 @@
+export type BoardZone =
+  | "intent"
+  | "tasks"
+  | "divergences"
+  | "artifacts"
+  | "ideas"
+  | "proposals"
+  | (string & {});
+
+export type OwnerState = "idle" | "editing" | "waiting" | "reviewing" | "done";
+
+export type ItemStatus = "active" | "resolved" | "superseded" | "archived";
+
+export type LedgerEventKind =
+  | "intent.set"
+  | "item.created"
+  | "item.amended"
+  | "item.superseded"
+  | "owner.claimed"
+  | "owner.released"
+  | "divergence.opened"
+  | "divergence.resolved"
+  | "task.blocked"
+  | "highlight.flagged"
+  | "mail.sent"
+  | "proposal.submitted"
+  | "briefing.created"
+  | "sovereign.decided"
+  | "run.started"
+  | "run.output"
+  | "run.finished";
+
+export interface BoardItem<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  id: string;
+  zone: BoardZone;
+  kind: string;
+  title: string;
+  summary: string;
+  author: string;
+  owner: string | null;
+  ownerState: OwnerState;
+  status: ItemStatus;
+  filePath: string | null;
+  supersededBy: string | null;
+  payload: TPayload;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LedgerEvent<TPayload extends Record<string, unknown> = Record<string, unknown>> {
+  seq: number;
+  id: string;
+  at: string;
+  actor: string;
+  kind: LedgerEventKind;
+  refId: string | null;
+  payload: TPayload;
+}
+
+export interface DivergenceOption {
+  id: string;
+  proposedBy: string;
+  label: string;
+  rationale: string;
+  risks?: string[];
+}
+
+export interface DivergencePayload extends Record<string, unknown> {
+  topic: string;
+  options: DivergenceOption[];
+  resolution?: {
+    action: SovereignActionType;
+    decidedBy: string;
+    chosenOptionId?: string;
+    note: string;
+    decidedAt: string;
+    experimentTaskId?: string;
+  };
+}
+
+export type SovereignActionType = "adopt" | "debate" | "override_experiment";
+
+export interface SovereignDecisionInput {
+  divergenceId: string;
+  action: SovereignActionType;
+  actor?: string;
+  chosenOptionId?: string;
+  note: string;
+  experimentTitle?: string;
+}
+
+export interface SecretaryBriefing {
+  id: string;
+  triggerEventSeq: number;
+  triggerKind: "divergence.opened" | "task.blocked" | "highlight.flagged";
+  refItemId: string;
+  headline: string;
+  summary: string;
+  suggestedActions: SovereignActionType[];
+  status: "open" | "handled";
+  createdAt: string;
+}
+
+export interface AgentDescriptor {
+  id: string;
+  name: string;
+  adapter: "mock" | "codex-cli" | "claude-cli" | "http-worker";
+  role: "secretary" | "member" | "verifier";
+  capabilities: string[];
+  status: "idle" | "running" | "error";
+  command?: string;
+}
+
+export interface ContextPacket {
+  intent: BoardItem | null;
+  slice: BoardItem | null;
+  inbox: LedgerEvent[];
+  relatedDivergences: BoardItem<DivergencePayload>[];
+  prompt: string;
+}
+
+export interface RunResult {
+  runId: string;
+  agentId: string;
+  ok: boolean;
+  output: string;
+  error?: string;
+  durationMs: number;
+}

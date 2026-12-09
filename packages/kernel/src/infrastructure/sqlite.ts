@@ -1,0 +1,85 @@
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
+export function openDatabase(dbPath: string): DatabaseSync {
+  if (dbPath !== ":memory:") {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+
+  const db = new DatabaseSync(dbPath);
+  db.exec("PRAGMA journal_mode = WAL;");
+  db.exec("PRAGMA synchronous = NORMAL;");
+  db.exec("PRAGMA foreign_keys = ON;");
+  db.exec("PRAGMA busy_timeout = 5000;");
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS ledger_events (
+      seq INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      at TEXT NOT NULL,
+      actor TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      ref_id TEXT,
+      payload TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_ledger_kind ON ledger_events(kind);
+    CREATE INDEX IF NOT EXISTS idx_ledger_ref ON ledger_events(ref_id);
+
+    CREATE TABLE IF NOT EXISTS board_items (
+      id TEXT PRIMARY KEY,
+      zone TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      title TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      author TEXT NOT NULL,
+      owner TEXT,
+      owner_state TEXT NOT NULL DEFAULT 'idle',
+      status TEXT NOT NULL DEFAULT 'active',
+      file_path TEXT,
+      superseded_by TEXT,
+      payload TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_board_zone_status ON board_items(zone, status);
+    CREATE INDEX IF NOT EXISTS idx_board_owner ON board_items(owner);
+
+    CREATE TABLE IF NOT EXISTS briefings (
+      id TEXT PRIMARY KEY,
+      trigger_event_seq INTEGER NOT NULL,
+      trigger_kind TEXT NOT NULL,
+      ref_item_id TEXT NOT NULL,
+      headline TEXT NOT NULL,
+      summary TEXT NOT NULL,
+      suggested_actions TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'open',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS agents (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      adapter TEXT NOT NULL,
+      role TEXT NOT NULL,
+      capabilities TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'idle',
+      command TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS runs (
+      id TEXT PRIMARY KEY,
+      agent_id TEXT NOT NULL,
+      slice_id TEXT,
+      status TEXT NOT NULL,
+      output TEXT,
+      error TEXT,
+      started_at TEXT NOT NULL,
+      finished_at TEXT
+    );
+  `);
+
+  return db;
+}
