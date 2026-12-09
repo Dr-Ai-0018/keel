@@ -153,6 +153,20 @@
 .keel-beacon {
   animation: keel-beacon 1.8s var(--ease-out-soft) infinite;
 }
+@keyframes keel-pulse-path {
+  0% {
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.55;
+  }
+  70% {
+    opacity: 0.4;
+  }
+  100% {
+    opacity: 0;
+  }
+}
 @keyframes keel-breathe {
   0%,
   100% {

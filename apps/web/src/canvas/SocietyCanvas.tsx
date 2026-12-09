@@ -17,10 +17,14 @@ import {
 } from "@xyflow/react";
 import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
 import { useSociety } from "../store/society";
-import { prefersReducedMotion } from "../app/ui";
+import { prefersReducedMotion, useUi } from "../app/ui";
+import { AgentLayer } from "./layers/AgentLayer";
+import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
+import { computeSpots, membersOf } from "./layers/spots";
 import {
   TERRITORIES,
   TERRITORY_PAD,
+  REST_Y,
   computeLayout,
   loadManualPositions,
   nodeSize,
@@ -32,6 +36,7 @@ import { ItemNode } from "./nodes/ItemNode";
 import { IntentNode } from "./nodes/IntentNode";
 import { DivergenceNode } from "./nodes/DivergenceNode";
 import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
+import { RestNode, type RestNodeType } from "./nodes/RestNode";
 import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
 import type { Side } from "./nodes/parts";
 
@@ -40,11 +45,12 @@ const nodeTypes: NodeTypes = {
   intent: IntentNode,
   divergence: DivergenceNode,
   territory: TerritoryNode,
+  rest: RestNode,
 } as NodeTypes;
 const edgeTypes: EdgeTypes = { relation: RelationEdge } as EdgeTypes;
 
 type ItemFlowNode = Node<NodeData, "item" | "intent" | "divergence">;
-type AnyFlowNode = ItemFlowNode | TerritoryNodeType;
+type AnyFlowNode = ItemFlowNode | TerritoryNodeType | RestNodeType;
 
 export interface CanvasApi {
   flyTo(itemId: string, opts?: { zoom?: number; offsetY?: number }): void;
@@ -124,6 +130,21 @@ export function SocietyCanvas({
     });
   }, [itemList, layout, manual]);
 
+  const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary").length, [agents]);
+  const restNode = useMemo<RestNodeType>(() => {
+    const w = Math.max(1, memberCount) * 64 + 48;
+    return {
+      id: "rest-area",
+      type: "rest",
+      position: { x: -w / 2, y: REST_Y - 34 },
+      data: { w, h: 92 },
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: -1,
+    };
+  }, [memberCount]);
+
   // Sync store → flow nodes, preserving measured sizes, selection and in-flight drags.
   useEffect(() => {
     setNodes((previous) => {
@@ -142,9 +163,9 @@ export function SocietyCanvas({
             zIndex: item.zone === "intent" ? 2 : 1,
           } as ItemFlowNode;
         });
-      return [...territoryNodes, ...itemNodes];
+      return [...territoryNodes, restNode, ...itemNodes];
     });
-  }, [itemList, layout, territoryNodes, setNodes]);
+  }, [itemList, layout, territoryNodes, restNode, setNodes]);
 
   const rectOf = useCallback((id: string) => {
     const node = nodesRef.current.find((candidate) => candidate.id === id);
@@ -211,6 +232,21 @@ export function SocietyCanvas({
     requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 0.9 }));
   }, [initialized, itemList.length, flow]);
 
+  const ui = useUi();
+  const members = useMemo(() => membersOf(agents), [agents]);
+  const spots = useMemo(() => computeSpots(members, items, running, rectOf), [members, items, running, rectOf, nodes]);
+  const resolver = useRef<PulseResolver>({ rectOf, spotOf: () => null, secretary: () => null });
+  resolver.current = {
+    rectOf,
+    spotOf: (agentId) => spots.get(agentId) ?? null,
+    secretary: () => {
+      const el = ui.secretaryAnchor.current;
+      if (!el) return null;
+      const box = el.getBoundingClientRect();
+      return flow.screenToFlowPosition({ x: box.left + 22, y: box.top + 22 });
+    },
+  };
+
   const attention = useMemo(() => {
     const map = new Map<string, SecretaryBriefing>();
     for (const briefing of briefings) if (briefing.status === "open") map.set(briefing.refItemId, briefing);
@@ -232,7 +268,7 @@ export function SocietyCanvas({
   const onNodeDragStop = useCallback((_: unknown, _node: AnyFlowNode, dragged: AnyFlowNode[]) => {
     setManual((current) => {
       const next = { ...current };
-      for (const node of dragged) if (node.type !== "territory") next[node.id] = { ...node.position };
+      for (const node of dragged) if (node.type !== "territory" && node.type !== "rest") next[node.id] = { ...node.position };
       saveManualPositions(next);
       return next;
     });
@@ -283,11 +319,11 @@ export function SocietyCanvas({
             setLevel(zoomLevelOf(instance.getZoom()));
           }}
           onNodeDragStop={onNodeDragStop}
-          onNodeMouseEnter={(_, node) => node.type !== "territory" && setHovered(node.id)}
+          onNodeMouseEnter={(_, node) => node.type !== "territory" && node.type !== "rest" && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
           onSelectionChange={({ nodes: picked }) => setSelected(picked[0]?.id ?? null)}
           onNodeDoubleClick={(event, node) => {
-            if (node.type !== "territory") onOpenItem(node.id, event.currentTarget as HTMLElement);
+            if (node.type !== "territory" && node.type !== "rest") onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
           fitView
           fitViewOptions={{ padding: 0.12, maxZoom: 0.9 }}
@@ -306,11 +342,13 @@ export function SocietyCanvas({
             pannable
             zoomable
             ariaLabel="全局小地图"
-            nodeColor={(node) => (node.type === "territory" ? "transparent" : node.type === "intent" ? "#4338ca" : node.type === "divergence" ? "#f0b766" : "#c9c5bb")}
+            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "#4338ca" : node.type === "divergence" ? "#f0b766" : "#c9c5bb")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "#d9d6ce" : "transparent")}
             maskColor="rgb(243 242 238 / 0.7)"
             style={{ width: 168, height: 112 }}
           />
+          <AgentLayer members={members} spots={spots} />
+          <PulseLayer resolver={resolver} />
           {children}
         </ReactFlow>
       </div>
