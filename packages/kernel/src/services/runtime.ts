@@ -7,6 +7,7 @@ export interface AdapterInvokeOptions {
   cwd: string;
   timeoutMs: number;
   resumeSessionId?: string;
+  envOverrides?: Record<string, string>;
   onStreamEvent?: (event: { kind: string; text?: string; raw?: unknown }) => void;
 }
 
@@ -85,7 +86,13 @@ export class RuntimeService {
   async invokeAgent(
     agentId: string,
     prompt: string,
-    options: { sliceId?: string; timeoutMs?: number; resumeSessionId?: string; cwd?: string } = {},
+    options: {
+      sliceId?: string;
+      timeoutMs?: number;
+      resumeSessionId?: string;
+      cwd?: string;
+      envOverrides?: Record<string, string>;
+    } = {},
   ): Promise<RunResult> {
     const agent = this.listAgents().find((item) => item.id === agentId);
     if (!agent) {
@@ -128,6 +135,7 @@ export class RuntimeService {
         cwd: options.cwd ?? this.workspaceDir,
         timeoutMs: options.timeoutMs ?? this.defaultTimeoutMs,
         resumeSessionId: options.resumeSessionId,
+        envOverrides: options.envOverrides,
         onStreamEvent: (streamEvent) => {
           this.board.appendEvent(
             agentId,

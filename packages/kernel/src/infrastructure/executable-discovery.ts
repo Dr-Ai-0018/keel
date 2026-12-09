@@ -120,3 +120,40 @@ export function discoverNativeExecutable(
 
   throw new Error(`Unable to locate native executable for "${baseName}" on PATH.`);
 }
+
+export function discoverNpmJsLauncher(
+  binName: string,
+  relativeJsSegments: string[],
+  workspaceDir?: string,
+  explicitCommand?: string,
+): ResolvedLauncher {
+  if (explicitCommand && path.isAbsolute(explicitCommand) && fs.existsSync(explicitCommand)) {
+    const ext = path.extname(explicitCommand).toLowerCase();
+    if (ext === ".js" || ext === ".mjs" || ext === ".cjs") {
+      return { command: process.execPath, prefixArgs: [explicitCommand], resolvedPath: explicitCommand };
+    }
+    if (ext !== ".cmd" && ext !== ".ps1" && ext !== ".bat") {
+      return { command: explicitCommand, prefixArgs: [], resolvedPath: explicitCommand };
+    }
+  }
+
+  const names =
+    process.platform === "win32"
+      ? [`${binName}.exe`, `${binName}.cmd`, `${binName}.ps1`, binName]
+      : [binName];
+  const candidates = findOnPath(names, workspaceDir);
+
+  for (const candidate of candidates) {
+    const ext = path.extname(candidate).toLowerCase();
+    if (ext === ".cmd" || ext === ".ps1" || ext === ".bat") {
+      const siblingJs = path.join(path.dirname(candidate), ...relativeJsSegments);
+      if (fs.existsSync(siblingJs) && fs.statSync(siblingJs).isFile()) {
+        return { command: process.execPath, prefixArgs: [siblingJs], resolvedPath: siblingJs };
+      }
+      continue;
+    }
+    return { command: candidate, prefixArgs: [], resolvedPath: candidate };
+  }
+
+  throw new Error(`Unable to locate "${binName}" CLI executable or its npm JS entrypoint.`);
+}

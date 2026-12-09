@@ -104,7 +104,7 @@ export interface SecretaryBriefing {
 export interface AgentDescriptor {
   id: string;
   name: string;
-  adapter: "mock" | "codex-cli" | "claude-cli" | "http-worker";
+  adapter: "mock" | "codex-cli" | "claude-cli" | "agy-cli" | "grok-cli" | "dsh-cli" | "pi-cli" | "http-worker";
   role: "secretary" | "member" | "verifier";
   capabilities: string[];
   status: "idle" | "running" | "error";

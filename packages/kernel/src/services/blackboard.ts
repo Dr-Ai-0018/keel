@@ -39,6 +39,7 @@ export interface SendMailInput {
   subject: string;
   body: string;
   refItemId?: string | null;
+  hop?: number;
 }
 
 function nowIso(): string {
@@ -302,7 +303,13 @@ export class BlackboardService {
     return this.appendEvent(
       input.from,
       "mail.sent",
-      { from: input.from, to: input.to, subject: input.subject, body: input.body },
+      {
+        from: input.from,
+        to: input.to,
+        subject: input.subject,
+        body: input.body,
+        hop: input.hop ?? 0,
+      },
       input.refItemId ?? null,
     );
   }

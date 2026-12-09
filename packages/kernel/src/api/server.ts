@@ -103,6 +103,46 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      if (method === "POST" && pathname === "/api/mail") {
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const event = kernel.board.sendMail({
+          from: String(body.from ?? "human-owner"),
+          to: String(body.to ?? ""),
+          subject: String(body.subject ?? ""),
+          body: String(body.body ?? ""),
+          refItemId: body.refItemId ? String(body.refItemId) : null,
+          hop: typeof body.hop === "number" ? body.hop : 0,
+        });
+        sendJson(res, 201, { event });
+        return;
+      }
+
+      const claimMatch = pathname.match(/^\/api\/board\/items\/([^/]+)\/(claim|release)$/);
+      if (method === "POST" && claimMatch) {
+        const itemId = decodeURIComponent(claimMatch[1] ?? "");
+        const op = claimMatch[2];
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const item =
+          op === "claim"
+            ? kernel.board.claimOwner(itemId, String(body.owner ?? "member"), (body.state as never) ?? "editing")
+            : kernel.board.releaseOwner(itemId, String(body.actor ?? "member"), (body.nextState as never) ?? "done");
+        sendJson(res, 200, { item });
+        return;
+      }
+
+      const invokeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/invoke$/);
+      if (method === "POST" && invokeMatch) {
+        const agentId = decodeURIComponent(invokeMatch[1] ?? "");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const result = await kernel.runtime.invokeAgent(agentId, String(body.prompt ?? ""), {
+          sliceId: body.sliceId ? String(body.sliceId) : undefined,
+          resumeSessionId: body.resumeSessionId ? String(body.resumeSessionId) : undefined,
+          timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+        });
+        sendJson(res, 200, { result });
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/briefings") {
         const status = url.searchParams.get("status") as "open" | "handled" | null;
         sendJson(res, 200, { briefings: kernel.secretary.listBriefings(status ?? undefined) });

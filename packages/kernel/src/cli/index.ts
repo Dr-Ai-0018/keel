@@ -24,8 +24,11 @@ async function main(): Promise<void> {
         "  keel health",
         "  keel board [zone]",
         "  keel intent <title> <summary>",
+        "  keel mail <from> <to> <subject> <body>",
+        "  keel propose <author> <title> <summary>",
         "  keel briefings [open|handled]",
         "  keel decide <divergenceId> <adopt|debate|override_experiment> <note>",
+        "  keel invoke <agentId> <prompt>",
       ].join("\n"),
     );
     return;
@@ -64,6 +67,57 @@ async function main(): Promise<void> {
           divergenceId,
           action,
           note: noteParts.join(" "),
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (command === "mail") {
+    const [from, to, subject, ...bodyParts] = rest;
+    if (!from || !to || !subject || bodyParts.length === 0) {
+      throw new Error("Usage: keel mail <from> <to> <subject> <body>");
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", "/api/mail", { from, to, subject, body: bodyParts.join(" ") }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "propose") {
+    const [author, title, ...summaryParts] = rest;
+    if (!author || !title || summaryParts.length === 0) {
+      throw new Error("Usage: keel propose <author> <title> <summary>");
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", "/api/board/items", {
+          zone: "proposals",
+          kind: "governance_proposal",
+          author,
+          title,
+          summary: summaryParts.join(" "),
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "invoke") {
+    const [agentId, ...promptParts] = rest;
+    if (!agentId || promptParts.length === 0) {
+      throw new Error("Usage: keel invoke <agentId> <prompt>");
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", `/api/agents/${encodeURIComponent(agentId)}/invoke`, {
+          prompt: promptParts.join(" "),
         }),
         null,
         2,
