@@ -125,7 +125,9 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
   let steps = 0;
 
   const ownedBy = (agentId: string) =>
-    board.listItems({ zone: "tasks", owner: agentId }).find((item) => item.ownerState === "editing");
+    board
+      .listItems({ zone: "tasks", owner: agentId })
+      .find((item) => item.ownerState === "editing" || item.ownerState === "reviewing");
   const openTasks = () =>
     board
       .listItems({ zone: "tasks", status: "active" })
@@ -134,8 +136,8 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
   const idle = () => MEMBER_IDS.filter((id) => !ownedBy(id));
   const intentId = () => board.getActiveIntent()?.id;
 
-  async function claim(agentId: string, task: BoardItem): Promise<string> {
-    board.claimOwner(task.id, agentId, "editing");
+  async function claim(agentId: string, task: BoardItem, state: "editing" | "reviewing" = "editing"): Promise<string> {
+    board.claimOwner(task.id, agentId, state);
     await runtime.invokeAgent(agentId, `开始处理「${task.title}」`, { sliceId: task.id });
     return `${agentId} claimed ${task.title}`;
   }
@@ -178,6 +180,16 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
         payload: { links: { derivedFrom: [intentId()].filter(Boolean) } },
       });
       return claim(agentId, task);
+    }
+    if (roll < 0.32 && free.length > 0 && open.length === 0 && taskPool.length === 0) {
+      // Nothing new to start: someone picks up a finished slice for review.
+      const done = board.listItems({ zone: "tasks", status: "active" }).filter((item) => !item.owner && item.ownerState === "done");
+      if (done.length > 0) {
+        const agentId = pick(free);
+        const task = pick(done);
+        await claim(agentId, task, "reviewing");
+        return `${agentId} reviewing ${task.title}`;
+      }
     }
     if (roll < 0.55 && busy.length > 0) {
       const agentId = pick(busy);
