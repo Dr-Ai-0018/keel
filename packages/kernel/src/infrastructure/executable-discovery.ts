@@ -146,9 +146,15 @@ export function discoverNpmJsLauncher(
   for (const candidate of candidates) {
     const ext = path.extname(candidate).toLowerCase();
     if (ext === ".cmd" || ext === ".ps1" || ext === ".bat") {
-      const siblingJs = path.join(path.dirname(candidate), ...relativeJsSegments);
+      const candidateDir = path.dirname(candidate);
+      const siblingJs = path.join(candidateDir, ...relativeJsSegments);
       if (fs.existsSync(siblingJs) && fs.statSync(siblingJs).isFile()) {
         return { command: process.execPath, prefixArgs: [siblingJs], resolvedPath: siblingJs };
+      }
+      // Also support node_modules/.bin/<bin>.cmd -> ../<package>/...
+      const parentJs = path.join(candidateDir, "..", ...relativeJsSegments.slice(1));
+      if (relativeJsSegments[0] === "node_modules" && fs.existsSync(parentJs) && fs.statSync(parentJs).isFile()) {
+        return { command: process.execPath, prefixArgs: [parentJs], resolvedPath: parentJs };
       }
       continue;
     }
