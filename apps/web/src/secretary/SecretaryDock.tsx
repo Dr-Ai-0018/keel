@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { AlertTriangle, GitFork, Sparkles } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertTriangle, ChevronDown, ChevronUp, GitFork, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import type { SecretaryBriefing } from "@keel/shared";
 import { api } from "../lib/api";
@@ -25,6 +25,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   const connection = useSociety((s) => s.connection);
   const [expanded, setExpanded] = useState(false);
   const [acking, setAcking] = useState<string | null>(null);
+  // null = follow the briefings (folded when quiet); a boolean is the human's own choice.
+  const [userFolded, setUserFolded] = useState<boolean | null>(null);
+  const bodyId = useId();
 
   const open = useMemo(
     () => briefings.filter((b) => b.status === "open").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -33,6 +36,15 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   const owned = useMemo(() => [...items.values()].filter((item) => item.owner && item.status === "active").length, [items]);
   const busy = Object.keys(running).length;
   const shown = expanded ? open : open.slice(0, 3);
+
+  // A new briefing is worth unfolding for, even if the human folded the dock earlier.
+  const seen = useRef(open.length);
+  useEffect(() => {
+    if (open.length > seen.current) setUserFolded(null);
+    seen.current = open.length;
+  }, [open.length]);
+  const folded = !inline && (userFolded ?? (open.length === 0 && connection !== "offline"));
+  const status = connection === "offline" ? "内核暂时离线" : open.length > 0 ? `${open.length} 件事需要你看` : "大家各忙各的";
 
   const acknowledge = async (briefing: SecretaryBriefing) => {
     setAcking(briefing.id);
@@ -49,35 +61,75 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   return (
     <aside
       aria-label="天晴小秘书"
-      className={inline ? "panel md:sticky md:top-5" : "panel pointer-events-auto absolute top-3 right-3 z-20 w-[300px] max-w-[calc(100%-24px)]"}
+      className={
+        inline
+          ? "panel md:sticky md:top-5"
+          : `panel pointer-events-auto absolute top-3 right-3 z-20 max-w-[calc(100%-24px)] ${folded ? "w-auto rounded-full" : "w-[300px]"}`
+      }
     >
-      <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
-        <span
-          ref={
-            inline
-              ? undefined
-              : (el) => {
-                  ui.secretaryAnchor.current = el;
-                }
-          }
-          className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-[13px] font-semibold text-write"
-          aria-hidden="true"
-        >
-          秘
-        </span>
-        <div className="min-w-0 flex-1">
-          <div className="text-[13.5px] font-semibold">天晴小秘书</div>
-          <div className="text-[12px] text-ink-3">
-            {busy} 名成员在运行 · {owned} 个切片在手
-          </div>
-        </div>
-        {open.length > 0 && (
-          <span className="rounded-full bg-attention-soft px-2 py-px text-[12px] font-medium text-attention tabular-nums" aria-label={`${open.length} 条需要你看`}>
+      {(() => {
+        const avatar = (
+          <span
+            ref={
+              inline
+                ? undefined
+                : (el) => {
+                    ui.secretaryAnchor.current = el;
+                  }
+            }
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-[13px] font-semibold text-write"
+            aria-hidden="true"
+          >
+            秘
+          </span>
+        );
+        const badge = open.length > 0 && (
+          <span className="rounded-full bg-attention-soft px-2 py-px text-[12px] font-medium text-attention tabular-nums" aria-hidden="true">
             {open.length}
           </span>
-        )}
-      </div>
+        );
+        if (inline) {
+          return (
+            <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
+              {avatar}
+              <div className="min-w-0 flex-1">
+                <div className="text-[13.5px] font-semibold">天晴小秘书</div>
+                <div className="text-[12px] text-ink-3">
+                  {busy} 名成员在运行 · {owned} 个切片在手
+                </div>
+              </div>
+              {badge}
+            </div>
+          );
+        }
+        return (
+          <button
+            type="button"
+            aria-expanded={!folded}
+            aria-controls={bodyId}
+            aria-label={`天晴小秘书：${status}。${folded ? "展开" : "收起"}`}
+            onClick={() => setUserFolded(!folded)}
+            className={`flex w-full items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2"} hover:bg-ink/[0.02]`}
+          >
+            {avatar}
+            <span className="min-w-0 flex-1">
+              <span className="block text-[13.5px] font-semibold">天晴小秘书</span>
+              <span className={`block text-[12px] ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
+                {folded ? status : `${busy} 名成员在运行 · ${owned} 个切片在手`}
+              </span>
+            </span>
+            {badge}
+            {folded ? (
+              <ChevronDown size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
+            ) : (
+              <ChevronUp size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
+            )}
+          </button>
+        );
+      })()}
 
+      {folded ? null : (
+      <div id={bodyId}>
       {connection === "offline" ? (
         <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-danger">内核暂时离线。恢复后我会把错过的事补齐。</p>
       ) : open.length === 0 ? (
@@ -140,6 +192,8 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             </li>
           )}
         </ul>
+      )}
+      </div>
       )}
     </aside>
   );

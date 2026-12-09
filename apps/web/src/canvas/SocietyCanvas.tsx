@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
   MarkerType,
   MiniMap,
@@ -14,7 +15,9 @@ import {
   type NodeTypes,
   type EdgeTypes,
   type Viewport,
+  type FitViewOptions,
 } from "@xyflow/react";
+import { Scan } from "lucide-react";
 import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
 import { useSociety } from "../store/society";
 import { prefersReducedMotion, useUi } from "../app/ui";
@@ -223,16 +226,41 @@ export function SocietyCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemList, items, layout, nodes.length, focusId]);
 
+  const ui = useUi();
+  /**
+   * Frame the ground around whatever floats over it: the secretary dock owns
+   * the top-right corner, so the right edge is padded by its real footprint.
+   */
+  const framing = useCallback((): FitViewOptions => {
+    const edge = 28;
+    const dock = ui.secretaryAnchor.current?.closest("aside");
+    const pane = dock?.offsetParent;
+    let right = edge;
+    let top = edge;
+    if (dock && pane) {
+      const d = dock.getBoundingClientRect();
+      const p = pane.getBoundingClientRect();
+      const besideIt = p.right - d.left + 16;
+      const belowIt = d.bottom - p.top + 16;
+      // Give up whichever strip costs less ground: a column on wide screens, a band on tall ones.
+      if ((p.width - besideIt) * p.height >= p.width * (p.height - belowIt)) right = besideIt;
+      else top = belowIt;
+    }
+    return {
+      padding: { top: `${Math.round(top)}px`, bottom: `${edge}px`, left: `${edge}px`, right: `${Math.round(right)}px` },
+      maxZoom: 0.9,
+    };
+  }, [ui]);
+
   // Fit once, after the first real snapshot has been measured.
   const initialized = useNodesInitialized();
   const fitted = useRef(false);
   useEffect(() => {
     if (fitted.current || !initialized || itemList.length === 0) return;
     fitted.current = true;
-    requestAnimationFrame(() => void flow.fitView({ padding: 0.1, maxZoom: 0.9 }));
-  }, [initialized, itemList.length, flow]);
+    requestAnimationFrame(() => void flow.fitView(framing()));
+  }, [initialized, itemList.length, flow, framing]);
 
-  const ui = useUi();
   const members = useMemo(() => membersOf(agents), [agents]);
   const spots = useMemo(() => computeSpots(members, items, running, rectOf), [members, items, running, rectOf, nodes]);
   const resolver = useRef<PulseResolver>({ rectOf, spotOf: () => null, secretary: () => null });
@@ -284,7 +312,7 @@ export function SocietyCanvas({
         void flow.setCenter(rect.x + rect.w / 2, rect.y + rect.h / 2 + (opts?.offsetY ?? 0), { zoom, duration: duration() });
       },
       overview() {
-        void flow.fitView({ padding: 0.12, duration: duration(), maxZoom: 0.9 });
+        void flow.fitView({ ...framing(), duration: duration() });
       },
       resetLayout() {
         saveManualPositions({});
@@ -336,7 +364,11 @@ export function SocietyCanvas({
           aria-label="共享背景画布"
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
-          <Controls position="bottom-left" showInteractive={false} aria-label="镜头控制" />
+          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label="镜头控制">
+            <ControlButton title="回到全景" aria-label="回到全景" onClick={() => void flow.fitView({ ...framing(), duration: prefersReducedMotion() ? 0 : 650 })}>
+              <Scan strokeWidth={1.75} />
+            </ControlButton>
+          </Controls>
           <MiniMap
             position="bottom-right"
             pannable
