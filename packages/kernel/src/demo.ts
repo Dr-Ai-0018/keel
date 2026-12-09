@@ -194,7 +194,9 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
         });
         return `${agentId} wrote ${title}`;
       }
-      board.amendItem({ itemId: slice.id, actor: agentId, summary: `${slice.summary}（已更新）`, reason: "progress" });
+      const base = slice.summary.replace(/（进度 \d+%）$/, "");
+      const progress = Math.min(95, Number(/（进度 (\d+)%）$/.exec(slice.summary)?.[1] ?? 0) + 15);
+      board.amendItem({ itemId: slice.id, actor: agentId, summary: `${base}（进度 ${progress}%）`, reason: "progress" });
       return `${agentId} amended ${slice.title}`;
     }
     if (roll < 0.72 && busy.length > 0) {
@@ -210,7 +212,8 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
       board.releaseOwner(slice.id, agentId, "done");
       return `${agentId} finished ${slice.title}`;
     }
-    if (roll < 0.86 && busy.length > 0) {
+    const openHighlights = kernel.secretary.listBriefings("open").filter((b) => b.triggerKind !== "divergence.opened");
+    if (roll < 0.86 && busy.length > 0 && openHighlights.length === 0 && steps % 9 === 0) {
       const agentId = pick(busy);
       const slice = ownedBy(agentId)!;
       board.flagHighlight(slice.id, agentId, "这里有个意外发现，值得人类看一眼");
