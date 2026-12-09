@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 
 export interface KernelConfig {
@@ -9,8 +10,38 @@ export interface KernelConfig {
   maxBodyBytes: number;
 }
 
+function loadDotEnvIfPresent(envFilePath: string): void {
+  if (!fs.existsSync(envFilePath) || !fs.statSync(envFilePath).isFile()) {
+    return;
+  }
+  const content = fs.readFileSync(envFilePath, "utf8");
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) {
+      continue;
+    }
+    const eqIndex = line.indexOf("=");
+    if (eqIndex <= 0) {
+      continue;
+    }
+    const key = line.slice(0, eqIndex).trim();
+    let value = line.slice(eqIndex + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    if (key && process.env[key] === undefined) {
+      process.env[key] = value;
+    }
+  }
+}
+
 export function loadConfig(overrides: Partial<KernelConfig> = {}): KernelConfig {
   const rootDir = process.cwd();
+  loadDotEnvIfPresent(path.join(rootDir, ".env"));
+
   const config: KernelConfig = {
     host: overrides.host ?? process.env.KEEL_HOST ?? "127.0.0.1",
     port: overrides.port ?? Number(process.env.KEEL_PORT ?? 4318),

@@ -244,12 +244,16 @@ export class GrokCliAdapter implements AgentAdapter {
       args.push("--resume", options.resumeSessionId);
     }
 
+    const defaultGrokEnv: Record<string, string> = {
+      GROK_DISABLE_AUTOUPDATER: "1",
+      ...(process.env.KEEL_GROK_HOME ? { GROK_HOME: process.env.KEEL_GROK_HOME } : {}),
+    };
     const run = await runManagedJsonlProcess({
       command: launcher.command,
       args,
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
-      envOverrides: { GROK_DISABLE_AUTOUPDATER: "1", ...options.envOverrides },
+      envOverrides: { ...defaultGrokEnv, ...options.envOverrides },
       onJsonlEvent: (evt) => {
         if (evt.parsed) {
           options.onStreamEvent?.({ kind: "grok.event", raw: evt.parsed });
@@ -303,12 +307,16 @@ export class DshCliAdapter implements AgentAdapter {
     }
     args.push(prompt);
 
+    const defaultDshEnv: Record<string, string> = {
+      ...(process.env.KEEL_DSH_HOME ? { DSH_HOME: process.env.KEEL_DSH_HOME } : {}),
+      ...(process.env.KEEL_DSH_AGENTS_HOME ? { DSH_AGENTS_HOME: process.env.KEEL_DSH_AGENTS_HOME } : {}),
+    };
     const run = await runManagedJsonlProcess({
       command: launcher.command,
       args,
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
-      envOverrides: options.envOverrides,
+      envOverrides: { ...defaultDshEnv, ...options.envOverrides },
       onJsonlEvent: (evt) => {
         if (evt.parsed) {
           options.onStreamEvent?.({ kind: "dsh.event", raw: evt.parsed });
