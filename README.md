@@ -10,6 +10,7 @@ Keel 是一个面向**主动创造者**的轻量多 Agent 协作内核。它不�
 
 - `packages/shared`：前后端与外部 Worker 共用的 TypeScript 协议与类型。
 - `packages/kernel`：基于 Node 24 原生 `node:sqlite`（WAL 模式）与 `node:http` 的轻内核、固定秘书、Harness 适配器与超薄 CLI。
+- `apps/web`：蜂群社会画布。共享背景即画布，原始构想居中，成员走到自己持有的切片上，读写与邮件以脉冲呈现；秘书停在人身边，只在分歧、阻塞、高光时亮信标，人类在决策剧场里拍板。
 - `workers/`：语言无关的“辅”能力扩展位（如 Python PyTorch / 科研脚本 / 检索服务）。
 - `workspace/`：项目真实文件产物区。
 
@@ -30,6 +31,38 @@ pnpm dev:kernel
 node packages/kernel/src/cli/index.ts health
 node packages/kernel/src/cli/index.ts intent "项目构想" "验证多模型共创闭环"
 node packages/kernel/src/cli/index.ts briefings open
+```
+
+## 工作台（apps/web）
+
+不接真实 CLI、不消耗额度的本地演示：内存账本 + mock 成员组成的小社会，持续产生真实事件流。
+
+```powershell
+pnpm dev:demo
+```
+
+另开一个终端：
+
+```powershell
+pnpm --filter @keel/web dev
+```
+
+打开 `http://localhost:5173/`。Vite 把 `/api` 代理到 `127.0.0.1:4318`，可用 `KEEL_KERNEL_URL` 指向其他内核；演示节奏可用 `KEEL_DEMO_INTERVAL_MS` 调整（默认 1600）。演示重启会清空账本，页面会自动重新引导。
+
+- **画布**：拖动卡片会记住位置，「恢复自动布局」可清除；缩放决定细节层级，双击或回车打开卡片。
+- **列表**：同一片共享背景的阅读顺序，是键盘与窄屏的替代路径；768px 以下默认进入列表。
+- **成员面板**：点击成员即可绕过秘书直接点名运行。
+
+验证：
+
+```powershell
+pnpm --filter @keel/web build
+```
+
+浏览器冒烟（自行在独立端口启动演示内核与页面）。已安装 Playwright 浏览器时直接运行；也可以用系统里的 Edge：
+
+```powershell
+$env:KEEL_E2E_CHANNEL='msedge'; pnpm --filter @keel/web e2e
 ```
 
 ## License
