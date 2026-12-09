@@ -59,9 +59,20 @@ export function discoverCodexLauncher(workspaceDir?: string, explicitCommand?: s
 
   const names =
     process.platform === "win32"
-      ? ["codex.cmd", "codex.ps1", "codex.exe", "codex"]
+      ? ["codex.exe", "codex.cmd", "codex.ps1", "codex"]
       : ["codex"];
   const candidates = findOnPath(names, workspaceDir).filter((p) => !isCodexDesktopPath(p));
+
+  if (process.platform === "win32" && process.env.LOCALAPPDATA) {
+    const standaloneCodex = path.join(process.env.LOCALAPPDATA, "Programs", "OpenAI", "Codex", "bin", "codex.exe");
+    if (
+      fs.existsSync(standaloneCodex) &&
+      fs.statSync(standaloneCodex).isFile() &&
+      (!workspaceDir || !isInsideDirectory(standaloneCodex, workspaceDir))
+    ) {
+      candidates.push(path.resolve(standaloneCodex));
+    }
+  }
 
   for (const candidate of candidates) {
     const ext = path.extname(candidate).toLowerCase();
