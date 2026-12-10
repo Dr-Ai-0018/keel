@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
 import { secretaryId } from "./members.mjs";
 import { mergeConflictOption } from "./merge-conflicts.mjs";
-import { actualModelLabel, modelRows, modelWarning } from "./models.mjs";
+import { actualModelLabel, modelRows, modelWarning, readRunModelEvidence } from "./models.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
@@ -145,7 +145,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   return {
     condition: metadata.condition, rep: metadata.rep, dryRun: metadata.dryRun, outcome: metadata.outcome,
     agentIds: metadata.agentIds, stall: metadata.stall ?? null, mockDeclineOffers: metadata.mockDeclineOffers,
-    models: modelRows(allAgents, metadata.modelConfigs, events),
+    models: modelRows(allAgents, { ...metadata.modelConfigs, ...metadata.runModelEvidence }, events),
     offers: events.filter(({ kind }) => kind === "swarm.offered").length,
     peerRuns: runs.filter(({ purpose }) => purpose === "review").length,
     recommendations: Object.fromEntries(["llm", "rule"].map((source) => [source,
@@ -243,6 +243,7 @@ export async function analyze(dir) {
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
     ["run", "tasks", "events", "runs", "board", "actions"].map((name) => readJson(path.join(out, `${name}.json`))),
   );
+  metadata.runModelEvidence = await readRunModelEvidence(metadata);
   const prices = metadata.pricingEnabled ? await loadPrices(path.join(out, "prices.json")) : undefined;
   const acceptance = [];
   for (const task of tasks) {

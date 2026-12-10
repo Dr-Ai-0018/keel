@@ -17,7 +17,9 @@ node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 
 默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式的临时配置为 Codex 追加 `-m gpt-6.1-sol`，其他成员按 CLI 配置选模型。
 
-正式开跑前核对控制台上的「预期模型 / 配置模型」清单。报告优先采用本轮适配器事件上报的模型，缺失时显示开跑前的配置来源，均无证据时写「未核实」。同一成员观测到多个模型时全部列出，任一与预期不符会在报告顶部提示。配置来源为已知的 CLI 模型参数、Claude `ANTHROPIC_MODEL` 或 `settings.json` 的 `model`、Grok `config.toml` 的 `[models].default`、Pi `settings.json` 的 `defaultModel`。Mock 的实际模型统一显示「未核实」。
+正式开跑前核对控制台上的「预期模型 / 配置模型」清单。报告优先采用本轮适配器事件，其次采用日志或配置证据。均无证据时写「未核实」。同一成员观测到多个模型时全部列出，任一与预期不符会在报告顶部提示。比较时忽略大小写和末尾的括号档位，显示时保留原文。配置来源包括 CLI 模型参数、Claude `ANTHROPIC_MODEL` 或 `settings.json` 的 `model`、Grok `config.toml` 的 `[models].default`、Pi `settings.json` 的 `defaultModel`。
+
+agy 从用户目录下 `.gemini/antigravity-cli/cli.log` 取本轮时间内最后一次模型选择，只记录 `label`。开跑前或找不到本轮匹配时取日志中的最后一条，并标为「最近一次」。dsh 从用户目录下 `.dsh/cordis.patch.yml` 的 `agent-default-model` 项只提取 `model`，比较时忽略 `workbuddy/` 前缀。重生成旧报告时可从现存日志和全局配置补查，因此 dsh 的补查值反映重生成时的配置。Mock 的实际模型统一显示「未核实」。
 
 启动 Claude 成员前，请在运行实验或冒烟的同一个 shell 设置 `CLAUDE_CONFIG_DIR`。缺失时脚本会发出警告并继续。
 

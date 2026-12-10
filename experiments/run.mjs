@@ -10,7 +10,7 @@ import {
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
 import { isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
-import { printModelConfigs, readModelConfigs } from "./models.mjs";
+import { printModelConfigs, readModelConfigs, readRunModelEvidence } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
@@ -598,6 +598,7 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
       }
       if (failure) metadata.outcome = "error";
       metadata.finishedAt = new Date().toISOString();
+      if (!options.dryRun) metadata.runModelEvidence = await readRunModelEvidence(metadata);
       await writeJson(path.join(out, "actions.json"), actions);
       await writeJson(path.join(out, "run.json"), metadata);
       await log(`结束状态 ${metadata.outcome}，内核退出已确认 ${Boolean(metadata.shutdown)}`);

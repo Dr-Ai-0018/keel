@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { codexExperimentModel, experimentAgents, secretaryId } from "../members.mjs";
-import { actualModelLabel, modelRows, modelWarning, observeAdapterModels, readModelConfigs } from "../models.mjs";
+import { actualModelLabel, modelRows, modelWarning, observeAdapterModels, readModelConfigs, readRunModelEvidence } from "../models.mjs";
 
 test("experiment appends the Codex pin without mutating the source or giving mock a real adapter", async () => {
   const source = { id: "codex-member", adapter: "codex-cli", model: "ignored", extraArgs: ["--existing"] };
@@ -24,6 +24,10 @@ test("preflight projects only model settings and honors flags and config directo
     [path.join("claude-profile", "settings.json"), '{"model":"claude-opus-5-5","unrelated":"fixture"}'],
     [path.join("pi-profile", "settings.json"), '{"defaultModel":"qwen4-35b-a3b","model":"wrong-field"}'],
     [path.join(home, ".grok", "config.toml"), '[models]\ndefault = "grok-4.7"\n[model.other]\nmodel = "example"'],
+    [path.join(home, ".gemini", "antigravity-cli", "cli.log"),
+      'I1210 10:00:00.123456 42 model_config_manager.go:1] Propagating selected model override to backend: label="Gemini 4 Neon (High)"'],
+    [path.join(home, ".dsh", "cordis.patch.yml"),
+      '- id: different-agent\n  config:\n    model: other\n- id: agent-default-model\n  config:\n    other: fixture\n    model: "workbuddy/deepseek-v4.1-flash" # comment\n- id: another-agent\n  model: other'],
   ]);
   const reads = [];
   const configs = await readModelConfigs([
@@ -35,7 +39,46 @@ test("preflight projects only model settings and honors flags and config directo
   ], { home, env, read: async (file) => { reads.push(file); return files.get(file); } });
   assert.deepEqual(reads.sort(), [...files.keys()].sort());
   assert.deepEqual(Object.values(configs).map((entry) => entry?.model ?? null),
-    ["gpt-6.1-sol", "claude-opus-5-5", "grok-4.7", "alternate", "qwen4-35b-a3b", null, null, null]);
+    ["gpt-6.1-sol", "claude-opus-5-5", "grok-4.7", "alternate", "qwen4-35b-a3b", "Gemini 4 Neon (High)",
+      "workbuddy/deepseek-v4.1-flash", null]);
+  const rows = modelRows(["agy-member", "dsh-member"], configs);
+  assert.deepEqual(rows.map(actualModelLabel), [
+    "Gemini 4 Neon (High)（agy 运行日志（最近一次））", "workbuddy/deepseek-v4.1-flash（dsh 全局配置）",
+  ]);
+  assert.equal(modelWarning(rows), null);
+});
+
+test("legacy agy evidence picks the last model inside the run and labels a recent fallback", async () => {
+  const line = (time, model) => `${time} 42 model_config_manager.go:1] Propagating selected model override to backend: label="${model}"`;
+  const log = [
+    line("I1210 10:00:01.123456", "Gemini 4 Neon (Low)"),
+    line("I1210 10:00:02.123456", "GEMINI 4 NEON (High)"),
+    line("I1210 10:00:03.123456", "https://example.invalid/model"),
+    line("I1210 10:00:04.123456", "Another Model"),
+  ].join("\r\n");
+  const options = { read: async () => log };
+  const metadata = { agentIds: ["agy-member"], modelConfigs: { "agy-member": null },
+    startedAt: new Date(2026, 11, 10, 10, 0, 1).toISOString(),
+    finishedAt: new Date(2026, 11, 10, 10, 0, 4).toISOString() };
+  const evidence = await readRunModelEvidence(metadata, options);
+  assert.deepEqual(evidence, { "agy-member": { model: "GEMINI 4 NEON (High)", source: "agy 运行日志" } });
+  assert.equal(modelWarning(modelRows(metadata.agentIds, evidence)), null);
+  const later = { ...metadata, startedAt: new Date(2026, 11, 11, 10).toISOString(),
+    finishedAt: new Date(2026, 11, 11, 11).toISOString() };
+  assert.deepEqual(await readRunModelEvidence(later, options),
+    { "agy-member": { model: "Another Model", source: "agy 运行日志（最近一次）" } });
+  const noReads = { read: async () => assert.fail("saved evidence and mock must skip local reads") };
+  assert.deepEqual(await readRunModelEvidence({ ...later, runModelEvidence: evidence }, noReads), evidence);
+  assert.deepEqual(await readRunModelEvidence({ ...later, dryRun: true }, noReads), {});
+});
+
+test("dsh ignores models outside the selected patch item and unreadable configuration", async () => {
+  const agents = [{ id: "dsh-member", adapter: "dsh-cli" }];
+  const text = '- id: agent-default-model\n  config:\n    other: fixture\n- id: other\n  model: should-not-match';
+  for (const read of [async () => text, async () => { throw new Error("unreadable"); }]) {
+    const configs = await readModelConfigs(agents, { read });
+    assert.equal(actualModelLabel(modelRows(["dsh-member"], configs)[0]), "未核实");
+  }
 });
 
 test("runtime evidence takes precedence and mismatch warnings use only verified model fields", async () => {

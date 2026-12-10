@@ -12,13 +12,20 @@ const modelIds = {
   "pi-member": "qwen4-35b-a3b",
 };
 const modelMember = (id) => id === secretaryId ? "pi-member" : id;
-const compare = (model) => model.toLowerCase().replace(/[\s._-]+/g, "");
+const tierSuffix = / \([a-z][a-z -]*\)$/i;
+const compare = (model, member) => {
+  const name = member === "dsh-member" ? model.replace(/^workbuddy\//i, "") : model;
+  return name.replace(tierSuffix, "").toLowerCase().replace(/[\s._-]+/g, "");
+};
 const streamKind = "experiment.model";
+const agyLog = "agy 运行日志";
+const recentAgyLog = `${agyLog}（最近一次）`;
+const localAdapters = { "agy-member": "agy-cli", "dsh-member": "dsh-cli" };
 
 function modelName(value) {
   if (typeof value !== "string") return null;
   const name = value.trim();
-  return name.length <= 100 && /^[a-z0-9][-a-z0-9._/]*(?: [a-z0-9][-a-z0-9._/]*)*$/i.test(name)
+  return name.length <= 100 && /^[a-z0-9][-a-z0-9._/]*(?: [a-z0-9][-a-z0-9._/]*)*$/i.test(name.replace(tierSuffix, ""))
     && !/^(?:sk[-_]|gh[pousr]_|xai-|eyJ)/.test(name) ? name : null;
 }
 
@@ -32,12 +39,66 @@ function argModel(args = []) {
   return null;
 }
 
-async function configModel(agent, { home, env, read }) {
+function agyLogInWindow(line, start, end) {
+  const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)\b/.exec(line);
+  if (iso) {
+    const time = Date.parse(iso[0]);
+    return time >= start && time <= end;
+  }
+  // Go log timestamps are local time and omit the year.
+  const local = /^[IWEF](\d\d)(\d\d) +(\d\d:\d\d:\d\d)(?:\.(\d+))? /.exec(line);
+  if (!local) return false;
+  const [, month, day, clock, fraction = ""] = local;
+  const years = new Set([new Date(start).getFullYear(), new Date(end).getFullYear()]);
+  return [...years].some((year) => {
+    const time = Date.parse(`${year}-${month}-${day}T${clock}.${fraction.padEnd(3, "0").slice(0, 3)}`);
+    return time >= start && time <= end;
+  });
+}
+
+function agyLogModel(text, window) {
+  const start = Date.parse(window?.startedAt);
+  const end = Date.parse(window?.finishedAt);
+  let recent = null;
+  let inWindow = null;
+  for (const line of text.split(/\r?\n/)) {
+    const match = /\bmodel_config_manager\.go:\d+\b[^\r\n]*?Propagating selected model override to backend: label="([^"\\]+)"/.exec(line);
+    const model = modelName(match?.[1]);
+    if (!model) continue;
+    recent = model;
+    if (start <= end && agyLogInWindow(line, start, end)) inWindow = model;
+  }
+  if (inWindow) return { model: inWindow, source: agyLog };
+  return recent ? { model: recent, source: recentAgyLog } : null;
+}
+
+function dshConfigModel(text) {
+  const lines = text.split(/\r?\n/);
+  const item = lines.findIndex((line) => /^ *- +id: *(?:agent-default-model|"agent-default-model"|'agent-default-model') *(?:#.*)?$/.test(line));
+  if (item < 0) return null;
+  const indent = lines[item].match(/^ */)[0].length;
+  for (const line of lines.slice(item + 1)) {
+    if (/^ *(?:#.*)?$/.test(line)) continue;
+    if (line.match(/^ */)[0].length <= indent) break;
+    const match = /^ +model: *(?:"([^"]+)"|'([^']+)'|([^#]+?)) *(?:#.*)?$/.exec(line);
+    if (match) return modelName(match[1] ?? match[2] ?? match[3]);
+  }
+  return null;
+}
+
+async function configModel(agent, { home, env, read, window }) {
   const flags = ["codex-cli", "claude-cli", "grok-cli", "pi-cli"];
   const flag = flags.includes(agent.adapter) ? argModel(agent.extraArgs) : null;
   if (flag) return { model: flag, source: "CLI 参数" };
   const setting = (key) => agent.env?.[key] ?? env[key];
   try {
+    if (agent.adapter === "agy-cli") {
+      return agyLogModel(await read(path.join(home, ".gemini", "antigravity-cli", "cli.log"), "utf8"), window);
+    }
+    if (agent.adapter === "dsh-cli") {
+      const model = dshConfigModel(await read(path.join(home, ".dsh", "cordis.patch.yml"), "utf8"));
+      if (model) return { model, source: "dsh 全局配置" };
+    }
     if (agent.adapter === "claude-cli") {
       const override = modelName(setting("ANTHROPIC_MODEL"));
       if (override) return { model: override, source: "ANTHROPIC_MODEL" };
@@ -65,9 +126,20 @@ async function configModel(agent, { home, env, read }) {
   return null;
 }
 
-export async function readModelConfigs(agents, { home = homedir(), env = process.env, read = readFile } = {}) {
+export async function readModelConfigs(agents, { home = homedir(), env = process.env, read = readFile, window } = {}) {
   return Object.fromEntries(await Promise.all(agents.map(async (agent) =>
-    [agent.id, await configModel(agent, { home, env, read })])));
+    [agent.id, await configModel(agent, { home, env, read, window })])));
+}
+
+export async function readRunModelEvidence(metadata, options) {
+  if (metadata.dryRun) return {};
+  if (metadata.runModelEvidence) return metadata.runModelEvidence;
+  const agents = Object.entries(localAdapters)
+    .filter(([id, adapter]) => metadata.agentIds.includes(id)
+      && (adapter === "agy-cli" || !metadata.modelConfigs?.[id]?.model))
+    .map(([id, adapter]) => ({ id, adapter }));
+  const evidence = await readModelConfigs(agents, { ...options, window: metadata });
+  return Object.fromEntries(Object.entries(evidence).filter(([, entry]) => entry !== null));
 }
 
 function streamModel(kind, raw) {
@@ -126,8 +198,8 @@ export function modelRows(ids, configs = {}, events = []) {
     const configured = modelName(configs[id]?.model);
     const models = [...observed.get(id)];
     const actual = models.length ? models : configured ? [configured] : [];
-    const accepted = [expected, modelIds[member]].filter(Boolean).map(compare);
-    const mismatch = actual.some((model) => !accepted.includes(compare(model)));
+    const accepted = [expected, modelIds[member]].filter(Boolean).map((model) => compare(model, member));
+    const mismatch = actual.some((model) => !accepted.includes(compare(model, member)));
     return { id, expected, actual, source: models.length ? "运行事件" : configured ? configs[id].source : null, mismatch };
   });
 }
