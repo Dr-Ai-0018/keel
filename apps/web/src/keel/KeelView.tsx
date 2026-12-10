@@ -14,6 +14,7 @@ import { layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra } 
 import { BoneDefs, DragonHead, KeyVertebra, Knuckle, Pearl, Spine, boneLook } from "./bones";
 import { KeelRail } from "./KeelRail";
 import { ReplayBar } from "./ReplayBar";
+import { DragonAtlas } from "./atlas/DragonAtlas";
 
 const RAIL_W = 296;
 
@@ -22,6 +23,18 @@ const NODE_SIZE = [22, 18, 15, 12, 11];
 /** Bones grow out of the spine one after another, then their twigs, then the names. */
 const GROW_EASE = [0.22, 1, 0.36, 1] as const;
 const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
+
+/** Two ways to look at the same keel: the working structure, or the whole dragon at a glance. */
+type Look = "structure" | "atlas";
+const LOOK_KEY = "keel.look";
+function useLook(): [Look, (l: Look) => void] {
+  const [look, setLook] = useState<Look>(() => (localStorage.getItem(LOOK_KEY) === "atlas" ? "atlas" : "structure"));
+  const set = useCallback((l: Look) => {
+    localStorage.setItem(LOOK_KEY, l);
+    setLook(l);
+  }, []);
+  return [look, set];
+}
 
 function useSampleMode(): boolean {
   return useMemo(() => new URLSearchParams(window.location.search).get("keel") === "sample", []);
@@ -38,6 +51,7 @@ export function KeelView() {
   const svgId = useId().replace(/:/g, "");
   const reduce = useReducedMotion();
   const sample = useSampleMode();
+  const [look, setLook] = useLook();
   const items = useSociety((s) => s.items);
   const running = useSociety((s) => s.running);
   const lastSeq = useSociety((s) => s.lastSeq);
@@ -134,14 +148,18 @@ export function KeelView() {
   // Re-frame when the level changes, not on every live update.
   const framedFor = useRef<string | null>(null);
   useLayoutEffect(() => {
+    if (look !== "structure") {
+      framedFor.current = null;
+      return;
+    }
     if (framedFor.current === focus.id) return;
     framedFor.current = focus.id;
     fit(layout);
-  }, [focus.id, layout, fit]);
+  }, [focus.id, layout, fit, look]);
 
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
-    if ((e.target as HTMLElement).closest("button,a,input")) return;
+    if (look !== "structure" || (e.target as HTMLElement).closest("button,a,input,[role=button]")) return;
     drag.current = { x: e.clientX, y: e.clientY, cx: cam.x, cy: cam.y };
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
@@ -157,6 +175,7 @@ export function KeelView() {
     const el = stageRef.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
+      if (el.dataset.look !== "structure") return;
       e.preventDefault();
       if (e.ctrlKey || e.metaKey) {
         const rect = el.getBoundingClientRect();
@@ -241,7 +260,8 @@ export function KeelView() {
     <div className="flex h-full flex-col">
       <div
         ref={stageRef}
-        className="keel-stage relative min-h-0 flex-1 cursor-grab overflow-hidden active:cursor-grabbing"
+        data-look={look}
+        className={`keel-stage relative min-h-0 flex-1 overflow-hidden ${look === "structure" ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${22 * cam.k}px ${22 * cam.k}px` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -250,7 +270,20 @@ export function KeelView() {
         role="region"
         aria-label="龙骨视图：主线清单"
       >
-        <Breadcrumb path={path} onPick={goTo} />
+        {look === "atlas" && (
+          <div className="absolute inset-y-0 left-0 p-6" style={{ right: RAIL_W + 24 }}>
+            <DragonAtlas
+              tree={tree}
+              onSelect={(id) => {
+                // A milestone picked on the dragon opens in the structure, drilled into.
+                setLook("structure");
+                goTo(id);
+              }}
+            />
+          </div>
+        )}
+        {look === "structure" && <Breadcrumb path={path} onPick={goTo} />}
+        {look === "structure" && (
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
             key={focus.id}
@@ -354,11 +387,30 @@ export function KeelView() {
             </div>
           </motion.div>
         </AnimatePresence>
+        )}
 
-        <button type="button" className="btn absolute bottom-3 left-3 z-10 shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="把镜头带回现在">
-          <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
-          定位现在
-        </button>
+        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
+          <div role="group" aria-label="龙骨的看法" className="panel flex items-center gap-0.5 rounded-full p-0.5 text-[12.5px] shadow-[var(--shadow-float)]">
+            {(["structure", "atlas"] as const).map((l) => (
+              <button
+                key={l}
+                type="button"
+                aria-pressed={look === l}
+                onClick={() => setLook(l)}
+                title={l === "structure" ? "可展开、可钻取的结构" : "整条龙一眼看完"}
+                className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
+              >
+                {l === "structure" ? "结构" : "图鉴"}
+              </button>
+            ))}
+          </div>
+          {look === "structure" && (
+            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="把镜头带回现在">
+              <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
+              定位现在
+            </button>
+          )}
+        </div>
 
         <KeelRail tree={tree} focus={focus} onLocate={locate} width={RAIL_W} />
       </div>
