@@ -225,6 +225,11 @@ export async function mockLedgerlite(agent, packet, options) {
     if (hasExtension(key)) {
       const isConflictRetry =
         packet.prompt.startsWith(mergeConflictFeedback) || /合并冲突|merge conflict/i.test(packet.prompt);
+      if (isGuide(key) && isConflictRetry && process.argv.includes("--mock-block-conflicts")
+          && !packet.prompt.startsWith(mergeConflictFeedback)) {
+        await keel("block", "Mock 无法自行裁决合并冲突，请按配置的退路处理。");
+        return mockResult("Mock 按场景阻塞合并冲突");
+      }
       if (isGuide(key) && isConflictRetry) await resolveGuideConflict(key, options);
       await writeExtension(key, options.cwd);
     }

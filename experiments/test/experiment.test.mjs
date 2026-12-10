@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { readJson, sortTasks } from "../common.mjs";
 import { calculateMetrics, divisionIndex, formatReport } from "../metrics.mjs";
 import { mergeConflictFeedback, recoverMergeConflicts } from "../merge-conflicts.mjs";
-import { dispatchReadyTasks } from "../run.mjs";
+import { dispatchReadyTasks, optionsFromArgs, supervise } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
 import { recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
 
@@ -81,7 +81,7 @@ test("an unsubmitted task retries the same member, then transfers to an idle mem
   assert.deepEqual(actions.map(({ runId, attempt }) => [runId, attempt]), [["original", 1], ["retry", 2]]);
 });
 
-test("only human-led conditions reassign a conflict and close it after a successful kernel merge", async () => {
+test("human-led conditions and escalated C2 conflicts reassign and close only after a kernel merge", async () => {
   const card = { id: "card", status: "active", owner: "original", ownerState: "waiting" };
   const conflict = { id: "d1", zone: "divergences", status: "active", payload: {
     reason: "worktree_merge_conflict", refItemId: card.id, options: [{ id: "opt-manual" }, { id: "opt-rework" }],
@@ -91,7 +91,12 @@ test("only human-led conditions reassign a conflict and close it after a success
     { kind: "worktree.conflict", refId: card.id, seq: 2, payload: { targetBranch: "main" } },
     { kind: "divergence.opened", refId: conflict.id, seq: 4 },
   ];
-  for (const condition of ["C2", "C3", "C0", "C1"]) {
+  for (const [condition, escalationPath] of [
+    ["C2", undefined], ["C2", "none"], ["C3", undefined], ["C3", "human"],
+    ["C0", undefined], ["C1", undefined], ["C2", "human"],
+  ]) {
+    conflict.payload.escalationPath = escalationPath;
+    conflict.status = "active";
     const actions = [];
     const calls = [];
     const recover = (idle, ledger = events) => recoverMergeConflicts({
@@ -107,7 +112,7 @@ test("only human-led conditions reassign a conflict and close it after a success
     await recover(["other"]);
     assert.deepEqual(calls, []);
     await recover(["original"]);
-    if (condition === "C2" || condition === "C3") {
+    if ((condition === "C2" && escalationPath !== "human") || condition === "C3") {
       assert.deepEqual(calls, []);
       continue;
     }
@@ -117,10 +122,117 @@ test("only human-led conditions reassign a conflict and close it after a success
     card.status = "resolved";
     await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 1 }]);
     assert.deepEqual(calls, [["assign", card.id, "original"]]);
+    // Autonomous C2 closes on merge before the simulated human's final decision.
+    if (condition === "C2") conflict.status = "resolved";
     await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 7 }]);
     assert.deepEqual(calls, [["assign", card.id, "original"], ["decide", conflict.id, card.id]]);
+    await recover(["original"], [...events,
+      { kind: "worktree.merged", refId: card.id, seq: 7 },
+      { kind: "sovereign.decided", refId: conflict.id, payload: { chosenOptionId: "opt-rework" }, seq: 8 },
+    ]);
+    assert.equal(calls.length, 2);
     card.status = "active";
   }
+});
+
+test("escalated C2 can recover an editing card using its latest holder, without borrowing a busy member", async () => {
+  const card = { id: "card", status: "active", owner: null, ownerState: "editing" };
+  const conflict = { id: "d1", zone: "divergences", status: "active", payload: {
+    reason: "worktree_merge_conflict", refItemId: card.id, escalationPath: "human", options: [{ id: "opt-rework" }],
+  } };
+  const calls = [];
+  const actions = [];
+  const recover = (idle) => recoverMergeConflicts({
+    condition: "C2", byId: new Map([[card.id, card], [conflict.id, conflict]]), actions, idle: new Set(idle),
+    events: [
+      { kind: "owner.claimed", refId: card.id, actor: "earlier", seq: 1 },
+      { kind: "owner.claimed", refId: card.id, actor: "latest", seq: 2, payload: { owner: "latest" } },
+      { kind: "worktree.conflict", refId: card.id, seq: 3, payload: { targetBranch: "main" } },
+      { kind: "divergence.opened", refId: conflict.id, seq: 4 },
+    ],
+    assign: async (item, agentId) => { calls.push(agentId); return "retry"; },
+    decide: async () => assert.fail("must not decide before merge"),
+  });
+  await recover(["earlier"]);
+  assert.deepEqual(calls, []);
+  await recover(["latest"]);
+  assert.deepEqual(calls, ["latest"]);
+  assert.equal(actions[0].source, "merge-conflict");
+});
+
+test("mock conflict blocking is restricted to autonomous dry runs", () => {
+  const args = ["--project", "ledgerlite", "--condition", "C2", "--rep", "1",
+    "--budget-usd", "1", "--timeout-min", "5", "--mock-block-conflicts"];
+  assert.throws(() => optionsFromArgs(args));
+  assert.equal(optionsFromArgs([...args, "--dry-run"]).mockBlockConflicts, true);
+  assert.equal(optionsFromArgs([...args.map((arg) => arg === "C2" ? "C3" : arg), "--dry-run"]).mockBlockConflicts, true);
+  assert.throws(() => optionsFromArgs([...args.map((arg) => arg === "C2" ? "C0" : arg), "--dry-run"]));
+});
+
+test("C2 supervision routes an unsubmitted conflict through human recovery and waits for the final decision", async () => {
+  const card = { id: "card", zone: "tasks", status: "active", owner: "a", ownerState: "editing",
+    payload: { exp: { key: "card" }, autonomy: { selfClaim: true } } };
+  const conflict = { id: "d", zone: "divergences", status: "active", payload: {
+    reason: "worktree_merge_conflict", refItemId: card.id, escalationPath: "human", options: [{ id: "opt-rework" }],
+  } };
+  const ledger = [];
+  const emit = (kind, refId, payload, actor = "a") => ledger.push({ seq: ledger.length + 1, kind, refId, payload, actor });
+  emit("worktree.conflict", card.id, { targetBranch: "main" });
+  emit("divergence.opened", conflict.id, {});
+  emit("run.finished", card.id, { runId: "failed", purpose: "task", state: "unsubmitted", submitted: false });
+  const actions = [];
+  const events = [];
+  const tasks = [{ key: "card", dependsOn: [] }];
+  const metadata = { condition: "C2", agentIds: ["a"], itemIds: { card: card.id }, stallMs: 1_000, budgetUsd: 0 };
+  const api = async (method, route, body) => {
+    if (route.startsWith("/api/events?")) {
+      const after = Number(new URL(route, "http://localhost").searchParams.get("afterSeq"));
+      return { events: ledger.filter(({ seq }) => seq > after) };
+    }
+    if (method === "GET" && route === "/api/budget") return {};
+    if (method === "GET" && route === "/api/board") return { items: [card, conflict] };
+    if (method === "POST" && route === "/api/items/card/assign") {
+      assert.ok(body.prompt.startsWith(mergeConflictFeedback), "generic unsubmitted recovery must not take this card");
+      card.status = "resolved";
+      conflict.status = "resolved";
+      emit("worktree.merged", card.id, { filesChanged: [] });
+      emit("divergence.resolved", conflict.id, { resolutionPath: "member_self" });
+      return { runId: "retry" };
+    }
+    if (method === "POST" && route === "/api/sovereign/decide") {
+      assert.equal(body.chosenOptionId, "opt-rework");
+      emit("divergence.resolved", conflict.id, { resolutionPath: "human" }, "human-owner");
+      emit("sovereign.decided", conflict.id, body, "human-owner");
+      return {};
+    }
+    assert.fail(`unexpected API call: ${method} ${route}`);
+  };
+  const result = await supervise({ api, tasks, metadata, events, actions, log: async () => {},
+    recovery: { offset: 0, missed: new Map(), pending: new Map() }, deadline: Date.now() + 5_000 });
+  assert.equal(result, "resolved");
+  const metrics = calculateMetrics({ metadata, tasks, events, actions, runs: [], board: [card, conflict], acceptance: [] });
+  assert.equal(metrics.mergeConflictRetries, 1);
+  assert.equal(metrics.mergeConflictRecovered, 1);
+  assert.equal(metrics.userInterventions, 2);
+  assert.deepEqual(metrics.memberResolvedDivergences, { resolved: 0, total: 1, rate: 0 });
+});
+
+test("human resolution paths and escalated member closures do not count as member self resolution", () => {
+  const input = { metadata: { agentIds: ["a"], itemIds: {} }, tasks: [], runs: [], board: [], actions: [], acceptance: [] };
+  const opened = { kind: "divergence.opened", actor: "a", refId: "d", payload: {} };
+  const resolved = { kind: "divergence.resolved", actor: "a", refId: "d",
+    payload: { decidedBy: "a", resolutionPath: "member_self" } };
+  const metrics = (events) => calculateMetrics({ ...input, events }).memberResolvedDivergences;
+  assert.deepEqual(metrics([opened, resolved]), { resolved: 1, total: 1, rate: 1 });
+  assert.deepEqual(metrics([opened, { ...resolved, payload: { decidedBy: "a", resolutionPath: "human" } }]),
+    { resolved: 0, total: 1, rate: 0 });
+  assert.deepEqual(metrics([opened,
+    { kind: "item.amended", refId: "d", payload: { reason: "conflict:escalated_to_human" } }, resolved,
+  ]), { resolved: 0, total: 1, rate: 0 });
+  assert.deepEqual(metrics([opened, resolved,
+    { kind: "divergence.resolved", actor: "human-owner", refId: "d", payload: { resolutionPath: "human" } },
+    { kind: "sovereign.decided", actor: "human-owner", refId: "d", payload: { chosenOptionId: "opt-rework" } },
+  ]), { resolved: 0, total: 1, rate: 0 });
 });
 
 test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {

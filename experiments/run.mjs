@@ -9,7 +9,7 @@ import {
 } from "./common.mjs";
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
-import { isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
+import { hasConflictDecision, isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
 import { printModelConfigs, readModelConfigs, readRunModelEvidence } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
@@ -17,13 +17,13 @@ import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 const conditions = ["C0", "C1", "C2", "C3"];
 const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
   + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
-  + "[--dry-run [--mock-decline-offers] [--mock-no-submit <agentId>]]";
+  + "[--dry-run [--mock-decline-offers] [--mock-no-submit <agentId>] [--mock-block-conflicts]]";
 const pollMs = 200;
 const runsLimit = 200;
 const itemPath = (id) => `/api/items/${encodeURIComponent(id)}`;
 const runPath = (id) => `/api/runs/${encodeURIComponent(id)}`;
 
-function optionsFromArgs(args) {
+export function optionsFromArgs(args) {
   const { values } = parseArgs({
     args,
     options: {
@@ -34,6 +34,7 @@ function optionsFromArgs(args) {
       "dry-run": { type: "boolean", default: false },
       "mock-decline-offers": { type: "boolean", default: false },
       "mock-no-submit": { type: "string" },
+      "mock-block-conflicts": { type: "boolean", default: false },
     },
   });
   const { project, condition } = values;
@@ -45,17 +46,19 @@ function optionsFromArgs(args) {
   const dryRun = values["dry-run"];
   const mockDeclineOffers = values["mock-decline-offers"];
   const mockNoSubmit = values["mock-no-submit"];
+  const mockBlockConflicts = values["mock-block-conflicts"];
   if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
       || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
       || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
       || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))
+      || (mockBlockConflicts && (!dryRun || !["C2", "C3"].includes(condition)))
       || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))) {
     throw new Error(usage);
   }
   return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers,
-    mockNoSubmit, pricesFile: values.prices };
+    mockNoSubmit, mockBlockConflicts, pricesFile: values.prices };
 }
 
 function git(cwd, ...args) {
@@ -110,6 +113,7 @@ export function launchKernel(cwd, configPath, options) {
   if (options.dryRun) args.push("--mock");
   if (options.mockDeclineOffers) args.push("--mock-decline-offers");
   if (options.dryRun && options.mockNoSubmit) args.push(`--mock-no-submit=${options.mockNoSubmit}`);
+  if (options.dryRun && options.mockBlockConflicts) args.push("--mock-block-conflicts");
   if (options.observeSubmit) args.push("--observe-submit");
   const child = fork(path.join(experimentsDir, "kernel-child.mjs"), args, {
     cwd, env: {
@@ -343,7 +347,14 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     const active = [...activeRuns(events).values()];
     const busy = new Set(active.map(({ agentId }) => agentId));
     const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
-    await recoverSubmissions({ recovery, byId, activeItems: new Set(active.map(({ itemId }) => itemId)), idle,
+    const activeItems = new Set(active.map(({ itemId }) => itemId));
+    // A failed conflict run may also be unsubmitted. Let C2's conflict path own its recovery and accounting.
+    if (condition === "C2") {
+      for (const divergence of byId.values()) {
+        if (isOpenMergeConflict(divergence)) activeItems.add(divergence.payload.refItemId);
+      }
+    }
+    await recoverSubmissions({ recovery, byId, activeItems, idle,
       assign: async (item, agentId, source, feedback) => {
         await guardDispatch();
         const key = item.payload.exp?.key ?? item.id;
@@ -365,6 +376,29 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     });
     return idle;
   }
+
+  async function recoverConflicts(byId, idle) {
+    await recoverMergeConflicts({
+      condition, byId, events, actions, idle,
+      assign: async (item, agentId, feedback) => {
+        await guardDispatch();
+        const { runId } = await api("POST", `${itemPath(item.id)}/assign`, {
+          agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
+          prompt: `${feedback}\n\n任务 [${item.id}] ${item.title}\n${item.summary}`,
+        });
+        await log(`冲突重派 ${item.payload.exp?.key ?? item.id} → ${agentId}`);
+        return runId;
+      },
+      decide: async (divergence, item) => {
+        await guardDispatch();
+        await api("POST", "/api/sovereign/decide", {
+          divergenceId: divergence.id, actor: human, action: "adopt", chosenOptionId: mergeConflictOption,
+          note: "原成员重新提交，实验验收通过，内核已合回主线。",
+        });
+        await log(`冲突结案 ${item.payload.exp?.key ?? item.id} → 合回通过`);
+      },
+    });
+  }
   for (;;) {
     await readEvents(api, events);
     if (budgetReached) {
@@ -385,7 +419,8 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     const allResolved = tasks.every((task) => byId.get(itemIds[task.key])?.status === "resolved")
       && items.filter((item) => item.zone === "tasks").every((item) => item.status === "resolved")
       && !items.some((item) => swarm
-        ? item.zone === "divergences" && item.status === "active" : isOpenMergeConflict(item));
+        ? item.zone === "divergences" && item.status === "active" : isOpenMergeConflict(item))
+      && !actions.some(({ source, divergenceId }) => source === "merge-conflict" && !hasConflictDecision(events, divergenceId));
     if (allResolved && active.size === 0) return "resolved";
     const ready = (task) => task.dependsOn.every((key) => byId.get(itemIds[key])?.status === "resolved");
     const pending = tasks.filter((task) => byId.get(itemIds[task.key])?.status !== "resolved");
@@ -415,7 +450,8 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     }
     try {
       if (swarm) {
-        await recover(byId);
+        const idle = await recover(byId);
+        await recoverConflicts(byId, idle);
         for (const task of tasks) {
           const id = itemIds[task.key];
           if (claimable.has(id) || !ready(task) || byId.get(id)?.status !== "active") continue;
@@ -460,26 +496,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
         }
         await readEvents(api, events);
         const idle = await recover(byId);
-        await recoverMergeConflicts({
-          condition, byId, events, actions, idle,
-          assign: async (item, agentId, feedback) => {
-            await guardDispatch();
-            const { runId } = await api("POST", `${itemPath(item.id)}/assign`, {
-              agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
-              prompt: `${feedback}\n\n任务 [${item.id}] ${item.title}\n${item.summary}`,
-            });
-            await log(`冲突重派 ${item.payload.exp?.key ?? item.id} → ${agentId}`);
-            return runId;
-          },
-          decide: async (divergence, item) => {
-            await guardDispatch();
-            await api("POST", "/api/sovereign/decide", {
-              divergenceId: divergence.id, actor: human, action: "adopt", chosenOptionId: mergeConflictOption,
-              note: "原成员重新提交，实验验收通过，内核已合回主线。",
-            });
-            await log(`冲突结案 ${item.payload.exp?.key ?? item.id} → 合回通过`);
-          },
-        });
+        await recoverConflicts(byId, idle);
         cursor = await dispatchReadyTasks({
           tasks: tasks.filter((task) => !assigned.has(task.key) && ready(task)), agentIds, idle, cursor,
           recommend: condition === "C1" ? async (task) => {

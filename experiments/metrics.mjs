@@ -94,17 +94,22 @@ function divergenceMetrics(events, members) {
   const opened = new Set();
   const escalated = new Set();
   const memberResolved = new Set();
+  let resolutionObserved = false;
   for (const event of events) {
     if (event.kind === "divergence.opened") opened.add(event.refId);
     if ((event.kind === "sovereign.decided" && event.actor === human)
-        || (event.kind === "item.amended" && event.payload.reason === "peer-review:escalate")) escalated.add(event.refId);
-    if (event.kind === "divergence.resolved" && members.has(event.payload.decidedBy ?? event.actor)) {
+        || (event.kind === "item.amended" && ["peer-review:escalate", "conflict:escalated_to_human"].includes(event.payload.reason))
+        || (event.kind === "divergence.resolved" && event.payload.resolutionPath === "human")) escalated.add(event.refId);
+    if (event.kind === "divergence.resolved" && (event.payload.resolutionPath
+        || members.has(event.payload.decidedBy ?? event.actor))) resolutionObserved = true;
+    if (event.kind === "divergence.resolved" && event.payload.resolutionPath !== "human"
+        && members.has(event.payload.decidedBy ?? event.actor)) {
       memberResolved.add(event.refId);
     }
   }
   const resolved = [...memberResolved].filter((id) => opened.has(id) && !escalated.has(id)).length;
-  return { resolved: memberResolved.size ? resolved : null, total: opened.size,
-    rate: memberResolved.size ? ratio(resolved, opened.size) : null };
+  return { resolved: resolutionObserved ? resolved : null, total: opened.size,
+    rate: resolutionObserved ? ratio(resolved, opened.size) : null };
 }
 
 function peakTaskConcurrency(events) {
