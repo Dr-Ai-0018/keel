@@ -40,12 +40,21 @@ export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; foc
             <span>{focus.kind === "root" ? "主线" : focus.lane === "side" ? "支线" : focus.lane === "experiment" ? "试验" : "这一段"}</span>
             {tree.sample && <span className="rounded-full bg-attention-soft px-2 text-[11px] font-medium text-attention">示例数据</span>}
           </div>
-          <div className="mt-0.5 flex items-baseline gap-1.5">
-            <b className="text-[20px] font-semibold tabular-nums">
-              {countDone(ribs)} / {ribs.length}
-            </b>
-            <span className="text-[12px] text-ink-3">{unit}</span>
-          </div>
+          {ribs.length === 0 && focus.kind !== "root" ? (
+            // Nothing below it, only branches off it (or nothing at all): say so instead of "0 / 0".
+            <p className="mt-1 mb-1 text-[13px] text-ink-2">
+              <b className="font-semibold text-ink">没有分任务</b>
+              {branchSummary(focus) && ` · ${branchSummary(focus)}`}
+              <span className="mt-0.5 block text-[12px] text-ink-3">{describeNode(focus)}</span>
+            </p>
+          ) : (
+            <div className="mt-0.5 flex items-baseline gap-1.5">
+              <b className="text-[20px] font-semibold tabular-nums">
+                {countDone(ribs)} / {ribs.length}
+              </b>
+              <span className="text-[12px] text-ink-3">{unit}</span>
+            </div>
+          )}
           <div className="my-2 flex gap-[3px]" aria-hidden="true">
             {ribs.map((rib) => {
               const total = rib.children.length || 1;
@@ -68,9 +77,9 @@ export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; foc
               </b>
               {current.children.length > 0 && ` · ${countDone(current.children)}/${current.children.length}`}
             </button>
-          ) : (
+          ) : ribs.length > 0 || focus.kind === "root" ? (
             <p className="text-[12px] text-ink-2">这一段已经走完。</p>
-          )}
+          ) : null}
           {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">方向稿 D 的示意，不是真实进度。去掉地址里的 ?keel=sample 看真实黑板。</p>}
         </div>
 
@@ -101,6 +110,13 @@ export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; foc
       </section>
     </aside>
   );
+}
+
+/** "1 条试验 · 2 条支线", or "" when nothing branches off. */
+function branchSummary(node: KeelNode): string {
+  const experiments = node.branches.filter((b) => b.lane === "experiment").length;
+  const sides = node.branches.length - experiments;
+  return [experiments && `${experiments} 条试验`, sides && `${sides} 条支线`].filter(Boolean).join(" · ");
 }
 
 function Legend({ dot, text }: { dot: React.ReactNode; text: string }) {
