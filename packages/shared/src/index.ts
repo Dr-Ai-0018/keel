@@ -74,6 +74,7 @@ export interface AutonomyConfig {
   autoApproveSubtasks: boolean;
   maxRejectionsBeforeEscalate: number;
   swarmCooldownMs: number;
+  swarmReofferMs: number;
   swarmOfferTimeoutMs: number;
   secretaryBrainAgentId: string | null;
   secretaryBrainTimeoutMs: number;

@@ -72,6 +72,7 @@ export class AutonomyService {
   private readonly unsubscribers: Array<() => void> = [];
   private readonly lastOfferByAgent = new Map<string, { at: number; claimableKey: string }>();
   private swarmTimer: ReturnType<typeof setTimeout> | null = null;
+  private swarmRecheckTimer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
 
   constructor(
@@ -101,6 +102,9 @@ export class AutonomyService {
     this.config = { ...this.config, ...patch };
     if (this.config.enabled) {
       this.scheduleSwarmCheck();
+    } else if (this.swarmRecheckTimer) {
+      clearTimeout(this.swarmRecheckTimer);
+      this.swarmRecheckTimer = null;
     }
     return this.getConfig();
   }
@@ -110,6 +114,10 @@ export class AutonomyService {
     if (this.swarmTimer) {
       clearTimeout(this.swarmTimer);
       this.swarmTimer = null;
+    }
+    if (this.swarmRecheckTimer) {
+      clearTimeout(this.swarmRecheckTimer);
+      this.swarmRecheckTimer = null;
     }
     for (const unsub of this.unsubscribers) {
       unsub();
@@ -291,6 +299,7 @@ export class AutonomyService {
             brainAgent,
             prompt,
             this.config.secretaryBrainTimeoutMs,
+            itemId,
           );
           const parsed = extractJsonFromText(brainOutput) as { candidates?: unknown };
           const validIds = new Set(members.map((m) => m.id));
@@ -645,6 +654,23 @@ export class AutonomyService {
       this.swarmTimer = null;
       this.triggerSwarmOffers();
     }, 50);
+    this.swarmTimer.unref?.();
+  }
+
+  private scheduleNextSwarmRecheck(delayMs: number): void {
+    if (!this.config.enabled || this.disposed || this.budget.isExhausted()) {
+      return;
+    }
+    if (this.swarmRecheckTimer) {
+      clearTimeout(this.swarmRecheckTimer);
+      this.swarmRecheckTimer = null;
+    }
+    const clamped = Math.max(50, Math.min(delayMs, 3_600_000));
+    this.swarmRecheckTimer = setTimeout(() => {
+      this.swarmRecheckTimer = null;
+      this.triggerSwarmOffers();
+    }, clamped);
+    this.swarmRecheckTimer.unref?.();
   }
 
   triggerSwarmOffers(): number {
@@ -653,27 +679,41 @@ export class AutonomyService {
     }
     const claimable = this.listSelfClaimableItems();
     if (claimable.length === 0) {
+      if (this.swarmRecheckTimer) {
+        clearTimeout(this.swarmRecheckTimer);
+        this.swarmRecheckTimer = null;
+      }
       return 0;
     }
     const itemIds = claimable.map((c) => c.id);
     const claimableKey = itemIds.slice().sort().join(",");
     const now = Date.now();
+    const cooldownMs = Math.max(0, this.config.swarmCooldownMs);
+    const reofferMs = Math.max(cooldownMs, this.config.swarmReofferMs);
 
     const idleMembers = this.runtime
       .listAgents()
       .filter((a) => a.role === "member" && a.status === "idle" && (a.queueLength ?? 0) === 0);
 
     let offeredCount = 0;
+    let nextWaitMs: number | null = null;
+    const recordNextWait = (ms: number): void => {
+      const safe = Math.max(50, ms);
+      if (nextWaitMs === null || safe < nextWaitMs) {
+        nextWaitMs = safe;
+      }
+    };
+
     for (const member of idleMembers) {
       if (this.budget.isExhausted()) {
         break;
       }
       const prev = this.lastOfferByAgent.get(member.id);
       if (prev) {
-        if (now - prev.at < this.config.swarmCooldownMs) {
-          continue;
-        }
-        if (prev.claimableKey === claimableKey) {
+        const elapsed = now - prev.at;
+        const requiredWait = prev.claimableKey === claimableKey ? reofferMs : cooldownMs;
+        if (elapsed < requiredWait) {
+          recordNextWait(requiredWait - elapsed);
           continue;
         }
       }
@@ -697,6 +737,7 @@ export class AutonomyService {
           requireSubmission: false,
         });
         this.lastOfferByAgent.set(member.id, { at: now, claimableKey });
+        recordNextWait(reofferMs);
         this.board.appendEvent(
           "tianqing-secretary",
           "swarm.offered",
@@ -712,6 +753,10 @@ export class AutonomyService {
         // e.g. budget exhausted mid-loop
         break;
       }
+    }
+
+    if (nextWaitMs !== null) {
+      this.scheduleNextSwarmRecheck(nextWaitMs);
     }
 
     return offeredCount;

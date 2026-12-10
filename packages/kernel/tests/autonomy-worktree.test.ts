@@ -59,12 +59,16 @@ test("M6a: secretary recommendation uses brain JSON with fence tolerance and fal
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
+    // Verify default pi-secretary exists with secretary role and default brain points to it
+    assert.equal(kernel.autonomy.getConfig().secretaryBrainAgentId, "pi-secretary");
+    assert.equal(kernel.runtime.getAgent("pi-secretary")?.role, "secretary");
+
     kernel.runtime.registerAgent({
       id: "brain-pi",
       name: "Pi Brain",
       adapter: "mock",
-      role: "member",
-      capabilities: ["scripting"],
+      role: "secretary",
+      capabilities: ["coordination", "recommendation"],
       status: "idle",
     });
     kernel.runtime.registerAgent({
@@ -114,6 +118,9 @@ test("M6a: secretary recommendation uses brain JSON with fence tolerance and fal
 
     const recEvents = kernel.board.listEvents(0, 200).filter((e) => e.kind === "secretary.recommended");
     assert.equal(recEvents.length, 2);
+    const recRuns = kernel.runtime.listRuns({ itemId: item.id }).filter((r) => r.purpose === "recommend");
+    assert.equal(recRuns.length, 2);
+    assert.equal(recRuns[0]?.agentId, "brain-pi");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     kernel.close();
@@ -454,5 +461,52 @@ test("M6b: worktree isolates writes, auto-commits with project format, merges wi
     kernel.close();
     fs.rmSync(worktreesBase, { recursive: true, force: true });
     fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("M6a: swarm re-offers unclaimed cards periodically even when board set is unchanged", async () => {
+  const kernel = createKernel(
+    { dbPath: ":memory:" },
+    {
+      autoWake: false,
+      mockHandler: async () => "not claiming right now",
+    },
+  );
+  try {
+    kernel.db.prepare(`DELETE FROM agents WHERE id NOT IN ('tianqing-secretary', 'pi-secretary')`).run();
+    kernel.runtime.registerAgent({
+      id: "reluctant-member",
+      name: "Reluctant",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+
+    kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Unclaimed task",
+      summary: "Nobody claimed on first offer",
+      author: "human-owner",
+      payload: { autonomy: { selfClaim: true } },
+    });
+
+    kernel.autonomy.updateConfig({
+      enabled: true,
+      defaultSelfClaim: true,
+      swarmCooldownMs: 60,
+      swarmReofferMs: 120,
+    });
+
+    await new Promise((r) => setTimeout(r, 320));
+    await kernel.runtime.waitIdle();
+
+    const offers = kernel.board
+      .listEvents(0, 200)
+      .filter((e) => e.kind === "swarm.offered" && e.payload.agentId === "reluctant-member");
+    assert.ok(offers.length >= 2, `Expected periodic re-offer (>=2), got ${offers.length}`);
+  } finally {
+    kernel.close();
   }
 });

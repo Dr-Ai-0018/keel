@@ -23,8 +23,9 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   autoApproveSubtasks: false,
   maxRejectionsBeforeEscalate: 2,
   swarmCooldownMs: 30_000,
+  swarmReofferMs: 180_000,
   swarmOfferTimeoutMs: 60_000,
-  secretaryBrainAgentId: "pi-member",
+  secretaryBrainAgentId: "pi-secretary",
   secretaryBrainTimeoutMs: 60_000,
 };
 
@@ -51,6 +52,15 @@ export const DEFAULT_AGENTS: AgentDescriptor[] = [
     role: "secretary",
     capabilities: ["coordination", "briefing", "sovereign-handoff"],
     status: "idle",
+  },
+  {
+    id: "pi-secretary",
+    name: "Pi 秘书大脑",
+    adapter: "pi-cli",
+    role: "secretary",
+    capabilities: ["coordination", "recommendation", "briefing"],
+    status: "idle",
+    extraArgs: [],
   },
   {
     id: "codex-member",

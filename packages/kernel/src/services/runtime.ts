@@ -207,11 +207,23 @@ export class RuntimeService {
     agent: AgentDescriptor,
     prompt: string,
     timeoutMs: number,
+    itemId?: string,
   ): Promise<string> {
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) {
       throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
     }
+    const runId = `run_${crypto.randomBytes(5).toString("hex")}`;
+    const startedAt = new Date().toISOString();
+    const startMs = Date.now();
+    this.db
+      .prepare(
+        `INSERT INTO runs
+         (id, agent_id, slice_id, session_id, purpose, status, skip_review, prompt, started_at)
+         VALUES (?, ?, ?, NULL, 'recommend', 'running', 0, ?, ?)`,
+      )
+      .run(runId, agent.id, itemId ?? null, prompt, startedAt);
+
     const packet: ContextPacket = {
       intent: this.board.getActiveIntent(),
       slice: null,
@@ -219,13 +231,43 @@ export class RuntimeService {
       relatedDivergences: [],
       prompt,
       agentId: agent.id,
+      runId,
     };
-    const res = await adapter.invoke(agent, packet, {
-      cwd: agent.cwd ?? this.workspaceDir,
-      timeoutMs,
-      envOverrides: agent.env,
-    });
-    return res.output;
+
+    try {
+      const res = await adapter.invoke(agent, packet, {
+        cwd: agent.cwd ?? this.workspaceDir,
+        timeoutMs,
+        envOverrides: agent.env,
+      });
+      const durationMs = Date.now() - startMs;
+      const usageJson = res.usage ? JSON.stringify(res.usage) : null;
+      this.db
+        .prepare(
+          `UPDATE runs
+           SET status = 'finished', session_id = ?, output = ?, summary = ?, usage_json = ?, duration_ms = ?, finished_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          res.sessionId ?? null,
+          res.output,
+          truncateSummary(res.output, 400),
+          usageJson,
+          durationMs,
+          new Date().toISOString(),
+          runId,
+        );
+      return res.output;
+    } catch (err) {
+      const durationMs = Date.now() - startMs;
+      const error = err instanceof Error ? err.message : String(err);
+      this.db
+        .prepare(
+          `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+        )
+        .run(error, durationMs, new Date().toISOString(), runId);
+      throw err;
+    }
   }
 
   registerAdapter(adapter: AgentAdapter): void {
