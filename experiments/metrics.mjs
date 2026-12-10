@@ -100,8 +100,9 @@ function divergenceMetrics(events, members) {
     if ((event.kind === "sovereign.decided" && event.actor === human)
         || (event.kind === "item.amended" && ["peer-review:escalate", "conflict:escalated_to_human"].includes(event.payload.reason))
         || (event.kind === "divergence.resolved" && event.payload.resolutionPath === "human")) escalated.add(event.refId);
-    if (event.kind === "divergence.resolved" && (event.payload.resolutionPath
-        || members.has(event.payload.decidedBy ?? event.actor))) resolutionObserved = true;
+    if (event.kind === "divergence.resolved"
+        || (event.kind === "item.amended" && ["conflict:auto_wake_owner", "conflict:no_escalation",
+          "conflict:escalated_to_human"].includes(event.payload.reason))) resolutionObserved = true;
     if (event.kind === "divergence.resolved" && event.payload.resolutionPath !== "human"
         && members.has(event.payload.decidedBy ?? event.actor)) {
       memberResolved.add(event.refId);

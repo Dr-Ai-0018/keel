@@ -73,7 +73,7 @@ node experiments/smoke.mjs
 | 分工指数 | 每张有 `type` 的种子卡取首次成员认领（`owner.claimed`）。将同类型的卡两两配对，实测是其中由同一成员认领的卡对比例。每个卡对权重相同，类型中卡越多，贡献的卡对越多。随机基线固定每张卡的类型和每位成员的认领次数，用固定种子 `42` 做 10,000 次 Fisher–Yates 洗牌，取同一比例的均值。没有同类型卡对时显示「无样本」。 |
 | 自发子卡、自发邮件 | 成员建卡且有父节点的非种子任务。成员发给另一成员的邮件，每封计一次。 |
 | 有效邮件 | 成员邮件中，有后续接收方文件合并且明确归因到该邮件的比例。预留 `worktree.merged.causedByMailSeqs` 作为证据约定，当前内核未提供。读过邮件或改过同一张卡只能证明先后关系。 |
-| 成员自行解决分歧 | 成员名下的 `divergence.resolved`、且没有人工拍板、`resolutionPath: "human"`、复核升级或合并冲突上诉给人的分歧数，除以全部 `divergence.opened`，按分歧 ID 去重。C2 上诉后由成员整合并合回也不算自行解决。已观察到明确解决路径但全为人工时为 0%，没有可识别解决证据时为 `null`。 |
+| 成员自行解决分歧 | 成员名下的 `divergence.resolved`、且没有人工拍板、`resolutionPath: "human"`、复核升级或合并冲突上诉给人的分歧数，除以全部 `divergence.opened`，按分歧 ID 去重。C2 上诉后由成员整合并合回也不算自行解决。出现 `divergence.resolved` 或 reason 为 `conflict:auto_wake_owner`、`conflict:no_escalation`、`conflict:escalated_to_human` 的 `item.amended` 即视为可观测；成员未自行解决（包括 C3 全卡住）时为 0%，旧账本没有这些事件时仍为 `null`。 |
 
 报告中的「内核未提供」对应缺少事件、用量或归因字段，「无样本」表示分母为零。正式实验按计划每种条件至少 3 轮，真实校准和涌现阈值由可迪与用户在开跑前确认。
 

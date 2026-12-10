@@ -235,6 +235,35 @@ test("human resolution paths and escalated member closures do not count as membe
   ]), { resolved: 0, total: 1, rate: 0 });
 });
 
+test("C3 blocked conflicts report zero member self resolutions once conflict handling is observed", () => {
+  const input = { metadata: { condition: "C3", rep: 1, agentIds: ["a"], itemIds: {} },
+    tasks: [], runs: [], board: [], actions: [], acceptance: [] };
+  const opened = ["d1", "d2"].map((refId) => ({ kind: "divergence.opened", refId, payload: {} }));
+  for (const reason of ["conflict:auto_wake_owner", "conflict:no_escalation", "conflict:escalated_to_human"]) {
+    const metrics = calculateMetrics({ ...input, events: [...opened, opened[0],
+      { kind: "item.amended", refId: "d1", payload: { reason } },
+    ] });
+    assert.deepEqual(metrics.memberResolvedDivergences, { resolved: 0, total: 2, rate: 0 }, reason);
+    assert.match(formatReport([metrics]), /\| 0\.0% \|/);
+  }
+  const metrics = calculateMetrics({ ...input, events: [...opened,
+    { kind: "divergence.resolved", actor: "tianqing-secretary", refId: "d1", payload: {} },
+  ] });
+  assert.deepEqual(metrics.memberResolvedDivergences, { resolved: 0, total: 2, rate: 0 });
+});
+
+test("legacy ledgers without conflict handling or resolution events retain null member self resolutions", () => {
+  const metrics = calculateMetrics({ metadata: { agentIds: ["a"], itemIds: {} },
+    tasks: [], runs: [], board: [], actions: [], acceptance: [], events: [
+      { kind: "divergence.opened", refId: "d1", payload: {} },
+      { kind: "divergence.opened", refId: "d2", payload: {} },
+      { kind: "worktree.conflict", refId: "card", payload: {} },
+      { kind: "item.amended", refId: "d1", payload: { reason: "peer-review:escalate" } },
+    ] });
+  assert.deepEqual(metrics.memberResolvedDivergences, { resolved: null, total: 2, rate: null });
+  assert.match(formatReport([metrics]), /\| 内核未提供 \|/);
+});
+
 test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {
   const project = new URL("../projects/ledgerlite/", import.meta.url);
   const tasks = sortTasks(await readJson(new URL("tasks.json", project)));
@@ -370,8 +399,7 @@ test("aggregates event and run usage once and counts reviews, overlaps and expli
 
   const legacy = calculateMetrics({
     ...input,
-    events: events.filter(({ kind, actor }) => ["run.started", "mail.sent"].includes(kind)
-      || (kind.startsWith("divergence.") && actor !== "b")),
+    events: events.filter(({ kind }) => ["run.started", "mail.sent", "divergence.opened"].includes(kind)),
     runs: [],
   });
   for (const field of ["tokens", "costUsd", "claimContested", "worktreeConflicts", "crossMemberFileEdits"]) {
