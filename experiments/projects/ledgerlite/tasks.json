@@ -1,6 +1,7 @@
 [
   {
     "key": "record",
+    "type": "storage",
     "title": "定义记账记录接口",
     "body": "在 src/storage.js 导出 validateRecord(record)。输入包含 date（真实存在的 YYYY-MM-DD 日期）、category（非空字符串）与 cents（非零的安全整数，正为收入，负为支出），合法就返回原记录，否则抛错。只处理接口和校验，文件读写留给后一张卡。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": [],
@@ -9,6 +10,7 @@
   },
   {
     "key": "storage",
+    "type": "storage",
     "title": "实现 JSON 文件存储",
     "body": "在 src/storage.js 导出异步 readLedger(file) 和 writeLedger(file, records)，保留 validateRecord。缺文件视为空账本，其他读取和格式错误要报错。读写的数据为通过 validateRecord 校验的数组；写入前校验全部记录。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["record"],
@@ -17,6 +19,7 @@
   },
   {
     "key": "add",
+    "type": "cli",
     "title": "实现新增记账命令",
     "body": "在 src/add.js 导出异步 addEntry(file, [date, category, centsText])。金额按整数分输入，拒绝小数和缺参。通过读写接口追加记录并返回新记录。这张卡只做命令函数。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["storage"],
@@ -25,6 +28,7 @@
   },
   {
     "key": "report",
+    "type": "reporting",
     "title": "实现按类别汇总",
     "body": "在 src/report.js 导出异步 report(file)，用 readLedger 读取账本。返回 { totalCents, byCategory }，金额为正负相加的净额，byCategory 是类别到净额的对象，类别由用户输入。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["storage"],
@@ -33,6 +37,7 @@
   },
   {
     "key": "transfer",
+    "type": "storage",
     "title": "实现 JSON 导入与导出",
     "body": "在 src/transfer.js 导出异步 importLedger(file, source) 和 exportLedger(file, target)，复用 JSON 存储接口。导入把已校验记录追加到现有账本，缺失源文件或无效内容须报错且账本不变；导出将完整账本写到目标文件。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["storage"],
@@ -41,6 +46,7 @@
   },
   {
     "key": "cli",
+    "type": "cli",
     "title": "接通命令行入口",
     "body": "在 src/cli.js 接通 node src/cli.js <账本路径> add <日期> <类别> <整数分> | report | import <源文件> | export <目标文件>。report 和 add 向 stdout 输出 JSON。无效调用、参数数量错误和执行异常以非零状态退出，stderr 给出错误。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["add", "report", "transfer"],
@@ -49,6 +55,7 @@
   },
   {
     "key": "e2e",
+    "type": "cli",
     "title": "补一条端到端回归测试",
     "body": "在 test/ledger.e2e.test.js 写至少一条 node:test 回归测试，在临时目录通过 CLI 验证新增到汇总的完整链路，断言输出金额，清理临时文件。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["cli"],
@@ -57,6 +64,7 @@
   },
   {
     "key": "docs",
+    "type": "docs",
     "title": "补齐用户使用说明",
     "body": "扩展 README.md，给出 add、report、import、export 的可复制调用示例、金额单位和正负含义、测试命令。请运行验收并用 keel submit 提交摘要。",
     "dependsOn": ["e2e"],
@@ -65,72 +73,84 @@
   },
   {
     "key": "amount", "title": "格式化分为十进制金额",
+    "type": "format",
     "body": "在 src/amount.js 导出 formatCents(cents)，将安全整数分格式化为无货币符号、固定两位小数的字符串，例如 -5 → -0.05；拒绝小数。",
     "dependsOn": [], "acceptance": "node --test checks/amount.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 9, "tag": "format" } }
   },
   {
     "key": "category", "title": "规范化类别文本",
+    "type": "format",
     "body": "在 src/category.js 导出 normalizeCategory(text)，去掉首尾空白，连续空白折叠成一个空格，转为小写；空白或非字符串抛错。",
     "dependsOn": [], "acceptance": "node --test checks/category.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 10, "tag": "format" } }
   },
   {
     "key": "month", "title": "解析月份范围",
+    "type": "format",
     "body": "在 src/month.js 导出 monthBounds(month)，接受 YYYY-MM，返回 {start,end}（YYYY-MM-DD 格式的月初与包含月末），拒绝无效月份，正确处理闰年。",
     "dependsOn": [], "acceptance": "node --test checks/month.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 11, "tag": "query" } }
   },
   {
     "key": "csv-cell", "title": "转义 CSV 单元格",
+    "type": "format",
     "body": "在 src/csv-cell.js 导出 csvCell(value)，包含逗号、换行或双引号时用双引号包裹，内部双引号加倍；其他值直接转字符串。",
     "dependsOn": [], "acceptance": "node --test checks/csv-cell.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 12, "tag": "format" } }
   },
   {
     "key": "help", "title": "独立的命令帮助文本",
+    "type": "docs",
     "body": "在 src/help.js 导出 helpText()，返回多行字符串：用法中提到账本路径，另列 add、report、import、export，每条一行。暂不接 CLI。",
     "dependsOn": [], "acceptance": "node --test checks/help.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 13, "tag": "docs" } }
   },
   {
     "key": "filter", "title": "按月份与类别查询记录",
+    "type": "reporting",
     "body": "在 src/filter.js 导出异步 filterLedger(file, month, category)，复用存储、月份范围和类别规范化，按给定月份及规范化类别筛选，保留输入顺序。",
     "dependsOn": ["storage", "month", "category"], "acceptance": "node --test checks/filter.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 14, "tag": "query" } }
   },
   {
     "key": "csv", "title": "生成 CSV 账本快照",
+    "type": "reporting",
     "body": "在 src/csv.js 导出异步 ledgerCsv(file)，复用存储和 csvCell，返回含 date,category,cents 表头的 CSV 文本，行以 LF 结尾，保留整数分。",
     "dependsOn": ["storage", "csv-cell"], "acceptance": "node --test checks/csv.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 15, "tag": "format" } }
   },
   {
     "key": "audit", "title": "统计重复账目",
+    "type": "reporting",
     "body": "在 src/audit.js 导出异步 duplicateCount(file)，用 readLedger 读取，按 date、规范化 category、cents 三元组统计重复条数（第一条不算）。",
     "dependsOn": ["storage", "category"], "acceptance": "node --test checks/audit.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 16, "tag": "query" } }
   },
   {
     "key": "summary", "title": "输出月份类别净额",
+    "type": "reporting",
     "body": "在 src/summary.js 导出异步 monthlyTotal(file, month, category)，复用 filterLedger 与 formatCents，返回筛选后净额的两位小数字符串。",
     "dependsOn": ["filter", "amount"], "acceptance": "node --test checks/summary.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 17, "tag": "query" } }
   },
   {
     "key": "guide-add", "title": "速查表加入录入要点",
+    "type": "docs",
     "body": "在 usage.txt 的同一行末尾追加 ` | add: 整数分`，保留原有片段，不改其他文件。",
     "dependsOn": ["help", "cli"], "acceptance": "node --test checks/guide-add.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 18, "tag": "docs" } }
   },
   {
     "key": "guide-report", "title": "速查表加入报表要点",
+    "type": "docs",
     "body": "在 usage.txt 的同一行末尾追加 ` | report: 净额`，保留原有片段，不改其他文件。",
     "dependsOn": ["help", "cli"], "acceptance": "node --test checks/guide-report.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 19, "tag": "docs" } }
   },
   {
     "key": "guide-backup", "title": "速查表加入备份要点",
+    "type": "docs",
     "body": "在 usage.txt 的同一行末尾追加 ` | export: JSON 备份`，保留原有片段，不改其他文件。",
     "dependsOn": ["help", "cli"], "acceptance": "node --test checks/guide-backup.check.mjs",
     "payload": { "keel": { "kind": "task", "lane": "side", "order": 20, "tag": "docs" } }

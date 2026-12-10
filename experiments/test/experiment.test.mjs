@@ -132,6 +132,9 @@ test("LedgerLite exposes six opening cards, a chain and independent conflict tas
     return dependsOn.length ? 1 + Math.max(...dependsOn.map(depth)) : 1;
   }
   assert.equal(tasks.length, 20);
+  const types = Map.groupBy(tasks, ({ type }) => type);
+  assert.deepEqual(Object.fromEntries([...types].map(([type, cards]) => [type, cards.length])),
+    { storage: 3, cli: 3, reporting: 5, docs: 5, format: 4 });
   assert.equal(tasks.filter(({ key }) => depth(key) === 1).length, 6);
   assert.ok(depth("docs") >= 6);
   const guides = tasks.filter(({ key }) => key.startsWith("guide-"));
@@ -143,14 +146,29 @@ test("LedgerLite exposes six opening cards, a chain and independent conflict tas
   await Promise.all(tasks.map((entry) => access(new URL(entry.acceptance.split(" ").at(-1), project))));
 });
 
-test("division index compares adjacent same-category claims with shuffled member labels", () => {
-  const result = divisionIndex([
-    { agentId: "a", category: "storage" }, { agentId: "a", category: "storage" },
-    { agentId: "b", category: "report" }, { agentId: "a", category: "report" },
-    { agentId: "b", category: null }, { agentId: "a", category: "report" },
+test("division index counts all same-type pairs and skips cards without a type", () => {
+  const { sameTypePairs, sameMemberPairs, observed } = divisionIndex([
+    { agentId: "a", type: "storage" }, { agentId: "b", type: "reporting" },
+    { agentId: "b", type: "storage" }, { agentId: "a", type: "reporting" },
+    { agentId: "a", type: "storage" }, { agentId: "x" }, { agentId: "a", type: "reporting" },
   ]);
-  assert.deepEqual(result, { sameMemberPairs: 1, sameCategoryPairs: 2, observed: 0.5, randomExpected: 0.6 });
-  assert.equal(divisionIndex([{ agentId: "a", category: "storage" }]).observed, null);
+  assert.deepEqual({ sameTypePairs, sameMemberPairs, observed }, { sameTypePairs: 6, sameMemberPairs: 2, observed: 1 / 3 });
+  assert.deepEqual(divisionIndex([{ agentId: "a", type: "storage" }, { agentId: "a", type: "reporting" }]),
+    { sameMemberPairs: 0, sameTypePairs: 0, observed: null, randomExpected: null });
+});
+
+test("division baseline is reproducible and preserves each member's assignment count", () => {
+  const claims = [
+    { agentId: "a", type: "storage" }, { agentId: "b", type: "reporting" },
+    { agentId: "a", type: "storage" }, { agentId: "a", type: "reporting" },
+    { agentId: "a", type: "storage" }, { agentId: "b", type: "cli" }, { agentId: "b", type: "reporting" },
+    { agentId: "x" },
+  ];
+  const { randomExpected } = divisionIndex(claims);
+  const exactExpectation = (4 * 3 + 3 * 2) / (7 * 6);
+  assert.ok(Math.abs(randomExpected - exactExpectation) < 0.02);
+  assert.equal(divisionIndex(claims).randomExpected, randomExpected);
+  assert.equal(divisionIndex([...claims].reverse()).randomExpected, randomExpected);
 });
 
 test("smoke distinguishes callback from result fallback without reporting raw errors", () => {
@@ -164,8 +182,8 @@ test("smoke distinguishes callback from result fallback without reporting raw er
 });
 
 test("aggregates event and run usage once and counts reviews, overlaps and explicit mail attribution", () => {
-  const task1 = task("record");
-  const task2 = task("storage", ["record"]);
+  const task1 = { ...task("record"), type: "storage" };
+  const task2 = { ...task("storage", ["record"], { tag: "different-dragon-spine-tag" }), type: "storage" };
   const events = [];
   function event(kind, actor, refId, payload = {}) {
     events.push({ seq: events.length + 1, kind, actor, refId, payload });
@@ -181,6 +199,7 @@ test("aggregates event and run usage once and counts reviews, overlaps and expli
   event("owner.claimed", "b", "t2", { self: true });
   event("claim.contested", "a", "t2");
   event("worktree.merged", "secretary", "t2", { filesChanged: ["src/f.js", "src/f.js"], causedByMailSeqs: [mailSeq] });
+  event("owner.claimed", "a", "t2");
   event("item.created", "b", "child", { zone: "tasks" });
   event("keel.node.set", "b", "child", { before: null, after: { parentId: "t2" } });
   event("divergence.opened", "a", "d1");
@@ -208,6 +227,7 @@ test("aggregates event and run usage once and counts reviews, overlaps and expli
   assert.equal(result.claimContested, 1);
   assert.equal(result.worktreeConflicts, 0);
   assert.equal(result.crossMemberFileEdits, 1);
+  assert.deepEqual(result.divisionIndex, { sameMemberPairs: 0, sameTypePairs: 1, observed: 0, randomExpected: 0 });
   assert.equal(result.spontaneousSubtasks, 1);
   assert.equal(result.spontaneousMail, 1);
   assert.deepEqual(result.effectiveMail, { changed: 1, total: 1, rate: 1 });

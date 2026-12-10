@@ -1,5 +1,6 @@
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
+import { isDeepStrictEqual } from "node:util";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
 import { secretaryId } from "./members.mjs";
 import { mergeConflictOption } from "./merge-conflicts.mjs";
@@ -8,26 +9,38 @@ import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
 const itemRef = (event) => event.payload.itemId ?? event.refId;
+const divisionTrials = 10_000;
+const divisionSeed = 42;
 
 export function divisionIndex(claims) {
-  const counts = new Map();
-  let sameCategoryPairs = 0;
-  let sameMemberPairs = 0;
-  for (const [index, claim] of claims.entries()) {
-    if (!claim.category) continue;
-    counts.set(claim.agentId, (counts.get(claim.agentId) ?? 0) + 1);
-    const previous = claims[index - 1];
-    if (previous?.category !== claim.category) continue;
-    sameCategoryPairs++;
-    if (previous.agentId === claim.agentId) sameMemberPairs++;
+  const types = Map.groupBy(claims.filter(({ type }) => type), ({ type }) => type);
+  const typed = [...types.keys()].sort().flatMap((type) => types.get(type));
+  const pairs = [];
+  for (let i = 0; i < typed.length; i++) {
+    for (let j = i + 1; j < typed.length && typed[j].type === typed[i].type; j++) pairs.push([i, j]);
   }
-  const count = [...counts.values()].reduce((sum, value) => sum + value, 0);
-  const randomMatches = [...counts.values()].reduce((sum, value) => sum + value * (value - 1), 0);
+  const sameTypePairs = pairs.length;
+  if (!sameTypePairs) return { sameMemberPairs: 0, sameTypePairs, observed: null, randomExpected: null };
+
+  const matches = (owners) => pairs.reduce((sum, [i, j]) => sum + Number(owners[i] === owners[j]), 0);
+  const owners = typed.map(({ agentId }) => agentId);
+  const sameMemberPairs = matches(owners);
+  const labels = [...owners].sort();
+  let state = divisionSeed;
+  let shuffledMatches = 0;
+  for (let trial = 0; trial < divisionTrials; trial++) {
+    const shuffled = [...labels];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      state = (Math.imul(state, 1_664_525) + 1_013_904_223) >>> 0;
+      const j = Math.floor(state / 0x100000000 * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    shuffledMatches += matches(shuffled);
+  }
   return {
-    sameMemberPairs,
-    sameCategoryPairs,
-    observed: ratio(sameMemberPairs, sameCategoryPairs),
-    randomExpected: sameCategoryPairs ? ratio(randomMatches, count * (count - 1)) : null,
+    sameMemberPairs, sameTypePairs,
+    observed: sameMemberPairs / sameTypePairs,
+    randomExpected: shuffledMatches / (sameTypePairs * divisionTrials),
   };
 }
 
@@ -110,15 +123,16 @@ function peakTaskConcurrency(events) {
 export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices }) {
   const members = new Set(metadata.agentIds);
   const allAgents = [...members, ...(metadata.condition === "C1" ? [secretaryId] : [])];
-  const categories = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.payload?.keel?.tag]));
+  const seedTypes = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.type]));
   const seen = new Set();
   const claims = [];
   for (const event of events) {
     const id = itemRef(event);
     const member = event.payload.owner ?? event.actor;
-    if (event.kind !== "owner.claimed" || !members.has(member) || seen.has(id)) continue;
+    const type = seedTypes.get(id);
+    if (event.kind !== "owner.claimed" || !members.has(member) || !type || seen.has(id)) continue;
     seen.add(id);
-    claims.push({ agentId: member, category: categories.get(id) ?? null });
+    claims.push({ agentId: member, type });
   }
   const { merges, ...worktree } = worktreeMetrics(events, members);
   const subtasks = new Set(events
@@ -141,7 +155,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     budget: Number(metadata.outcome === "budget_exhausted" || events.some((event) => event.kind === "budget.exhausted")),
   };
   const resolved = new Set(board.filter((item) => item.zone === "tasks" && item.status === "resolved").map((item) => item.id));
-  const seeded = [...categories.keys()].filter((id) => resolved.has(id)).length;
+  const seeded = [...seedTypes.keys()].filter((id) => resolved.has(id)).length;
   return {
     condition: metadata.condition, rep: metadata.rep, dryRun: metadata.dryRun, outcome: metadata.outcome,
     agentIds: metadata.agentIds, stall: metadata.stall ?? null, mockDeclineOffers: metadata.mockDeclineOffers,
@@ -171,7 +185,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     ...worktree,
     divisionIndex: divisionIndex(claims),
     spontaneousSubtasks: events.filter((event) => event.kind === "item.created" && event.payload.zone === "tasks"
-      && members.has(event.actor) && subtasks.has(event.refId) && !categories.has(event.refId)).length,
+      && members.has(event.actor) && subtasks.has(event.refId) && !seedTypes.has(event.refId)).length,
     spontaneousMail: memberMail.length,
     effectiveMail: mailEffect(memberMail, merges),
     memberResolvedDivergences: divergenceMetrics(events, members),
@@ -198,7 +212,7 @@ export function formatReport(results) {
     const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
     report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
-  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
+  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（按类型，实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
   for (const m of results) {
     const d = m.divisionIndex;
@@ -238,6 +252,18 @@ export function formatReport(results) {
   return report.join("\n") + "\n";
 }
 
+async function withLegacyTaskTypes(project, tasks) {
+  if (project !== "ledgerlite" || tasks.every((task) => task.type !== undefined)) return tasks;
+  const template = await readJson(new URL("./projects/ledgerlite/tasks.json", import.meta.url));
+  const byKey = new Map(template.map((task) => [task.key, task]));
+  return tasks.map((task) => {
+    const current = byKey.get(task.key);
+    if (task.type !== undefined || !current) return task;
+    const { type, ...original } = current;
+    return isDeepStrictEqual(task, original) ? { ...task, type } : task;
+  });
+}
+
 export async function analyze(dir) {
   const out = path.join(dir, "out");
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
@@ -250,7 +276,8 @@ export async function analyze(dir) {
     const { passed, timedOut } = await runAcceptance(task, dir);
     acceptance.push({ key: task.key, command: task.acceptance, passed, timedOut });
   }
-  const metrics = calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices });
+  const typedTasks = await withLegacyTaskTypes(metadata.project, tasks);
+  const metrics = calculateMetrics({ metadata, tasks: typedTasks, events, runs, board, actions, acceptance, prices });
   await writeJson(path.join(out, "metrics.json"), metrics);
   await writeFile(path.join(out, "report.md"), formatReport([metrics]), "utf8");
   return metrics;
