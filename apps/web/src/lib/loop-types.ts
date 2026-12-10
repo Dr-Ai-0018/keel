@@ -40,13 +40,22 @@ export interface ResultBlock {
   [key: string]: unknown;
 }
 
+export interface RunProgressEntry {
+  seq?: number;
+  at: string;
+  text: string;
+}
+
 /**
- * §12 promises the full output and the result block. Progress lines and artifacts are not in it:
- * the web rebuilds them from `run.progress` events and from artifact cards carrying `payload.runId`.
+ * Full output and the result block (§12). Since P1 (§13 item 6) the kernel also returns the run's
+ * progress lines and artifact cards; when they are missing (older build) the web rebuilds them from
+ * `run.progress` events and artifact cards carrying `payload.runId`, which only covers the event window.
  */
 export interface RunDetail extends RunSummary {
   output: string;
   resultBlock: ResultBlock | null;
+  progress?: RunProgressEntry[];
+  artifacts?: BoardItem[];
 }
 
 export interface AssignInput {

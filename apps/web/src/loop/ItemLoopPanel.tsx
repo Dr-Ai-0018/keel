@@ -262,6 +262,16 @@ function ReviewBox({ item, summary, by, disabled, legacy }: { item: BoardItem; s
   );
 }
 
+function cardTimeoutMs(item: BoardItem): number | null {
+  const raw = item.payload.timeoutMs;
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : null;
+}
+
+/** Hours with at most two decimals, so 90 minutes reads "1.5", not "1.5000000001". */
+function roundHours(ms: number): number {
+  return Math.round((ms / 3_600_000) * 100) / 100;
+}
+
 function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boolean; disabled: boolean }) {
   const agents = useSociety((s) => s.agents);
   const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
@@ -269,7 +279,13 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
   const timeoutId = useId();
   const [agentId, setAgentId] = useState(() => (item.owner && members.some((m) => m.id === item.owner) ? item.owner : (members[0]?.id ?? "")));
   const [skipReview, setSkipReview] = useState(item.payload.skipReview === true);
-  const [hours, setHours] = useState(String(DEFAULT_TIMEOUT_MS / 3_600_000));
+  // The kernel keeps the last per-card timeout on the card (`payload.timeoutMs`); show it again.
+  const storedTimeout = cardTimeoutMs(item);
+  const [hours, setHours] = useState(() => String(roundHours(storedTimeout ?? DEFAULT_TIMEOUT_MS)));
+  // The form can mount from a board snapshot older than the last assign; follow the card when it catches up.
+  useEffect(() => {
+    if (storedTimeout !== null) setHours(String(roundHours(storedTimeout)));
+  }, [storedTimeout]);
   const [busy, setBusy] = useState(false);
   const blocked = parent ? "这张卡下面还有分任务（或是里程碑），只有叶子卡能派活" : needsApproval(item) ? "先确认这张子卡" : null;
 
@@ -427,12 +443,13 @@ function RunHistory({ item }: { item: BoardItem }) {
 function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
   const events = useSociety((s) => s.events);
   const items = useSociety((s) => s.items);
-  const progress = useMemo(() => events.filter((e) => (e.kind as string) === "run.progress" && e.payload.runId === runId), [events, runId]);
-  const artifacts = useMemo(() => [...items.values()].filter((i) => i.zone === "artifacts" && artifactRunId(i) === runId), [items, runId]);
+  // Fallback for kernels whose run detail has no progress / artifacts: rebuild from the event window.
+  const progressEvents = useMemo(() => events.filter((e) => (e.kind as string) === "run.progress" && e.payload.runId === runId), [events, runId]);
+  const artifactsSeen = useMemo(() => [...items.values()].filter((i) => i.zone === "artifacts" && artifactRunId(i) === runId), [items, runId]);
   const [detail, setDetail] = useState<RunDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // A live run's output grows: re-read on every progress line and when it ends.
+  // A live run's output grows: re-read on every progress line, new artifact, and when it ends.
   useEffect(() => {
     let cancelled = false;
     api
@@ -442,7 +459,13 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
     return () => {
       cancelled = true;
     };
-  }, [runId, state, progress.length]);
+  }, [runId, state, progressEvents.length, artifactsSeen.length]);
+
+  const progress = useMemo(
+    () => (detail?.progress ? detail.progress.map((p, i) => ({ key: p.seq ?? i, text: p.text, at: p.at })) : progressEvents.map((e) => ({ key: e.seq, text: String(e.payload.text ?? ""), at: e.at }))),
+    [detail, progressEvents],
+  );
+  const artifacts = detail?.artifacts ?? artifactsSeen;
 
   return (
     <div className="space-y-2.5 border-t border-line bg-surface-muted px-3 py-2.5 text-[12.5px]" aria-label="运行详情">
@@ -456,9 +479,9 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
         <div>
           <h4 className="mb-0.5 font-medium text-ink-2">进度</h4>
           <ol className="space-y-0.5">
-            {progress.map((e) => (
-              <li key={e.seq} className="text-ink">
-                › {String(e.payload.text ?? "")} <span className="text-[11px] text-ink-3">{relativeTime(e.at)}</span>
+            {progress.map((p) => (
+              <li key={p.key} className="text-ink">
+                › {p.text} <span className="text-[11px] text-ink-3">{relativeTime(p.at)}</span>
               </li>
             ))}
           </ol>

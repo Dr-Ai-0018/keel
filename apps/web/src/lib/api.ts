@@ -22,25 +22,37 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** The kernel's machine-readable reason, e.g. `ROUTE_NOT_FOUND`, `ITEM_NOT_FOUND` (P1 and later). */
+    readonly code: string | null = null,
   ) {
     super(message);
   }
 
   /**
-   * The kernel does not have this route yet (core loop still landing): degrade, don't crash.
-   * A 404 alone is not enough, the kernel also answers 404 for a missing card; only its router's
-   * fallback ("Not found: METHOD /path") means the route itself is missing.
+   * The kernel does not have this route (older build): degrade, don't crash.
+   * Since P1 only the router's fallback answers 404, with `code: "ROUTE_NOT_FOUND"`; a missing card,
+   * run or member is a 400 with `*_NOT_FOUND` and is an ordinary error. Builds from before P1 sent no
+   * code, so there the router's message ("Not found: METHOD /path") is the tell.
    */
   get unsupported(): boolean {
-    return (this.status === 404 && /^Not found: [A-Z]+ \//.test(this.message)) || this.status === 405 || this.status === 501;
+    if (this.status === 405 || this.status === 501) return true;
+    if (this.status !== 404) return false;
+    return this.code ? this.code === "ROUTE_NOT_FOUND" : /^Not found: [A-Z]+ \//.test(this.message);
   }
 }
 
 export const UNSUPPORTED_HINT = "内核尚未支持";
 
+const NOT_FOUND_TEXT: Record<string, string> = {
+  ITEM_NOT_FOUND: "这张卡在内核里找不到了，可能已被替代或删除，刷新一下看看",
+  RUN_NOT_FOUND: "这次运行在内核里找不到了",
+  AGENT_NOT_FOUND: "内核里没有这名成员，检查 keel.agents.json",
+};
+
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
 export function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.unsupported) return `${UNSUPPORTED_HINT}：这个操作要等内核闭环（P1）上线`;
+  if (err instanceof ApiError && err.code && NOT_FOUND_TEXT[err.code]) return NOT_FOUND_TEXT[err.code]!;
   return err instanceof Error ? err.message : fallback;
 }
 
@@ -56,9 +68,9 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
   } catch {
     throw new ApiError("连不上内核，请确认 pnpm dev:kernel 或 pnpm dev:demo 正在运行", 0);
   }
-  const data = (await response.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
   if (!response.ok) {
-    throw new ApiError(data.error ?? `请求失败（${response.status}）`, response.status);
+    throw new ApiError(data.error ?? `请求失败（${response.status}）`, response.status, typeof data.code === "string" ? data.code : null);
   }
   return data;
 }

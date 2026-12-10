@@ -27,6 +27,7 @@ interface RunArtifact {
 }
 
 interface RunProgress {
+  seq: number;
   text: string;
   at: string;
 }
@@ -42,6 +43,8 @@ interface MockRun {
   output: string[];
   progress: RunProgress[];
   artifacts: RunArtifact[];
+  /** The artifact cards this run filed, for the run detail (P1 returns the cards themselves). */
+  artifactIds: string[];
   resultBlock: ResultBlock | null;
   summary: string;
   submitted: boolean;
@@ -60,6 +63,8 @@ class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    /** Same codes as the P1 kernel: a missing card / run / member is 400 + `*_NOT_FOUND`. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -191,6 +196,7 @@ export class MockKernel {
       output: [],
       progress: [],
       artifacts: [],
+      artifactIds: [],
       resultBlock: null,
       summary: "",
       submitted: false,
@@ -240,18 +246,19 @@ export class MockKernel {
         this.update(run.itemId, { ownerState: "waiting" });
         this.append(run.agentId, "task.blocked", { runId: run.runId, reason: "需要先定接口返回体" }, run.itemId);
         this.brief("task.blocked", run.itemId, `受阻：${title}`, "成员说需要先定接口返回体，等你或天晴给个说法。");
-        this.finish(run, { ok: true, submitted: false });
+        // Like P1 (§13 item 5): a blocked run counts as finished, the card stays "waiting".
+        this.finish(run, { ok: true, submitted: false, blocked: true });
       });
       return;
     }
     if (title.includes("子卡")) {
       at(1.5, () => {
-        // Same shape as the kernel draft's createSubtask (note keel.kind "subtask", see source.ts).
+        // Same shape as P1's createSubtask (keel.kind "task", §13 item 2).
         const sub = this.card({
           title: `${title} · 补测试`,
           summary: "成员拆出来的子卡。",
           author: run.agentId,
-          payload: { needsApproval: true, keel: { parent: run.itemId, kind: "subtask" }, links: { derivedFrom: [run.itemId] } },
+          payload: { needsApproval: true, keel: { parent: run.itemId, kind: "task" }, links: { derivedFrom: [run.itemId] } },
         });
         this.output(run, `建了子卡「${sub.title}」，等你确认`);
       });
@@ -281,10 +288,10 @@ export class MockKernel {
   }
 
   private progress(run: MockRun, text: string): void {
-    run.progress.push({ text, at: now() });
     this.output(run, `› ${text}`);
     run.summary = text;
-    this.append(run.agentId, "run.progress", { runId: run.runId, text }, run.itemId);
+    const event = this.append(run.agentId, "run.progress", { runId: run.runId, text }, run.itemId);
+    run.progress.push({ seq: event.seq, text, at: event.at });
   }
 
   /** Like the kernel draft: an artifact is a card in the artifacts zone, linked back to the task and the run. */
@@ -299,6 +306,7 @@ export class MockKernel {
       author: run.agentId,
       payload: { artifactKind: artifact.kind, body: artifact.body ?? null, runId: run.runId, links: { derivedFrom: [run.itemId] } },
     });
+    run.artifactIds.push(card.id);
     this.append(run.agentId, "artifact.added", { artifactId: card.id, title: artifact.title, kind: artifact.kind, path: null, runId: run.runId }, run.itemId);
   }
 
@@ -312,6 +320,8 @@ export class MockKernel {
       payload.lastReview = { verdict: "approve", comment: "skipReview enabled", by: "auto", at };
       this.update(run.itemId, { status: "resolved", owner: null, ownerState: "done", payload });
       this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: true }, run.itemId);
+      // Like P1: the auto-approval also releases the claim on the ledger (§13 item 8).
+      this.append(HUMAN, "owner.released", { previousOwner: run.agentId, nextState: "done" }, run.itemId);
       this.append(HUMAN, "item.reviewed", { verdict: "approve", comment: "skipReview enabled", auto: true }, run.itemId);
     } else {
       this.update(run.itemId, { ownerState: "reviewing", payload });
@@ -320,18 +330,18 @@ export class MockKernel {
     this.finish(run, { ok: true, submitted: true });
   }
 
-  private finish(run: MockRun, result: { ok: boolean; submitted?: boolean; error?: string }): void {
+  private finish(run: MockRun, result: { ok: boolean; submitted?: boolean; blocked?: boolean; error?: string }): void {
     for (const t of run.timers) clearTimeout(t);
     run.timers = [];
     run.endedAt = now();
-    run.state = !result.ok ? "failed" : result.submitted ? "finished" : "unsubmitted";
+    run.state = !result.ok ? "failed" : result.submitted || result.blocked ? "finished" : "unsubmitted";
     run.error = result.error;
     if (result.error) run.summary = result.error;
     // Not submitted (or failed): the card simply stays claimed ("editing", §4.3); a blocked one keeps "waiting".
     this.append(
       run.agentId,
       "run.finished",
-      { runId: run.runId, itemId: run.itemId, ok: result.ok, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run) },
+      { runId: run.runId, itemId: run.itemId, ok: result.ok, state: run.state, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run) },
       run.itemId,
     );
     this.release(run.agentId, run.runId);
@@ -380,26 +390,26 @@ export class MockKernel {
 
   private mustItem(itemId: string): BoardItem {
     const item = this.items.get(itemId);
-    // Same as the kernel draft: a missing card is a 404 too, but not with the router's "Not found: METHOD /path".
-    if (!item) throw new HttpError(404, `Board item not found: ${itemId}`);
+    // Like P1: a missing card is 400 + ITEM_NOT_FOUND; only the router's fallback is a 404.
+    if (!item) throw new HttpError(400, `Board item not found: ${itemId}`, "ITEM_NOT_FOUND");
     return item;
   }
 
   private assign(itemId: string, body: Record<string, unknown>) {
     const item = this.mustItem(itemId);
     const agentId = String(body.agentId ?? "");
-    if (!this.agents.some((a) => a.id === agentId && a.role === "member")) throw new HttpError(400, `没有这名成员：${agentId}`);
+    if (!this.agents.some((a) => a.id === agentId && a.role === "member")) throw new HttpError(400, `Agent not registered: ${agentId}`, "AGENT_NOT_FOUND");
     if (item.status === "resolved") throw new HttpError(409, "这张卡已经完成，不能再派");
     if (item.status !== "active") throw new HttpError(409, "这张卡已经不在进行中");
     if (!this.isLeaf(item)) throw new HttpError(409, "只有叶子卡才能派活，里程碑和父卡不行");
     if (item.payload.needsApproval === true) throw new HttpError(409, "这张子卡还没经你确认，不能派");
     if (item.ownerState === "reviewing") throw new HttpError(409, "这张卡在等你复核");
     if (this.liveRunOf(itemId)) throw new HttpError(409, "这张卡已经在运行或排队");
-    const timeoutMs = typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? body.timeoutMs : DEFAULT_TIMEOUT_MS;
+    const timeoutMs = typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? body.timeoutMs : typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : DEFAULT_TIMEOUT_MS;
     const skipReview = body.skipReview === true;
     this.settings.set(itemId, { skipReview, timeoutMs });
-    // The kernel draft reads skipReview off the card at submit time.
-    this.update(itemId, { payload: { ...item.payload, skipReview } });
+    // Like P1: skipReview and the per-card timeout are kept on the card (§13 item 7), so the form can show them again.
+    this.update(itemId, { payload: { ...item.payload, skipReview, ...(typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? { timeoutMs } : {}) } });
     if (item.owner !== agentId) {
       this.update(itemId, { owner: agentId, ownerState: "editing" });
       this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", assignedBy: HUMAN }, itemId);
@@ -412,8 +422,8 @@ export class MockKernel {
 
   private cancel(runId: string) {
     const run = this.runs.get(runId);
-    if (!run) throw new HttpError(404, `Run not found: ${runId}`);
-    if (run.state !== "queued" && run.state !== "running") throw new HttpError(409, "这次运行已经结束");
+    if (!run) throw new HttpError(400, `Run not found: ${runId}`, "RUN_NOT_FOUND");
+    if (run.state !== "queued" && run.state !== "running") throw new HttpError(409, "这次运行已经结束", "RUN_NOT_CANCELLABLE");
     for (const t of run.timers) clearTimeout(t);
     run.timers = [];
     const wasRunning = run.state === "running";
@@ -438,6 +448,7 @@ export class MockKernel {
     const lastReview = { verdict, comment, by: HUMAN, at: now() };
     if (verdict === "approve") {
       this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload: { ...item.payload, lastReview } });
+      if (previousOwner) this.append(HUMAN, "owner.released", { previousOwner, nextState: "done" }, itemId);
       const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
       return { status: 200, body: { item: this.items.get(itemId), event } };
     }
@@ -476,7 +487,7 @@ export class MockKernel {
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
 
-    // `&legacy=1`: answer like a kernel from before the core loop, to check the web degrades.
+    // `&legacy=1`: answer like a kernel from before the core loop (no `code` yet), to check the web degrades.
     if (this.legacy && (path.startsWith("/api/runs") || /^\/api\/items\//.test(path))) {
       return { status: 404, body: { error: `Not found: ${method} ${path}` } };
     }
@@ -524,8 +535,14 @@ export class MockKernel {
     }
     if ((m = path.match(/^\/api\/runs\/([^/]+)$/)) && method === "GET") {
       const run = this.runs.get(decodeURIComponent(m[1]!));
-      if (!run) throw new HttpError(404, "Run not found");
-      const detail: RunDetail = { ...this.summaryOf(run), output: run.output.join("\n"), resultBlock: run.resultBlock };
+      if (!run) throw new HttpError(400, `Run not found: ${m[1]}`, "RUN_NOT_FOUND");
+      const detail: RunDetail = {
+        ...this.summaryOf(run),
+        output: run.output.join("\n"),
+        resultBlock: run.resultBlock,
+        progress: run.progress.map((p) => ({ ...p })),
+        artifacts: run.artifactIds.map((id) => this.items.get(id)).filter((i): i is BoardItem => Boolean(i)),
+      };
       return { status: 200, body: { run: detail } };
     }
     if ((m = path.match(/^\/api\/briefings\/([^/]+)\/ack$/)) && method === "POST") {
@@ -536,7 +553,7 @@ export class MockKernel {
       return { status: 200, body: { briefing } };
     }
     // Decisions, mail and direct invoke are not simulated: the UI sees what an old kernel would say.
-    return { status: 404, body: { error: `Not found: ${method} ${path}（模拟内核未实现）` } };
+    return { status: 404, body: { error: `Not found: ${method} ${path}（模拟内核未实现）`, code: "ROUTE_NOT_FOUND" } };
   }
 
   async fetch(path: string, init: RequestInit): Promise<Response> {
@@ -556,7 +573,7 @@ export class MockKernel {
       const { status, body: out } = this.route(method, url, body);
       return json(status, out);
     } catch (err) {
-      if (err instanceof HttpError) return json(err.status, { error: err.message });
+      if (err instanceof HttpError) return json(err.status, err.code ? { error: err.message, code: err.code } : { error: err.message });
       return json(400, { error: err instanceof Error ? err.message : String(err) });
     }
   }

@@ -13,6 +13,8 @@ export interface LedgerRun {
   error?: string;
 }
 
+const FINAL_STATES = new Set<RunState>(["finished", "failed", "cancelled", "unsubmitted"]);
+
 function itemOf(event: LedgerEvent): string | null {
   const p = event.payload;
   return (p.itemId as string | undefined) ?? (p.sliceId as string | undefined) ?? event.refId ?? null;
@@ -49,7 +51,15 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
       case "run.finished": {
         if (prev?.state === "cancelled") break;
         const p = event.payload;
-        const state: RunState = p.ok === false ? "failed" : p.submitted === false ? "unsubmitted" : "finished";
+        // P1 kernels say the final state outright (a blocked run is "finished" without a submit);
+        // older ones only had ok / submitted.
+        const state: RunState = FINAL_STATES.has(p.state as RunState)
+          ? (p.state as RunState)
+          : p.ok === false
+            ? "failed"
+            : p.submitted === false
+              ? "unsubmitted"
+              : "finished";
         put({
           ...(prev ?? { at: event.at, agentId: event.actor, itemId: itemOf(event) }),
           runId,

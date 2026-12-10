@@ -7,6 +7,7 @@ import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
 import { ItemLoopPanel } from "../loop/ItemLoopPanel";
+import { awaitingReview } from "../lib/loop-types";
 import { Field, Sheet } from "../ui/Sheet";
 
 const STATUS_LABEL = { active: "进行中", resolved: "已了结", superseded: "已被替代", archived: "已归档" } as const;
@@ -100,7 +101,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       )}
 
       <dl className="mt-3 border-t border-line pt-2">
-        <Field label="状态">{STATUS_LABEL[item.status]}</Field>
+        <Field label="状态">{awaitingReview(item) ? "待复核" : item.status === "resolved" && item.zone === "tasks" ? "已完成" : STATUS_LABEL[item.status]}</Field>
         <Field label="写下">
           {actorName(item.author, agents)} · {relativeTime(item.createdAt)}
         </Field>
