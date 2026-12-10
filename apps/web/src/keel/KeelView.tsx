@@ -17,6 +17,8 @@ import { ReplayBar } from "./ReplayBar";
 import { DragonAtlas } from "./atlas/DragonAtlas";
 
 const RAIL_W = 296;
+/** The default framing never shrinks the text below this; Ctrl+wheel can still go to 0.45. */
+const FIT_MIN = 0.6;
 
 const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
 const NODE_SIZE = [22, 18, 15, 12, 11];
@@ -138,11 +140,12 @@ export function KeelView() {
       k = Math.min(1, whole);
       x = 24 + (w - 48 - (maxX - minX) * k) / 2 - minX * k;
     } else {
-      // "Now" — from a little of the walked body to past the skull — must sit left of the
-      // rail: shrink below full size if that is what it takes, down to the wheel's own minimum.
+      // "Now" — from a little of the walked body to past the skull — should sit left of the
+      // rail: shrink below full size if that is what it takes, but not below a readable size.
+      // When even that is too wide, "now" starts at the left and the head may leave the frame.
       const from = l.now - 90;
       const to = Math.min(maxX, (Number.isNaN(l.head) ? l.now : l.head) + SKULL + 40);
-      k = Math.max(0.45, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / Math.max(1, to - from)));
+      k = Math.max(FIT_MIN, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / Math.max(1, to - from)));
       x = 24 - from * k;
     }
     const y = h / 2 - ((minY + maxY) / 2) * k;
