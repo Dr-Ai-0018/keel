@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { api } from "../lib/api";
+import { api, errorText } from "../lib/api";
 import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
@@ -48,11 +48,12 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
     setPrompt("");
     toast(`已直接点名 ${name}`, { description: "运行结果会出现在共享背景里" });
     try {
-      const result = await api.invoke(agent.id, text, withSlice ? slice?.id : undefined);
-      if (result.ok) toast.success(`${name} 回应了`, { description: result.output.slice(0, 140) });
-      else toast.error(`${name} 运行失败`, { description: result.error });
+      const answer = await api.invoke(agent.id, text, withSlice ? slice?.id : undefined);
+      if (answer.kind === "started") toast(answer.queued ? `${name} 正忙，已排队` : `${name} 开始运行`, { description: "进度会出现在共享背景里" });
+      else if (answer.result.ok) toast.success(`${name} 回应了`, { description: answer.result.output.slice(0, 140) });
+      else toast.error(`${name} 运行失败`, { description: answer.result.error });
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "点名失败");
+      toast.error(errorText(err, "点名失败"));
     } finally {
       setSending(false);
     }

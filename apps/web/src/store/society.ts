@@ -1,9 +1,15 @@
 import { useSyncExternalStore } from "react";
 import type { AgentDescriptor, BoardItem, LedgerEvent, SecretaryBriefing } from "@keel/shared";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { LEDGER_KINDS } from "../lib/labels";
+import { LOOP_EVENT_KINDS } from "../lib/loop-types";
+import { openStream, type StreamLike } from "../lib/transport";
+import { foldRuns, type LedgerRun } from "./loop-runs";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
+
+/** Does the kernel speak the core-loop API (§12)? "unknown" until the first probe answers. */
+export type LoopSupport = "unknown" | "yes" | "no";
 
 export interface AgentRun {
   runId: string;
@@ -22,10 +28,19 @@ export interface SocietyState {
   events: LedgerEvent[];
   lastSeq: number;
   running: Record<string, AgentRun>;
+  /** Every run the ledger has mentioned, by runId (core loop). */
+  runs: Record<string, LedgerRun>;
+  loopSupport: LoopSupport;
 }
 
 const EVENT_WINDOW = 400;
+/** Run lifecycle events move cards (claim, reviewing, back to claimed) and member queues. */
+const RUN_KINDS = new Set<string>(["run.queued", "run.started", "run.finished", "run.cancelled"]);
 const BOARD_KINDS = new Set<string>([
+  ...RUN_KINDS,
+  "item.submitted",
+  "item.reviewed",
+  "task.blocked",
   "intent.set",
   "item.created",
   "item.amended",
@@ -48,10 +63,10 @@ function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {
     if (event.kind === "run.started") {
       running[event.actor] = {
         runId: String(event.payload.runId ?? ""),
-        sliceId: (event.payload.sliceId as string | null) ?? null,
+        sliceId: ((event.payload.itemId ?? event.payload.sliceId) as string | null) ?? null,
         startedAt: event.at,
       };
-    } else if (event.kind === "run.finished" && running[event.actor]?.runId === event.payload.runId) {
+    } else if ((event.kind === "run.finished" || (event.kind as string) === "run.cancelled") && running[event.actor]?.runId === event.payload.runId) {
       delete running[event.actor];
     }
   }
@@ -69,10 +84,13 @@ export class SocietyStore {
     events: [],
     lastSeq: 0,
     running: {},
+    runs: {},
+    loopSupport: "unknown",
   };
   private listeners = new Set<Listener>();
   private fxListeners = new Set<FxListener>();
-  private source: EventSource | null = null;
+  private source: StreamLike | null = null;
+  private agentsTimer: ReturnType<typeof setTimeout> | null = null;
   private pending: LedgerEvent[] = [];
   private bootstrapped = false;
   private catchingUp = false;
@@ -109,14 +127,14 @@ export class SocietyStore {
     this.stopped = true;
     this.source?.close();
     this.source = null;
-    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer]) {
+    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.agentsTimer]) {
       if (timer) clearTimeout(timer);
     }
   }
 
   private connect(): void {
     this.source?.close();
-    const source = new EventSource("/api/events/stream");
+    const source = openStream("/api/events/stream");
     this.source = source;
 
     source.addEventListener("ready", () => {
@@ -128,10 +146,10 @@ export class SocietyStore {
         void this.catchUp(true);
       }
     });
-    for (const kind of LEDGER_KINDS) {
+    for (const kind of [...LEDGER_KINDS, ...LOOP_EVENT_KINDS]) {
       source.addEventListener(kind, (message) => {
         try {
-          this.receive(JSON.parse((message as MessageEvent<string>).data) as LedgerEvent);
+          this.receive(JSON.parse(message.data) as LedgerEvent);
         } catch {
           /* malformed frame: the next catch-up will recover it from the ledger */
         }
@@ -140,7 +158,7 @@ export class SocietyStore {
     source.onerror = () => {
       if (this.stopped) return;
       this.set({ connection: this.state.loaded ? "reconnecting" : "connecting" });
-      if (source.readyState === EventSource.CLOSED) {
+      if (source.readyState === 2 /* EventSource.CLOSED */) {
         this.retryTimer = setTimeout(() => this.connect(), this.retryDelay);
         this.retryDelay = Math.min(this.retryDelay * 2, 15_000);
         if (this.retryDelay >= 8000) this.set({ connection: "offline" });
@@ -171,8 +189,10 @@ export class SocietyStore {
         events: history.slice(-EVENT_WINDOW),
         lastSeq,
         running: deriveRunning(history),
+        runs: foldRuns(history),
       });
       this.flushPending();
+      void this.probeLoop();
     } catch (err) {
       this.set({ error: err instanceof Error ? err.message : String(err), connection: "offline" });
       this.retryTimer = setTimeout(() => void this.bootstrap(), 3000);
@@ -218,7 +238,7 @@ export class SocietyStore {
           this.catchingUp = false;
           this.bootstrapped = false;
           this.pending = [];
-          this.set({ lastSeq: 0, events: [], running: {} });
+          this.set({ lastSeq: 0, events: [], running: {}, runs: {} });
           await this.bootstrap();
           return;
         }
@@ -249,9 +269,11 @@ export class SocietyStore {
       events,
       lastSeq: fresh.at(-1)!.seq,
       running: deriveRunning(fresh, this.state.running),
+      runs: foldRuns(fresh, this.state.runs),
       connection: "live",
     });
     if (fresh.some((event) => BOARD_KINDS.has(event.kind))) this.scheduleBoard();
+    if (fresh.some((event) => RUN_KINDS.has(event.kind))) this.scheduleAgents();
     if (fresh.some((event) => BRIEFING_KINDS.has(event.kind))) this.scheduleBriefings();
     if (live) {
       for (const event of fresh) for (const listener of this.fxListeners) listener(event);
@@ -283,10 +305,39 @@ export class SocietyStore {
     }, 120);
   }
 
+  /** Members carry `queueLength` (§12), which only the agents snapshot knows. */
+  private scheduleAgents(): void {
+    if (this.agentsTimer) return;
+    this.agentsTimer = setTimeout(async () => {
+      this.agentsTimer = null;
+      try {
+        this.set({ agents: await api.agents() });
+      } catch {
+        /* keep the last snapshot */
+      }
+    }, 150);
+  }
+
+  /** One cheap read tells whether the core-loop routes exist; a 404 greys out the loop controls. */
+  private async probeLoop(): Promise<void> {
+    try {
+      await api.runs({ limit: 1 });
+      this.set({ loopSupport: "yes" });
+    } catch (err) {
+      if (err instanceof ApiError && err.unsupported) this.set({ loopSupport: "no" });
+    }
+  }
+
+  /** An action came back 404: the kernel predates the loop, so stop offering it. */
+  markLoopUnsupported(): void {
+    if (this.state.loopSupport !== "no") this.set({ loopSupport: "no" });
+  }
+
   /** Optimistically refresh after a human action instead of waiting for the next event. */
   refreshNow(): void {
     this.scheduleBoard();
     this.scheduleBriefings();
+    this.scheduleAgents();
   }
 }
 

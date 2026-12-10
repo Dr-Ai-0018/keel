@@ -97,7 +97,14 @@ export function PulseLayer({ resolver }: { resolver: RefObject<PulseResolver> })
 
     const onEvent = (event: LedgerEvent) => {
       const p = event.payload;
-      switch (event.kind) {
+      switch (event.kind as string) {
+        case "run.progress":
+        case "artifact.added":
+        case "item.submitted":
+          if (isMember(event.actor) && event.refId) {
+            fire("write", agent(event.actor), item(event.refId), `write:${event.actor}:${event.refId}`, 0.14);
+          }
+          break;
         case "run.started": {
           const reads = p.reads as RunReads | undefined;
           if (reads?.intentId && isMember(event.actor)) {

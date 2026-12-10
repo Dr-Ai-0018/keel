@@ -94,8 +94,9 @@ export const OWNER_STATE_LABEL: Record<OwnerState, string> = {
   idle: "无人认领",
   editing: "编辑中",
   waiting: "等待中",
-  reviewing: "审阅中",
-  done: "已完成",
+  reviewing: "待复核",
+  // Not "完成": only status = resolved means done (§5). A released "done" card was never approved.
+  done: "待复核",
 };
 
 export function itemTitle(items: Map<string, BoardItem>, id: string | null | undefined): string {
@@ -108,6 +109,20 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
   const who = actorName(event.actor, agents);
   const p = event.payload;
   const title = itemTitle(items, event.refId) || String(p.title ?? "");
+  switch (event.kind as string) {
+    case "run.queued":
+      return `${who}排队等着做「${title}」`;
+    case "run.progress":
+      return `${who}：${String(p.text ?? "")}`;
+    case "run.cancelled":
+      return `${who}的运行被取消${title ? `（「${title}」）` : ""}`;
+    case "artifact.added":
+      return `${who}交了产物「${String(p.title ?? "")}」`;
+    case "item.submitted":
+      return p.skipReview ? `${who}提交了「${title}」，免复核直接完成` : `${who}提交了「${title}」，等你复核`;
+    case "item.reviewed":
+      return p.verdict === "approve" ? `${who}复核通过「${title}」` : `${who}打回了「${title}」${p.comment ? `：${String(p.comment)}` : ""}`;
+  }
   switch (event.kind) {
     case "intent.set":
       return `${who}更新了原始构想「${String(p.title ?? "")}」`;
@@ -144,7 +159,8 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "run.output":
       return `${who}输出了一段内容`;
     case "run.finished":
-      return p.ok === false ? `${who}运行失败：${String(p.error ?? "")}` : `${who}完成一次运行`;
+      if (p.ok === false) return `${who}运行失败：${String(p.error ?? "")}`;
+      return p.submitted === false ? `${who}运行结束但没有提交${title ? `「${title}」` : ""}` : `${who}完成一次运行`;
     default:
       return `${who} · ${event.kind}`;
   }

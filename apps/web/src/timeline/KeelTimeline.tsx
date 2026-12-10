@@ -7,13 +7,17 @@ import { useUi } from "../app/ui";
 
 const FILTERS = [
   { key: "all", label: "全部", kinds: null },
-  { key: "work", label: "写入与认领", kinds: ["item.created", "item.amended", "owner.claimed", "owner.released", "proposal.submitted"] },
+  { key: "work", label: "写入与认领", kinds: ["item.created", "item.amended", "owner.claimed", "owner.released", "proposal.submitted", "artifact.added", "item.submitted"] },
   { key: "talk", label: "邮件", kinds: ["mail.sent"] },
-  { key: "decide", label: "分歧与决定", kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged"] },
-  { key: "runs", label: "运行", kinds: ["run.started", "run.finished"] },
+  { key: "decide", label: "分歧与决定", kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged", "item.reviewed"] },
+  { key: "runs", label: "运行", kinds: ["run.queued", "run.started", "run.progress", "run.cancelled", "run.finished"] },
 ] as const;
 
-const DOT: Partial<Record<LedgerEvent["kind"], string>> = {
+const DOT: Partial<Record<string, string>> = {
+  "artifact.added": "bg-write",
+  "item.submitted": "bg-attention",
+  "item.reviewed": "bg-decision",
+  "run.progress": "bg-read",
   "item.created": "bg-write",
   "item.amended": "bg-write",
   "proposal.submitted": "bg-write",
