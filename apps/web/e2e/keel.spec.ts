@@ -26,6 +26,12 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   const title = `龙骨冒烟 ${Date.now()}`;
   await page.goto("/?keel=live");
   await waitLive(page);
+  // "当前任务" is a holding pen, not a milestone: how many milestones there are never changes because of it.
+  const progress = page.getByRole("region", { name: "主线进度" });
+  const milestones = async () => (await progress.textContent())?.match(/\d+ \/ (\d+)\s*个里程碑/)?.[1];
+  await expect(progress).toContainText("个里程碑");
+  const total = await milestones();
+  expect(total).toBeTruthy();
   const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "龙骨视图冒烟", author: "human-owner" } });
   expect(res.ok()).toBe(true);
 
@@ -33,9 +39,11 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   // The rail counts such cards; its entry brings that stage in, opens it and focuses it.
   const entry = page.getByRole("button", { name: /^还有 \d+ 张卡没挂到龙骨上/ });
   await expect(entry).toBeVisible({ timeout: 5_000 });
+  expect(await milestones()).toBe(total);
   await entry.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("button", { name: /^当前任务，.*收起这一段$/ })).toBeFocused();
+  expect(await milestones()).toBe(total);
   const vertebra = page.getByRole("button", { name: `${title}：待认领` });
   await expect(vertebra).toBeVisible({ timeout: 5_000 });
 

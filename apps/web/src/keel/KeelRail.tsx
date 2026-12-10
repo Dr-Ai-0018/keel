@@ -22,12 +22,12 @@ export function KeelRail({
   onRevealLoose(): void;
   width: number;
 }) {
-  const ribs = focus.children;
   // Cards that named no usable place collect on the "当前任务" stage, which sits past the head.
+  // It is a holding pen, not a milestone: it never counts towards progress.
+  const ribs = focus.children.filter((n) => n.id !== CURRENT_ID);
   const loose = tree.root.children.find((n) => n.id === CURRENT_ID);
   const looseCount = loose ? loose.children.length + loose.branches.length : 0;
-  const ci = currentIndex(focus);
-  const current = ribs[ci];
+  const current = focus.children[currentIndex(focus)];
   const { busy, waiting } = useMemo(() => {
     const busy: KeelNode[] = [];
     const waiting: KeelNode[] = [];
