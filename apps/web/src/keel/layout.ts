@@ -12,7 +12,8 @@ import { countDone, currentIndex, isFinished, type KeelNode } from "./model";
  *   rib off that rib — the same grammar one level down (fractal).
  * - Walked stages fold into a low ridge of small spines; stages ahead are bare spine.
  * - Side quests are claws: they reach down from the body and come back. Experiments
- *   are whiskers: they trail from the head and do not come back.
+ *   grow from the task they came from, run under the body and end in a cross; only an
+ *   experiment on "now" itself, with no source task, trails from the head as a whisker.
  *
  * Coordinates: spine at y = 0; "up" is negative y.
  */
@@ -212,11 +213,27 @@ function bowed(a: Pt, b: Pt, bow: number): Pt {
 const prefixOf = (n: KeelNode) => (n.lane === "side" ? "支线 · " : n.lane === "experiment" ? "试验 · " : "");
 const spurLabelW = (n: KeelNode) => Math.min(LABEL_MAX, textWidth(n.title, 11) + 6);
 
-/** Branches anywhere under a stage leave the spine from that stage. */
-function collectBranches(node: KeelNode, out: KeelNode[] = []): KeelNode[] {
+const isExperiment = (n: KeelNode) => n.lane === "experiment";
+
+/** Side quests anywhere under a stage leave the spine from that stage, as claws. */
+function collectClaws(node: KeelNode, out: KeelNode[] = []): KeelNode[] {
   for (const child of node.children) {
-    out.push(...child.branches);
-    collectBranches(child, out);
+    out.push(...child.branches.filter((b) => !isExperiment(b)));
+    collectClaws(child, out);
+  }
+  return out;
+}
+
+/**
+ * Experiments under a stage grow from the task they came from. Each comes with the
+ * chain of hosts from that task up to the stage, so a host too deep to be drawn can
+ * hand it to the nearest ancestor that is.
+ */
+function collectSourced(node: KeelNode, chain: KeelNode[] = [], out: Array<{ node: KeelNode; hosts: KeelNode[] }> = []) {
+  for (const child of node.children) {
+    const hosts = [child, ...chain];
+    for (const b of child.branches) if (isExperiment(b)) out.push({ node: b, hosts });
+    collectSourced(child, hosts, out);
   }
   return out;
 }
@@ -417,9 +434,10 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       // A spine with no tasks of its own ends in its node; its name sits just above that.
       const lift = deep ? 0 : 10;
       let h = dorsalHeight(node, i);
+      // A spine without tasks carries its holder's bone at the tip, under the name: keep that clear too.
       const box = (x: number, hh: number) => {
         const tx = x - hh * SWEEP;
-        return { l: tx - tipW / 2, r: tx + tipW / 2, top: -hh - lift - 26, bottom: -hh - lift - 4 };
+        return { l: tx - tipW / 2, r: tx + tipW / 2, top: -hh - lift - 26, bottom: deep ? -hh - 4 : -hh + 12 };
       };
       const hits = (b: (typeof boxes)[number]) =>
         boxes.slice(-3).some((o) => b.l < o.r + 10 && o.l < b.r + 10 && b.top < o.bottom + 4 && o.top < b.bottom + 4);
@@ -449,8 +467,11 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       for (const o of bands) placed.push({ ...o, xl: o.xl + bx, xr: o.xr + bx });
       end = Math.max(end, bx + Math.max(...bands.map((o) => o.xr)) + 10, b.r);
     });
+    bodyFloor = Math.max(0, ...placed.map((o) => o.y1));
     return end + 18;
   };
+  /** How far the last body's belly ribs and their names reach below the spine. */
+  let bodyFloor = 0;
 
   /**
    * A folded stage keeps its shape as a low ridge growing out of its own capsule: one
@@ -530,12 +551,13 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const tone = ribTone(node, planned || node.state === "todo");
       const labelW = textWidth(prefixOf(node) + node.title, 12.5) + textWidth(opts.describe(node), 11) + 24;
       const spurs = node.children.map((c) => Math.max(56, spurLabelW(c) + 30));
-      const run = Math.max(labelW + 10, 30 + spurs.reduce((a, b) => a + b, 0)) + 20;
+      const experiment = node.lane === "experiment";
+      // A claw runs only as long as its tasks need; its name may reach on under the way back.
+      const run = (experiment ? Math.max(labelW + 10, 30 + spurs.reduce((a, b) => a + b, 0)) : Math.max(60, 30 + spurs.reduce((a, b) => a + b, 0))) + 20;
       const a = from ? from[0] : x;
       const y0 = from ? from[1] : 0;
       const flat = a + 70;
       const flatEnd = flat + run;
-      const experiment = node.lane === "experiment";
       out.paths.push({
         key: `b:${node.id}`,
         d: experiment
@@ -560,12 +582,74 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
         if (from) from = [from[0] - 6, from[1] + 4];
       } else {
         out.markers.push({ key: `m:${node.id}`, kind: "merge", x: flatEnd + 70, y: 0, tone: "side", filled: node.state === "done" });
-        x = flatEnd + 90;
+        // Names sit centred under the start of the run: the next claw's must clear this one's.
+        x = Math.max(flatEnd + 90, flat + labelW);
+        clawsEnd = flatEnd + 70;
       }
-      grow(a, depthY - 40);
-      grow(flatEnd + 70, depthY + 40);
+      grow(Math.min(a, flat + 4 - labelW / 2), depthY - 40);
+      grow(Math.max(flatEnd + 70, flat + 4 + labelW / 2), depthY + 40);
     });
     return x;
+  };
+  /** Where the last claw lands back on the spine. */
+  let clawsEnd = -Infinity;
+
+  /**
+   * Experiments that came from a task grow from that task's bone: down past the
+   * body's belly ribs, then along under it like a claw that never comes back — it
+   * ends in a cross. Returns how far right they reach.
+   */
+  const placeSourced = (items: Array<{ node: KeelNode; hosts: KeelNode[] }>, bodyEnd: number, planned: boolean): number => {
+    let right = -Infinity;
+    const runs: Array<{ l: number; r: number; y: number }> = [];
+    const anchorOf = (hosts: KeelNode[]): Pt | null => {
+      for (const h of hosts) {
+        const joint = out.markers.find((m) => m.key === `j:${h.id}`);
+        if (joint) return [joint.x, joint.y + (joint.y === 0 ? 6 : 3)];
+        const v = out.vertebrae.find((m) => m.key === `v:${h.id}`);
+        if (v) return [v.x, v.y + 8];
+      }
+      return null;
+    };
+    const placed = items
+      .map((it) => ({ ...it, at: anchorOf(it.hosts) }))
+      .filter((it): it is typeof it & { at: Pt } => it.at !== null)
+      .sort((p, q) => p.at[0] - q.at[0]);
+    for (const { node, at } of placed) {
+      const [ax, ay] = at;
+      const labelW = textWidth(prefixOf(node) + node.title, 12.5) + textWidth(opts.describe(node), 11) + 24;
+      const spurs = node.children.map((c) => Math.max(56, spurLabelW(c) + 30));
+      const run = Math.max(labelW + 10, 30 + spurs.reduce((a, b) => a + b, 0)) + 20;
+      const flat = ax + 40;
+      const flatEnd = flat + run;
+      // Below everything the body hangs; past the body's end, below the claws too.
+      let y = Math.max(bodyFloor + 34, ay + 60, 110);
+      if (flatEnd > bodyEnd) y = Math.max(y, 156);
+      const l = Math.min(ax, flat + 4 - labelW / 2);
+      const r = Math.max(flatEnd, flat + 4 + labelW / 2);
+      while (runs.some((o) => o.y === y && l - 6 < o.r && o.l < r + 12)) y += 52;
+      runs.push({ l, r, y });
+      out.paths.push({
+        key: `b:${node.id}`,
+        d: `M${ax} ${ay} C${ax + 3} ${ay + (y - ay) * 0.62},${ax + 12} ${y},${flat} ${y} H${flatEnd}`,
+        tone: "experiment",
+        depth: 1,
+        origin: [ax, ay],
+        order,
+      });
+      out.lanes.push({ key: `lh:${node.id}`, node, x: flat + 4, y, depth: 1, anchor: "below", order });
+      let sx = flat + 30;
+      node.children.forEach((c, j) => {
+        spur(c, sx, y, sx, y - SUB_SPUR, 2, "right", ribTone(c, planned), 0.18);
+        sx += spurs[j]!;
+      });
+      out.markers.push({ key: `m:${node.id}`, kind: "cross", x: flatEnd, y, tone: "experiment", filled: false });
+      grow(l, ay);
+      grow(r + 10, y + 40);
+      right = Math.max(right, flatEnd + 10);
+      order++;
+    }
+    return right;
   };
 
   /** The head at "now": the skull on the spine, whiskers trailing from its snout. */
@@ -581,15 +665,26 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const ci = currentIndex(spine);
   let x = HEAD_W + 30 + TAIL_W;
   let solidTo = HEAD_W + 2;
-  const isExperiment = (n: KeelNode) => n.lane === "experiment";
+  /**
+   * Body, sourced experiments and claws of one open stretch. Returns where the head
+   * (or the next stage) may start: right after the body, or — if claws reach back to
+   * the spine — far enough past their landing for the horn swept under the jaw.
+   */
+  const placeStretch = (stage: KeelNode, x0: number, planned: boolean, claws: KeelNode[], beforeHead: boolean): { end: number; next: number } => {
+    const body = placeBody(stage.children, x0, planned);
+    placeSourced(collectSourced(stage), body, planned);
+    clawsEnd = -Infinity;
+    const end = placeBranches(claws, body, planned);
+    // A claw coming back must land clear of the horn the skull sweeps back under its jaw.
+    return { end, next: beforeHead && claws.length ? Math.max(end, clawsEnd + CLAW_CLEAR) : end + 26 };
+  };
 
   if (spine.kind !== "root") {
     // Drilled in: the focused node is a smaller dragon, its children the body.
-    const all = [...spine.branches, ...collectBranches(spine)];
-    let end = placeBody(spine.children, x, false);
-    const claws = all.filter((n) => !isExperiment(n));
-    end = placeBranches(claws, end, false) + (claws.length ? CLAW_CLEAR : 0);
-    x = placeHead(end, all.filter(isExperiment));
+    // Only experiments on the focused node itself trail from the snout as whiskers.
+    const claws = [...spine.branches.filter((n) => !isExperiment(n)), ...collectClaws(spine)];
+    const { next } = placeStretch(spine, x, false, claws, true);
+    x = placeHead(next - 16, spine.branches.filter(isExperiment)) + 16;
     solidTo = out.head;
     x += 10;
   } else {
@@ -608,19 +703,20 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       if (when === "current") out.now = x;
       const after = x + width + 16;
       prevOpen = open;
-      const branches = [...stage.branches, ...collectBranches(stage), ...(when === "current" ? spine.branches : [])];
+      // The stage's own branches (and, at "now", the spine's): experiments here have no
+      // source task, so at "now" they are whiskers; anywhere else they run as claws do.
+      const own = [...stage.branches, ...(when === "current" ? spine.branches : [])];
+      const whiskers = when === "current" ? own.filter(isExperiment) : [];
       if (!open) {
         x = Math.max(after, placeMini(stage, x, width, when) + 16);
       } else {
-        let end = placeBody(stage.children, after, when === "future");
-        const claws = when === "current" ? branches.filter((n) => !isExperiment(n)) : branches;
-        end = placeBranches(claws, end, when === "future");
+        const claws = [...own.filter((n) => !whiskers.includes(n)), ...collectClaws(stage)];
+        const { end, next } = placeStretch(stage, after, when === "future", claws, when === "current");
         if (when !== "current") out.markers.push({ key: `se:${stage.id}`, kind: "stage-end", x: end, y: 0, tone: "main", filled: stage.state === "done" });
-        // A claw coming back must land clear of the horn the skull sweeps back under its jaw.
-        x = end + 26 + (when === "current" && claws.length ? CLAW_CLEAR : 0);
+        x = next;
       }
       if (when === "current") {
-        x = placeHead(x - 16, open ? branches.filter(isExperiment) : []) + 16;
+        x = placeHead(x - 16, open ? whiskers : []) + 16;
         solidTo = out.head;
       } else if (when === "past") solidTo = x;
     });
