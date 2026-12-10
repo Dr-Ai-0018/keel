@@ -12,8 +12,9 @@ import { countDone, currentIndex, isFinished, type KeelNode } from "./model";
  *   rib off that rib — the same grammar one level down (fractal).
  * - Walked stages fold into a low ridge of small spines; stages ahead are bare spine.
  * - Side quests are claws: they reach down from the body and come back. Experiments
- *   grow from the task they came from, run under the body and end in a cross; only an
- *   experiment on "now" itself, with no source task, trails from the head as a whisker.
+ *   grow from the task they came from and run under the body; only an experiment on
+ *   "now" itself, with no source task, trails from the head as a whisker. Either way the
+ *   end is an open ring while the experiment is going and a cross once it is abandoned.
  *
  * Coordinates: spine at y = 0; "up" is negative y.
  */
@@ -597,7 +598,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   /**
    * Experiments that came from a task grow from that task's bone: down past the
    * body's belly ribs, then along under it like a claw that never comes back — it
-   * ends in a cross. Returns how far right they reach.
+   * ends in an open ring, or a cross once abandoned. Returns how far right they reach.
    */
   const placeSourced = (items: Array<{ node: KeelNode; hosts: KeelNode[] }>, bodyEnd: number, planned: boolean): number => {
     let right = -Infinity;
@@ -643,7 +644,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
         spur(c, sx, y, sx, y - SUB_SPUR, 2, "right", ribTone(c, planned), 0.18);
         sx += spurs[j]!;
       });
-      out.markers.push({ key: `m:${node.id}`, kind: "cross", x: flatEnd, y, tone: "experiment", filled: false });
+      out.markers.push({ key: `m:${node.id}`, kind: node.state === "abandoned" ? "cross" : "open", x: flatEnd, y, tone: "experiment", filled: false });
       grow(l, ay);
       grow(r + 10, y + 40);
       right = Math.max(right, flatEnd + 10);

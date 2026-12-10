@@ -106,6 +106,22 @@ export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; foc
           </svg>
           支线：从主线分出、做完汇回
         </span>
+        {/* Same ends as on the bone: an open ring while it is still going, a cross once abandoned. */}
+        <span className="col-span-2 flex items-center gap-1.5">
+          <svg width="28" height="10" aria-hidden="true">
+            <path d="M0 1 C8 1,8 6,14 6 H22" fill="none" stroke="var(--color-experiment)" strokeWidth="1.6" strokeDasharray="3 2" />
+            <circle cx="25" cy="6" r="2.6" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
+          </svg>
+          试验：不汇回，末端
+          <svg width="9" height="9" aria-hidden="true">
+            <circle cx="4.5" cy="4.5" r="3" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
+          </svg>
+          进行中
+          <svg width="9" height="9" aria-hidden="true">
+            <path d="M1 1l7 7M8 1l-7 7" stroke="var(--color-experiment)" strokeWidth="1.4" />
+          </svg>
+          已放弃
+        </span>
         <span className="col-span-2 text-ink-3">双击可钻进去 · 拖动平移 · Ctrl+滚轮缩放</span>
       </section>
     </aside>
