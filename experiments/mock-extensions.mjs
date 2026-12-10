@@ -75,12 +75,18 @@ export function hasExtension(key) {
   return Object.hasOwn(implementations, key) || Object.hasOwn(fragments, key);
 }
 
-export async function writeExtension(key, cwd) {
+export const isGuide = (key) => Object.hasOwn(fragments, key);
+
+export async function writeExtension(key, cwd, mergedGuideBase) {
   if (Object.hasOwn(implementations, key)) {
     await writeFile(join(cwd, "src", `${key}.js`), implementations[key], "utf8");
   } else {
     const file = join(cwd, "usage.txt");
-    const current = (await readFile(file, "utf8")).trimEnd();
-    if (!current.split(" | ").includes(fragments[key])) await writeFile(file, `${current} | ${fragments[key]}\n`);
+    const current = (mergedGuideBase ?? await readFile(file, "utf8")).trimEnd();
+    if (mergedGuideBase !== undefined || !current.split(" | ").includes(fragments[key])) {
+      const parts = current.split(" | ");
+      if (!parts.includes(fragments[key])) parts.push(fragments[key]);
+      await writeFile(file, parts.join(" | ") + "\n");
+    }
   }
 }

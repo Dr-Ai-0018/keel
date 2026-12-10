@@ -5,10 +5,25 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { acceptanceWorkspace, runAcceptance, tailFeedback } from "./common.mjs";
 import { secretaryId } from "./members.mjs";
-import { hasExtension, writeExtension } from "./mock-extensions.mjs";
+import { mergeConflictFeedback } from "./merge-conflicts.mjs";
+import { hasExtension, isGuide, writeExtension } from "./mock-extensions.mjs";
 
 const cli = fileURLToPath(new URL("../packages/kernel/src/cli/index.ts", import.meta.url));
 const exec = promisify(execFile);
+
+async function resolveGuideConflict(key, { cwd, signal }) {
+  const git = (...args) => exec("git", args, { cwd, signal, windowsHide: true });
+  try {
+    await git("merge", "--no-edit", "main");
+  } catch (error) {
+    const { stdout } = await git("diff", "--name-only", "--diff-filter=U");
+    if (stdout.trim() !== "usage.txt") throw error;
+    const main = await git("show", "main:usage.txt");
+    await writeExtension(key, cwd, main.stdout);
+    await git("add", "--", "usage.txt");
+    await git("commit", "--no-edit");
+  }
+}
 
 const record = `export function validateRecord(record) {
   if (!record || typeof record.date !== "string" || !/^\\d{4}-\\d{2}-\\d{2}$/.test(record.date) ||
@@ -207,7 +222,10 @@ export async function mockLedgerlite(agent, packet, options) {
   const omitSubmission = process.argv.includes(`--mock-no-submit=${agent.id}`);
   const deliberateFailure = key === "record" && !packet.lastReviewComment && !omitSubmission;
   if (!deliberateFailure) {
-    if (hasExtension(key)) await writeExtension(key, options.cwd);
+    if (hasExtension(key)) {
+      if (isGuide(key) && packet.prompt.startsWith(mergeConflictFeedback)) await resolveGuideConflict(key, options);
+      await writeExtension(key, options.cwd);
+    }
     else {
       const [file, content] = steps[key];
       await writeFile(join(options.cwd, file), content, "utf8");

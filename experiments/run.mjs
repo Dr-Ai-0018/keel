@@ -9,6 +9,7 @@ import {
 } from "./common.mjs";
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
+import { isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
 import { printModelConfigs, readModelConfigs } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
@@ -295,7 +296,6 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
   const swarm = condition === "C2" || condition === "C3";
   const assigned = new Set();
   const claimable = new Set();
-  const mergeConflicts = new Set();
   const metered = budgetUsd > 0 || prices !== undefined;
   const usageRuns = new Map();
   let usageSeq;
@@ -383,7 +383,8 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     trackUnsubmitted(events, recovery, actions);
     const allResolved = tasks.every((task) => byId.get(itemIds[task.key])?.status === "resolved")
       && items.filter((item) => item.zone === "tasks").every((item) => item.status === "resolved")
-      && (!swarm || !items.some((item) => item.zone === "divergences" && item.status === "active"));
+      && !items.some((item) => swarm
+        ? item.zone === "divergences" && item.status === "active" : isOpenMergeConflict(item));
     if (allResolved && active.size === 0) return "resolved";
     const ready = (task) => task.dependsOn.every((key) => byId.get(itemIds[key])?.status === "resolved");
     const pending = tasks.filter((task) => byId.get(itemIds[task.key])?.status !== "resolved");
@@ -423,7 +424,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
         }
         for (const item of items) {
           if (item.zone !== "divergences" || item.status !== "active"
-              || item.payload.reason === "worktree_merge_conflict") continue;
+              || isOpenMergeConflict(item)) continue;
           const first = item.payload.options?.[0];
           if (!first?.id) throw new Error("升级分歧缺少可选方案");
           await guardDispatch();
@@ -436,7 +437,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
       } else {
         for (const task of pending) {
           const id = itemIds[task.key];
-          if (byId.get(id)?.ownerState !== "reviewing" || mergeConflicts.has(id)) continue;
+          if (byId.get(id)?.ownerState !== "reviewing") continue;
           await readEvents(api, events);
           const result = await runAcceptance(task, acceptanceWorkspace(cwd, events, id),
             Math.min(60_000, deadline - Date.now()));
@@ -452,13 +453,32 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
             await log(`复核 ${task.key} → ${verdict}`);
           } catch (error) {
             if (error.code !== "WORKTREE_CONFLICT") throw error;
-            mergeConflicts.add(id);
             actions.push({ kind: "review_conflict", itemId: id });
             await log(`复核 ${task.key} → 合并冲突，保留副本待处理`);
           }
         }
         await readEvents(api, events);
         const idle = await recover(byId);
+        await recoverMergeConflicts({
+          condition, byId, events, actions, idle,
+          assign: async (item, agentId, feedback) => {
+            await guardDispatch();
+            const { runId } = await api("POST", `${itemPath(item.id)}/assign`, {
+              agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
+              prompt: `${feedback}\n\n任务 [${item.id}] ${item.title}\n${item.summary}`,
+            });
+            await log(`冲突重派 ${item.payload.exp?.key ?? item.id} → ${agentId}`);
+            return runId;
+          },
+          decide: async (divergence, item) => {
+            await guardDispatch();
+            await api("POST", "/api/sovereign/decide", {
+              divergenceId: divergence.id, actor: human, action: "adopt", chosenOptionId: mergeConflictOption,
+              note: "原成员重新提交，实验验收通过，内核已合回主线。",
+            });
+            await log(`冲突结案 ${item.payload.exp?.key ?? item.id} → 合回通过`);
+          },
+        });
         cursor = await dispatchReadyTasks({
           tasks: tasks.filter((task) => !assigned.has(task.key) && ready(task)), agentIds, idle, cursor,
           recommend: condition === "C1" ? async (task) => {

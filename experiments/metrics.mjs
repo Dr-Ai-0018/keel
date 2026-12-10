@@ -2,6 +2,7 @@ import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
 import { secretaryId } from "./members.mjs";
+import { mergeConflictOption } from "./merge-conflicts.mjs";
 import { actualModelLabel, modelRows, modelWarning } from "./models.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
@@ -128,6 +129,10 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   const reviewEvents = events.filter((event) => event.kind === "item.reviewed");
   const pendingRuns = events.some((event) => event.kind === "swarm.offered" || (event.kind === "owner.claimed" && event.payload.self));
   const contested = events.filter((event) => event.kind === "claim.contested").length;
+  const conflictAttempts = actions.filter(({ kind, source }) => kind === "assign" && source === "merge-conflict");
+  const conflictDecisions = new Set(events.filter(({ kind, actor, payload }) =>
+    kind === "sovereign.decided" && actor === human && payload.chosenOptionId === mergeConflictOption)
+    .map(({ refId }) => refId));
   const interventions = {
     assignments: actions.filter((action) => action.kind === "assign").length,
     reviews: reviewEvents.filter((event) => (event.payload.by ?? event.actor) === human && !event.payload.auto).length
@@ -154,6 +159,8 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
       ...actions.filter(({ kind }) => kind === "unsubmitted").map(({ runId }) => runId),
     ]).size,
     transferCount: actions.filter(({ kind, source }) => kind === "assign" && source === "transfer").length,
+    mergeConflictRetries: conflictAttempts.length,
+    mergeConflictRecovered: conflictAttempts.filter(({ divergenceId }) => conflictDecisions.has(divergenceId)).length,
     reworkCount: reviewEvents.filter((event) => event.payload.verdict === "changes").length
       + events.filter((event) => event.kind === "item.amended" && event.payload.reason === "peer-review:rejection-threshold").length,
     acceptancePassed: acceptance.every((result) => result.passed),
@@ -191,15 +198,15 @@ export function formatReport(results) {
     const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
     report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
-  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 同文件跨成员改动 | 分工（实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
-    "| --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
+  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
+    "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
   for (const m of results) {
     const d = m.divisionIndex;
     const mail = m.effectiveMail.total === 0 ? "无样本" : m.effectiveMail.rate === null
       ? "内核未提供" : percentage(m.effectiveMail.rate);
     const divergence = m.memberResolvedDivergences.total === 0 ? "无样本" : m.memberResolvedDivergences.rate === null
       ? "内核未提供" : percentage(m.memberResolvedDivergences.rate);
-    report.push(`| ${label(m)} | ${value(m.claimContested)} | ${value(m.worktreeConflicts)} | ${value(m.crossMemberFileEdits)} | ${percentage(d.observed)} ／ ${percentage(d.randomExpected)} | ${m.spontaneousSubtasks} | ${m.spontaneousMail} | ${mail} | ${divergence} |`);
+    report.push(`| ${label(m)} | ${value(m.claimContested)} | ${value(m.worktreeConflicts)} | ${m.mergeConflictRetries} ／ ${m.mergeConflictRecovered} | ${value(m.crossMemberFileEdits)} | ${percentage(d.observed)} ／ ${percentage(d.randomExpected)} | ${m.spontaneousSubtasks} | ${m.spontaneousMail} | ${mail} | ${divergence} |`);
   }
   report.push("", "| 轮次 | 成员 | 预期模型 | 实际模型 |", "| --- | --- | --- | --- |");
   for (const m of results) {

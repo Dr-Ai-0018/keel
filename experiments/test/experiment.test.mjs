@@ -3,6 +3,7 @@ import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { readJson, sortTasks } from "../common.mjs";
 import { calculateMetrics, divisionIndex, formatReport } from "../metrics.mjs";
+import { mergeConflictFeedback, recoverMergeConflicts } from "../merge-conflicts.mjs";
 import { dispatchReadyTasks } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
 import { recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
@@ -78,6 +79,48 @@ test("an unsubmitted task retries the same member, then transfers to an idle mem
   assert.equal(assignments.length, 2);
   assert.deepEqual({ ...assignments[1], feedback: undefined }, { id: "card", agentId: "b", source: "transfer", feedback: undefined });
   assert.deepEqual(actions.map(({ runId, attempt }) => [runId, attempt]), [["original", 1], ["retry", 2]]);
+});
+
+test("only human-led conditions reassign a conflict and close it after a successful kernel merge", async () => {
+  const card = { id: "card", status: "active", owner: "original", ownerState: "waiting" };
+  const conflict = { id: "d1", zone: "divergences", status: "active", payload: {
+    reason: "worktree_merge_conflict", refItemId: card.id, options: [{ id: "opt-manual" }, { id: "opt-rework" }],
+  } };
+  const byId = new Map([[card.id, card], [conflict.id, conflict]]);
+  const events = [
+    { kind: "worktree.conflict", refId: card.id, seq: 2, payload: { targetBranch: "main" } },
+    { kind: "divergence.opened", refId: conflict.id, seq: 4 },
+  ];
+  for (const condition of ["C2", "C3", "C0", "C1"]) {
+    const actions = [];
+    const calls = [];
+    const recover = (idle, ledger = events) => recoverMergeConflicts({
+      condition, byId, events: ledger, actions, idle: new Set(idle),
+      assign: async (item, agentId, feedback) => {
+        calls.push(["assign", item.id, agentId]);
+        assert.ok(feedback.startsWith(mergeConflictFeedback));
+        assert.match(feedback, /本地 main.*keel submit/);
+        return "redo";
+      },
+      decide: async (divergence, item) => calls.push(["decide", divergence.id, item.id]),
+    });
+    await recover(["other"]);
+    assert.deepEqual(calls, []);
+    await recover(["original"]);
+    if (condition === "C2" || condition === "C3") {
+      assert.deepEqual(calls, []);
+      continue;
+    }
+    assert.deepEqual(actions, [{ kind: "assign", source: "merge-conflict", itemId: card.id,
+      agentId: "original", runId: "redo", divergenceId: conflict.id, conflictSeq: 2 }]);
+    await recover(["original"]);
+    card.status = "resolved";
+    await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 1 }]);
+    assert.deepEqual(calls, [["assign", card.id, "original"]]);
+    await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 7 }]);
+    assert.deepEqual(calls, [["assign", card.id, "original"], ["decide", conflict.id, card.id]]);
+    card.status = "active";
+  }
 });
 
 test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {
@@ -169,6 +212,20 @@ test("aggregates event and run usage once and counts reviews, overlaps and expli
   assert.equal(result.spontaneousMail, 1);
   assert.deepEqual(result.effectiveMail, { changed: 1, total: 1, rate: 1 });
   assert.deepEqual(result.memberResolvedDivergences, { resolved: 1, total: 2, rate: 0.5 });
+
+  const conflictResult = calculateMetrics({
+    ...input,
+    actions: [
+      ...input.actions,
+      { kind: "assign", source: "merge-conflict", divergenceId: "merged" },
+      { kind: "assign", source: "merge-conflict", divergenceId: "still-open" },
+    ],
+    events: [...events, { kind: "sovereign.decided", actor: "human-owner", refId: "merged",
+      payload: { chosenOptionId: "opt-rework" } }],
+  });
+  assert.equal(conflictResult.mergeConflictRetries, 2);
+  assert.equal(conflictResult.mergeConflictRecovered, 1);
+  assert.equal(conflictResult.userInterventions, result.userInterventions + 3);
 
   const modelResult = calculateMetrics({
     ...input,
