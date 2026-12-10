@@ -1,0 +1,66 @@
+[
+  {
+    "key": "record",
+    "title": "定义记账记录接口",
+    "body": "在 src/storage.js 导出 validateRecord(record)。输入包含 date（真实存在的 YYYY-MM-DD 日期）、category（非空字符串）与 cents（非零的安全整数，正为收入，负为支出），合法就返回原记录，否则抛错。只处理接口和校验，文件读写留给后一张卡。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": [],
+    "acceptance": "node --test checks/record.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 1, "tag": "storage" } }
+  },
+  {
+    "key": "storage",
+    "title": "实现 JSON 文件存储",
+    "body": "在 src/storage.js 导出异步 readLedger(file) 和 writeLedger(file, records)，保留 validateRecord。缺文件视为空账本，其他读取和格式错误要报错。读写的数据为通过 validateRecord 校验的数组；写入前校验全部记录。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["record"],
+    "acceptance": "node --test checks/storage.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 2, "tag": "storage" } }
+  },
+  {
+    "key": "add",
+    "title": "实现新增记账命令",
+    "body": "在 src/add.js 导出异步 addEntry(file, [date, category, centsText])。金额按整数分输入，拒绝小数和缺参。通过读写接口追加记录并返回新记录。这张卡只做命令函数。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["storage"],
+    "acceptance": "node --test checks/add.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 3, "tag": "command" } }
+  },
+  {
+    "key": "report",
+    "title": "实现按类别汇总",
+    "body": "在 src/report.js 导出异步 report(file)，用 readLedger 读取账本。返回 { totalCents, byCategory }，金额为正负相加的净额，byCategory 是类别到净额的对象，类别由用户输入。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["storage"],
+    "acceptance": "node --test checks/report.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 4, "tag": "command" } }
+  },
+  {
+    "key": "transfer",
+    "title": "实现 JSON 导入与导出",
+    "body": "在 src/transfer.js 导出异步 importLedger(file, source) 和 exportLedger(file, target)，复用 JSON 存储接口。导入把已校验记录追加到现有账本，缺失源文件或无效内容须报错且账本不变；导出将完整账本写到目标文件。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["storage"],
+    "acceptance": "node --test checks/transfer.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 5, "tag": "command" } }
+  },
+  {
+    "key": "cli",
+    "title": "接通命令行入口",
+    "body": "在 src/cli.js 接通 node src/cli.js <账本路径> add <日期> <类别> <整数分> | report | import <源文件> | export <目标文件>。report 和 add 向 stdout 输出 JSON。无效调用、参数数量错误和执行异常以非零状态退出，stderr 给出错误。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["add", "report", "transfer"],
+    "acceptance": "node --test checks/cli.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 6, "tag": "integration" } }
+  },
+  {
+    "key": "e2e",
+    "title": "补一条端到端回归测试",
+    "body": "在 test/ledger.e2e.test.js 写至少一条 node:test 回归测试，在临时目录通过 CLI 验证新增到汇总的完整链路，断言输出金额，清理临时文件。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["cli"],
+    "acceptance": "node --test test/ledger.e2e.test.js",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 7, "tag": "integration" } }
+  },
+  {
+    "key": "docs",
+    "title": "补齐用户使用说明",
+    "body": "扩展 README.md，给出 add、report、import、export 的可复制调用示例、金额单位和正负含义、测试命令。请运行验收并用 keel submit 提交摘要。",
+    "dependsOn": ["e2e"],
+    "acceptance": "node --test checks/readme.check.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 8, "tag": "docs" } }
+  }
+]
