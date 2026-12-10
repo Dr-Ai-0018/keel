@@ -37,13 +37,91 @@ export type LedgerEventKind =
   | "run.finished"
   | "artifact.added"
   | "item.submitted"
-  | "item.reviewed";
+  | "item.reviewed"
+  | "secretary.recommended"
+  | "review.requested"
+  | "swarm.offered"
+  | "claim.contested"
+  | "budget.exhausted"
+  | "worktree.created"
+  | "worktree.merged"
+  | "worktree.conflict"
+  | "worktree.removed";
 
 export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
+
+export type RunPurpose = "task" | "review" | "swarm_offer" | "recommend";
 
 export type ArtifactKind = "diff" | "doc" | "test" | "note";
 
 export type ReviewVerdict = "approve" | "changes";
+
+export type PeerReviewVerdict = ReviewVerdict | "escalate";
+
+export type ReviewPolicy = "human" | "peer" | "none";
+
+export interface ItemAutonomy {
+  selfClaim?: boolean;
+  review?: ReviewPolicy;
+  reviewer?: string;
+  useWorktree?: boolean;
+}
+
+export interface AutonomyConfig {
+  enabled: boolean;
+  defaultSelfClaim: boolean;
+  defaultReview: ReviewPolicy;
+  autoApproveSubtasks: boolean;
+  maxRejectionsBeforeEscalate: number;
+  swarmCooldownMs: number;
+  swarmOfferTimeoutMs: number;
+  secretaryBrainAgentId: string | null;
+  secretaryBrainTimeoutMs: number;
+}
+
+export interface BudgetLimits {
+  maxTokens?: number | null;
+  maxCostUsd?: number | null;
+  maxRuns?: number | null;
+  maxWallMs?: number | null;
+}
+
+export interface BudgetUsage {
+  tokens: number;
+  costUsd: number;
+  runs: number;
+  wallMs: number;
+}
+
+export interface BudgetSnapshot {
+  limits: BudgetLimits;
+  used: BudgetUsage;
+  exhausted: boolean;
+  exhaustedReason: string | null;
+  startedAt: string;
+}
+
+export interface WorktreeConfig {
+  enabled: boolean;
+  baseDir: string | null;
+  keepOnDone: boolean;
+  targetBranch: string | null;
+  commitMessageTemplate: string;
+}
+
+export interface RecommendCandidate {
+  agentId: string;
+  score: number;
+  reason: string;
+}
+
+export interface RecommendResult {
+  itemId: string;
+  source: "llm" | "rule";
+  brainAgentId: string | null;
+  fallbackReason?: string;
+  candidates: RecommendCandidate[];
+}
 
 export interface RunResultBlock {
   submit?: string;
@@ -92,6 +170,7 @@ export interface RunSummary {
   runId: string;
   agentId: string;
   itemId: string | null;
+  purpose: RunPurpose;
   state: RunState;
   startedAt: string;
   finishedAt: string | null;
@@ -443,6 +522,7 @@ export interface ContextPacket {
   };
   sliceArtifacts?: BoardItem[];
   lastReviewComment?: string | null;
+  reviewDiff?: string | null;
   writebackInstructions?: string;
 }
 

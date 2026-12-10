@@ -1,13 +1,16 @@
 import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { loadConfig, type KernelConfig } from "./config/index.ts";
-import { loadAgentsConfig } from "./config/agents.ts";
+import { loadProjectConfig } from "./config/agents.ts";
 import { openDatabase } from "./infrastructure/sqlite.ts";
 import { KernelEventBus } from "./services/event-bus.ts";
 import { BlackboardService } from "./services/blackboard.ts";
 import { SecretaryService } from "./services/secretary.ts";
 import { RuntimeService } from "./services/runtime.ts";
 import { MailAutoWakeDispatcher } from "./services/dispatcher.ts";
+import { BudgetService } from "./services/budget.ts";
+import { WorktreeService } from "./services/worktree.ts";
+import { AutonomyService } from "./services/autonomy.ts";
 import { MockAdapter, type MockHandler } from "./adapters/mock.ts";
 import { ClaudeCliAdapter, CodexCliAdapter } from "./adapters/cli-harness.ts";
 import { AgyCliAdapter, DshCliAdapter, GrokCliAdapter, PiCliAdapter } from "./adapters/extra-harnesses.ts";
@@ -20,6 +23,9 @@ export interface KeelKernel {
   secretary: SecretaryService;
   runtime: RuntimeService;
   dispatcher: MailAutoWakeDispatcher;
+  budget: BudgetService;
+  worktree: WorktreeService;
+  autonomy: AutonomyService;
   close(): void;
 }
 
@@ -41,6 +47,27 @@ export function createKernel(
     config.workspaceDir,
     `http://${config.host}:${config.port}`,
   );
+
+  const projectConfig = loadProjectConfig(config.agentsConfigPath, config.defaultRunTimeoutMs);
+  const budget = new BudgetService(db, board, projectConfig.budget);
+  const worktree = new WorktreeService(board, projectConfig.worktree);
+  const autonomy = new AutonomyService(
+    db,
+    board,
+    bus,
+    runtime,
+    budget,
+    worktree,
+    projectConfig.autonomy,
+  );
+
+  runtime.setBudgetService(budget);
+  runtime.setWorktreeService(worktree);
+  runtime.setAutoApproveSubtasksProvider(() => autonomy.getConfig().autoApproveSubtasks);
+  runtime.setOnItemSubmitted((itemId, actor, summary) => {
+    autonomy.handleSubmission(itemId, actor, summary);
+  });
+
   const defaultAutoWake =
     process.env.KEEL_AUTO_WAKE !== undefined
       ? process.env.KEEL_AUTO_WAKE !== "0" && process.env.KEEL_AUTO_WAKE !== "false"
@@ -58,8 +85,7 @@ export function createKernel(
   runtime.registerAdapter(new DshCliAdapter());
   runtime.registerAdapter(new PiCliAdapter());
 
-  const configuredAgents = loadAgentsConfig(config.agentsConfigPath, config.defaultRunTimeoutMs);
-  for (const agent of configuredAgents) {
+  for (const agent of projectConfig.agents) {
     runtime.registerAgent(agent);
   }
   board.migrateLegacyDoneTasks();
@@ -73,7 +99,11 @@ export function createKernel(
     secretary,
     runtime,
     dispatcher,
+    budget,
+    worktree,
+    autonomy,
     close() {
+      autonomy.dispose();
       dispatcher.dispose();
       secretary.dispose();
       db.close();

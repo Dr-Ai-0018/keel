@@ -6,6 +6,7 @@ import type {
   ContextPacket,
   DivergencePayload,
   RunDetail,
+  RunPurpose,
   RunResult,
   RunResultBlock,
   RunState,
@@ -15,7 +16,9 @@ import type {
 import { KernelError } from "../infrastructure/errors.ts";
 import { ensureKeelCliBinDir, prependDirToPath } from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
+import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
+import type { WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
   cwd: string;
@@ -43,6 +46,8 @@ export interface RunTokenContext {
   runId: string;
   agentId: string;
   itemId: string | null;
+  purpose: RunPurpose;
+  reviewItemId?: string;
   hop: number;
   skipReview: boolean;
   submitted: boolean;
@@ -52,6 +57,10 @@ export interface RunTokenContext {
 
 export interface EnqueueRunOptions {
   sliceId?: string;
+  purpose?: RunPurpose;
+  reviewItemId?: string;
+  reviewDiff?: string | null;
+  useWorktree?: boolean;
   timeoutMs?: number;
   resumeSessionId?: string;
   cwd?: string;
@@ -86,6 +95,13 @@ function mapLegacyStatus(raw: string): RunState {
   return "failed";
 }
 
+function mapPurpose(raw: unknown): RunPurpose {
+  if (raw === "review" || raw === "swarm_offer" || raw === "recommend") {
+    return raw;
+  }
+  return "task";
+}
+
 function rowToRunSummary(row: Record<string, unknown>): RunSummary {
   let usage: RunUsage | null = null;
   if (row.usage_json) {
@@ -99,6 +115,7 @@ function rowToRunSummary(row: Record<string, unknown>): RunSummary {
     runId: String(row.id),
     agentId: String(row.agent_id),
     itemId: row.slice_id ? String(row.slice_id) : null,
+    purpose: mapPurpose(row.purpose),
     state: mapLegacyStatus(String(row.status)),
     startedAt: String(row.started_at),
     finishedAt: row.finished_at ? String(row.finished_at) : null,
@@ -134,6 +151,10 @@ export class RuntimeService {
   private readonly defaultTimeoutMs: number;
   private readonly workspaceDir: string;
   private keelUrl: string;
+  private budget?: BudgetService;
+  private worktree?: WorktreeService;
+  private onItemSubmitted?: (itemId: string, actor: string, summary: string) => void;
+  private shouldAutoApproveSubtasks?: () => boolean;
 
   private readonly activeSessions = new Set<string>();
   private readonly activeTokens = new Map<string, RunTokenContext>();
@@ -160,6 +181,51 @@ export class RuntimeService {
 
   setKeelUrl(url: string): void {
     this.keelUrl = url;
+  }
+
+  getWorkspaceDir(): string {
+    return this.workspaceDir;
+  }
+
+  setBudgetService(budget: BudgetService): void {
+    this.budget = budget;
+  }
+
+  setWorktreeService(worktree: WorktreeService): void {
+    this.worktree = worktree;
+  }
+
+  setOnItemSubmitted(handler: (itemId: string, actor: string, summary: string) => void): void {
+    this.onItemSubmitted = handler;
+  }
+
+  setAutoApproveSubtasksProvider(provider: () => boolean): void {
+    this.shouldAutoApproveSubtasks = provider;
+  }
+
+  async invokeDirectForSecretary(
+    agent: AgentDescriptor,
+    prompt: string,
+    timeoutMs: number,
+  ): Promise<string> {
+    const adapter = this.adapters.get(agent.adapter);
+    if (!adapter) {
+      throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
+    }
+    const packet: ContextPacket = {
+      intent: this.board.getActiveIntent(),
+      slice: null,
+      inbox: [],
+      relatedDivergences: [],
+      prompt,
+      agentId: agent.id,
+    };
+    const res = await adapter.invoke(agent, packet, {
+      cwd: agent.cwd ?? this.workspaceDir,
+      timeoutMs,
+      envOverrides: agent.env,
+    });
+    return res.output;
   }
 
   registerAdapter(adapter: AgentAdapter): void {
@@ -427,7 +493,14 @@ export class RuntimeService {
     }
   }
 
-  buildContextPacket(agentId: string, prompt: string, sliceId?: string, runId?: string): ContextPacket {
+  buildContextPacket(
+    agentId: string,
+    prompt: string,
+    sliceId?: string,
+    runId?: string,
+    purpose: RunPurpose = "task",
+    reviewDiff?: string | null,
+  ): ContextPacket {
     const intent = this.board.getActiveIntent();
     const slice = sliceId ? this.board.getItem(sliceId) : null;
     const inbox = this.board.getInbox(agentId, 10);
@@ -457,18 +530,32 @@ export class RuntimeService {
         ? lastReview.comment
         : null;
 
-    const writebackInstructions = slice
-      ? [
-          "Keel Write-Back Commands (environment KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
-          '- Report progress: keel progress "<one-line update>"',
-          '- Attach artifact: keel artifact add --title "<title>" --kind <diff|doc|test|note> --body "<summary>" [--path <file>]',
-          '- Ask teammate: keel mail <agentId> "<message>"',
-          '- Flag blocker: keel block "<reason>"',
-          '- Propose subtask: keel subtask "<title>" ["<details>"]',
-          '- Submit for review: keel submit "<summary>"',
-          'Fallback: If you cannot run CLI commands, append a ```keel-result {"submit":"..."}``` JSON block at the very end of your final reply.',
-        ].join("\n")
-      : undefined;
+    let writebackInstructions: string | undefined;
+    if (purpose === "review") {
+      writebackInstructions = [
+        "Keel Peer Review Commands (KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
+        '- Approve submission: keel review approve "<concise approval note>"',
+        '- Request changes: keel review changes "<specific actionable issues>"',
+        '- Escalate dispute to human: keel review escalate "<reason>"',
+      ].join("\n");
+    } else if (purpose === "swarm_offer") {
+      writebackInstructions = [
+        "Keel Swarm Claim Command (KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
+        '- Claim one task: keel claim <itemId> "<short reason>"',
+        "- Or choose not to claim any task right now.",
+      ].join("\n");
+    } else if (slice) {
+      writebackInstructions = [
+        "Keel Write-Back Commands (environment KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
+        '- Report progress: keel progress "<one-line update>"',
+        '- Attach artifact: keel artifact add --title "<title>" --kind <diff|doc|test|note> --body "<summary>" [--path <file>]',
+        '- Ask teammate: keel mail <agentId> "<message>"',
+        '- Flag blocker: keel block "<reason>"',
+        '- Propose subtask: keel subtask "<title>" ["<details>"]',
+        '- Submit for review: keel submit "<summary>"',
+        'Fallback: If you cannot run CLI commands, append a ```keel-result {"submit":"..."}``` JSON block at the very end of your final reply.',
+      ].join("\n");
+    }
 
     return {
       intent,
@@ -481,6 +568,7 @@ export class RuntimeService {
       keelContext,
       sliceArtifacts,
       lastReviewComment,
+      reviewDiff: reviewDiff ?? null,
       writebackInstructions,
     };
   }
@@ -520,10 +608,19 @@ export class RuntimeService {
       options.prompt?.trim() ||
       `Work on assigned task [${item.id}] "${item.title}". ${item.summary} When finished, submit your summary via \`keel submit\` or a \`\`\`keel-result\`\`\` block.`;
 
+    const autonomyObj =
+      item.payload.autonomy && typeof item.payload.autonomy === "object"
+        ? (item.payload.autonomy as { review?: string })
+        : undefined;
+    const effectiveSkipReview =
+      options.skipReview ??
+      (autonomyObj?.review === "none" ? true : autonomyObj?.review ? false : item.payload.skipReview === true);
+
     const { runId, queued } = this.enqueueRun(agentId, effectivePrompt, {
       sliceId: item.id,
+      purpose: "task",
       timeoutMs: effectiveTimeoutMs,
-      skipReview: options.skipReview ?? item.payload.skipReview === true,
+      skipReview: effectiveSkipReview,
       requireSubmission: true,
     });
 
@@ -549,6 +646,11 @@ export class RuntimeService {
       throw new KernelError(`Session ${sessionLockKey} already has an active run.`, 409);
     }
 
+    const purpose: RunPurpose = options.purpose ?? "task";
+    if (purpose !== "recommend") {
+      this.budget?.assertWithinBudget();
+    }
+
     const runId = `run_${crypto.randomBytes(5).toString("hex")}`;
     const startedAt = new Date().toISOString();
     const isBusy = this.runningAgents.has(agentId) || (this.agentQueues.get(agentId)?.length ?? 0) > 0;
@@ -556,14 +658,15 @@ export class RuntimeService {
     this.db
       .prepare(
         `INSERT INTO runs
-         (id, agent_id, slice_id, session_id, status, skip_review, prompt, started_at)
-         VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)`,
+         (id, agent_id, slice_id, session_id, purpose, status, skip_review, prompt, started_at)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
       )
       .run(
         runId,
         agentId,
         options.sliceId ?? null,
         options.resumeSessionId ?? null,
+        purpose,
         options.skipReview ? 1 : 0,
         prompt,
         startedAt,
@@ -572,7 +675,7 @@ export class RuntimeService {
     this.board.appendEvent(
       agentId,
       "run.queued",
-      { runId, sliceId: options.sliceId ?? null, queued: isBusy },
+      { runId, sliceId: options.sliceId ?? null, purpose, queued: isBusy },
       options.sliceId ?? null,
     );
 
@@ -733,8 +836,11 @@ export class RuntimeService {
       return { runId, agentId, ok: false, output: "", error: `No adapter registered for ${agent.adapter}`, durationMs: 0 };
     }
 
+    const purpose: RunPurpose = options.purpose ?? "task";
     const effectiveResumeSessionId =
-      options.resumeSessionId ?? (options.sliceId ? this.getSavedSession(agentId, options.sliceId) : undefined);
+      purpose === "task"
+        ? (options.resumeSessionId ?? (options.sliceId ? this.getSavedSession(agentId, options.sliceId) : undefined))
+        : options.resumeSessionId;
 
     const sessionLockKey = effectiveResumeSessionId ? `${agent.adapter}:${effectiveResumeSessionId}` : null;
     if (sessionLockKey && this.activeSessions.has(sessionLockKey)) {
@@ -753,6 +859,8 @@ export class RuntimeService {
       runId,
       agentId,
       itemId: options.sliceId ?? null,
+      purpose,
+      reviewItemId: options.reviewItemId,
       hop: options.hop ?? 0,
       skipReview: options.skipReview ?? false,
       submitted: false,
@@ -765,8 +873,32 @@ export class RuntimeService {
     this.abortControllers.set(runId, controller);
 
     const startMs = Date.now();
-    const packet = this.buildContextPacket(agentId, prompt, options.sliceId, runId);
+    const packet = this.buildContextPacket(
+      agentId,
+      prompt,
+      options.sliceId,
+      runId,
+      purpose,
+      options.reviewDiff,
+    );
     const timeoutMs = options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs;
+    const baseCwd = options.cwd ?? agent.cwd ?? this.workspaceDir;
+    let effectiveCwd = baseCwd;
+    if (purpose === "task" && packet.slice && options.useWorktree !== false && this.worktree) {
+      try {
+        const wt = this.worktree.ensureWorktree(packet.slice, baseCwd);
+        if (wt) {
+          effectiveCwd = wt.path;
+        }
+      } catch (wtErr) {
+        // Log worktree error via highlight and fall back to baseCwd so task can still proceed
+        this.board.flagHighlight(
+          packet.slice.id,
+          "tianqing-secretary",
+          `创建工作副本失败，已退回共享目录：${wtErr instanceof Error ? wtErr.message : String(wtErr)}`,
+        );
+      }
+    }
 
     this.db.prepare(`UPDATE agents SET status = 'running' WHERE id = ?`).run(agentId);
     this.db
@@ -779,6 +911,7 @@ export class RuntimeService {
       {
         runId,
         sliceId: options.sliceId ?? null,
+        purpose,
         resumeSessionId: effectiveResumeSessionId ?? null,
         reads: {
           intentId: packet.intent?.id ?? null,
@@ -814,7 +947,7 @@ export class RuntimeService {
 
     const invokeWithSession = async (resumeId?: string): Promise<AdapterInvokeResult> =>
       adapter.invoke(agent, packet, {
-        cwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
+        cwd: effectiveCwd,
         timeoutMs,
         resumeSessionId: resumeId,
         signal: controller.signal,
@@ -949,6 +1082,7 @@ export class RuntimeService {
         {
           runId,
           ok: true,
+          purpose,
           state: finalState,
           sessionId: resolvedSessionId ?? null,
           durationMs,
@@ -1002,6 +1136,7 @@ export class RuntimeService {
         {
           runId,
           ok: false,
+          purpose,
           state: finalState,
           sessionId: observedSessionId ?? null,
           error,
@@ -1046,8 +1181,9 @@ export class RuntimeService {
       }
     }
     if (ctx.itemId && block.subtasks) {
+      const autoApprove = this.shouldAutoApproveSubtasks?.() ?? false;
       for (const sub of block.subtasks) {
-        this.board.createSubtask(ctx.itemId, ctx.agentId, sub.title, sub.body ?? "");
+        this.board.createSubtask(ctx.itemId, ctx.agentId, sub.title, sub.body ?? "", { autoApprove });
       }
     }
     if (block.mail) {
@@ -1073,6 +1209,7 @@ export class RuntimeService {
         skipReview: ctx.skipReview,
         runId: ctx.runId,
       });
+      this.onItemSubmitted?.(ctx.itemId, ctx.agentId, block.submit);
     }
   }
 }

@@ -89,6 +89,9 @@ async function main(): Promise<void> {
         "  keel block <reason>",
         "  keel subtask <title> [body]",
         "  keel submit <summary>",
+        "  keel review <approve|changes|escalate> <comment>",
+        "  keel claim <itemId> [reason]",
+        "  keel budget",
         "  keel propose <author> <title> <summary>",
         "  keel briefings [open|handled]",
         "  keel decide <divergenceId> <adopt|debate|override_experiment> <note>",
@@ -218,6 +221,46 @@ async function main(): Promise<void> {
     console.log(
       JSON.stringify(await request("POST", `/api/runs/${encodeURIComponent(runId)}/submit`, { summary }), null, 2),
     );
+    return;
+  }
+  if (command === "review") {
+    const runId = requireRunId();
+    const [verdict, ...commentParts] = rest;
+    if (!verdict || !["approve", "changes", "escalate"].includes(verdict)) {
+      throw new Error('Usage: keel review <approve|changes|escalate> "<comment>"');
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", `/api/runs/${encodeURIComponent(runId)}/review`, {
+          verdict,
+          comment: commentParts.join(" ").trim(),
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "claim") {
+    const [itemId, ...reasonParts] = rest;
+    if (!itemId) {
+      throw new Error('Usage: keel claim <itemId> ["<reason>"]');
+    }
+    const reason = reasonParts.join(" ").trim() || undefined;
+    console.log(
+      JSON.stringify(
+        await request("POST", `/api/items/${encodeURIComponent(itemId)}/claim`, {
+          reason,
+          self: true,
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "budget") {
+    console.log(JSON.stringify(await request("GET", "/api/budget"), null, 2));
     return;
   }
   if (command === "diverge") {

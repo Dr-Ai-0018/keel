@@ -1,6 +1,14 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
-import type { ArtifactKind, ReviewVerdict, SovereignDecisionInput } from "@keel/shared";
+import type {
+  ArtifactKind,
+  AutonomyConfig,
+  BudgetLimits,
+  PeerReviewVerdict,
+  ReviewVerdict,
+  SovereignDecisionInput,
+  WorktreeConfig,
+} from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
 import type { RunTokenContext } from "../services/runtime.ts";
@@ -114,6 +122,43 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      if (method === "GET" && pathname === "/api/config/autonomy") {
+        sendJson(req, res, 200, {
+          autonomy: kernel.autonomy.getConfig(),
+          worktree: kernel.worktree.getConfig(),
+        });
+        return;
+      }
+
+      if (method === "PATCH" && pathname === "/api/config/autonomy") {
+        requireHuman(tokenCtx, "update autonomy configuration");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const autonomyPatch =
+          body.autonomy && typeof body.autonomy === "object" && !Array.isArray(body.autonomy)
+            ? (body.autonomy as Partial<AutonomyConfig>)
+            : (body as Partial<AutonomyConfig>);
+        const autonomy = kernel.autonomy.updateConfig(autonomyPatch);
+        const worktree =
+          body.worktree && typeof body.worktree === "object" && !Array.isArray(body.worktree)
+            ? kernel.worktree.updateConfig(body.worktree as Partial<WorktreeConfig>)
+            : kernel.worktree.getConfig();
+        sendJson(req, res, 200, { autonomy, worktree });
+        return;
+      }
+
+      if (method === "GET" && pathname === "/api/budget") {
+        sendJson(req, res, 200, kernel.budget.getSnapshot());
+        return;
+      }
+
+      if (method === "PATCH" && pathname === "/api/budget") {
+        requireHuman(tokenCtx, "update budget limits");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const snapshot = kernel.budget.updateLimits(body as Partial<BudgetLimits> & { reset?: boolean });
+        sendJson(req, res, 200, snapshot);
+        return;
+      }
+
       if (method === "GET" && pathname === "/api/board") {
         const items = kernel.board.listItems({
           zone: url.searchParams.get("zone") ?? undefined,
@@ -208,6 +253,15 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      const recommendMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/recommend$/);
+      if (method === "GET" && recommendMatch) {
+        const itemId = decodeURIComponent(recommendMatch[1] ?? "");
+        const mode = url.searchParams.get("mode") === "rule" ? "rule" : "llm";
+        const recommendation = await kernel.autonomy.recommendAssignees(itemId, { mode });
+        sendJson(req, res, 200, recommendation);
+        return;
+      }
+
       const assignMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/assign$/);
       if (method === "POST" && assignMatch) {
         requireHuman(tokenCtx, "assign tasks");
@@ -233,6 +287,19 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const verdict = body.verdict as ReviewVerdict;
         const comment = typeof body.comment === "string" ? body.comment : "";
+        const existingItem = kernel.board.getItem(itemId);
+        if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
+          const merge = kernel.worktree.mergeWorktree(existingItem, kernel.runtime.getWorkspaceDir());
+          if (merge.conflict) {
+            sendJson(req, res, 409, {
+              error: `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`,
+              code: "WORKTREE_CONFLICT",
+              conflictFiles: merge.conflictFiles ?? [],
+              item: kernel.board.getItem(itemId),
+            });
+            return;
+          }
+        }
         const reviewed = kernel.board.reviewItem(
           itemId,
           verdict,
@@ -251,7 +318,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             ].join("\n\n");
             const queued = kernel.runtime.enqueueRun(reviewed.previousOwner, prompt, {
               sliceId: reviewed.item.id,
-              skipReview: reviewed.item.payload.skipReview === true,
+              purpose: "task",
+              skipReview: kernel.autonomy.resolveItemAutonomy(reviewed.item).review === "none",
               requireSubmission: true,
             });
             runId = queued.runId;
@@ -319,14 +387,37 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const itemId = decodeURIComponent(claimMatch[1] ?? "");
         const op = claimMatch[2];
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        if (op === "claim") {
+          if (tokenCtx && tokenCtx.purpose === "review") {
+            throw new KernelError("Review run token cannot claim tasks.", 403);
+          }
+          if (tokenCtx && tokenCtx.itemId && tokenCtx.itemId !== itemId) {
+            throw new KernelError(`Agent run token cannot claim another slice (${itemId}).`, 403);
+          }
+          const agentId = tokenCtx
+            ? tokenCtx.agentId
+            : String(body.agentId ?? body.owner ?? "member");
+          const reason = typeof body.reason === "string" ? body.reason : undefined;
+          const isSelfClaim = Boolean(tokenCtx) || body.self === true;
+          if (isSelfClaim) {
+            const claimed = kernel.autonomy.claimItemForAgent(itemId, agentId, reason, {
+              autoStart: body.autoStart !== false,
+              self: true,
+            });
+            sendJson(req, res, 200, claimed);
+            return;
+          }
+          const item = kernel.board.claimOwner(itemId, agentId, (body.state as never) ?? "editing", {
+            reason,
+          });
+          sendJson(req, res, 200, { item });
+          return;
+        }
         if (tokenCtx && tokenCtx.itemId && tokenCtx.itemId !== itemId) {
-          throw new KernelError(`Agent run token cannot ${op} another slice (${itemId}).`, 403);
+          throw new KernelError(`Agent run token cannot release another slice (${itemId}).`, 403);
         }
         const actor = tokenCtx ? tokenCtx.agentId : String(body.actor ?? body.owner ?? "member");
-        const item =
-          op === "claim"
-            ? kernel.board.claimOwner(itemId, tokenCtx ? tokenCtx.agentId : String(body.owner ?? "member"), (body.state as never) ?? "editing")
-            : kernel.board.releaseOwner(itemId, actor, (body.nextState as never) ?? "done");
+        const item = kernel.board.releaseOwner(itemId, actor, (body.nextState as never) ?? "done");
         sendJson(req, res, 200, { item });
         return;
       }
@@ -353,7 +444,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
-      const runActionMatch = pathname.match(/^\/api\/runs\/([^/]+)\/(cancel|progress|artifacts|block|subtasks|submit)$/);
+      const runActionMatch = pathname.match(/^\/api\/runs\/([^/]+)\/(cancel|progress|artifacts|block|subtasks|submit|review)$/);
       if (method === "POST" && runActionMatch) {
         const runId = decodeURIComponent(runActionMatch[1] ?? "");
         const action = runActionMatch[2];
@@ -367,6 +458,22 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         }
 
         const auth = requireRunOwner(tokenCtx, runId);
+
+        if (action === "review") {
+          if (auth.purpose !== "review" || !auth.reviewItemId) {
+            throw new KernelError("Only a peer review run token can submit a peer review.", 403);
+          }
+          const verdict = body.verdict as PeerReviewVerdict;
+          const comment = typeof body.comment === "string" ? body.comment : "";
+          const reviewed = kernel.autonomy.submitPeerReview(
+            auth.reviewItemId,
+            auth.agentId,
+            verdict,
+            comment,
+          );
+          sendJson(req, res, 200, { ok: true, ...reviewed });
+          return;
+        }
 
         if (action === "progress") {
           const text = typeof body.text === "string" ? body.text.trim() : "";
@@ -426,6 +533,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             auth.agentId,
             title,
             typeof body.body === "string" ? body.body : "",
+            { autoApprove: kernel.autonomy.getConfig().autoApproveSubtasks },
           );
           sendJson(req, res, 201, { ok: true, item });
           return;
@@ -441,7 +549,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             skipReview: auth.skipReview,
             runId,
           });
-          sendJson(req, res, 200, { ok: true, ...submitted });
+          const postSubmit = kernel.autonomy.handleSubmission(auth.itemId, auth.agentId, summary);
+          sendJson(req, res, 200, { ok: true, ...submitted, ...postSubmit });
           return;
         }
       }

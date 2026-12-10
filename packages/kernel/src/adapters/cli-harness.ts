@@ -34,6 +34,9 @@ export function formatContextPrompt(packet: ContextPacket): string {
   if (packet.lastReviewComment) {
     parts.push(`# Previous Review Feedback (Changes Requested)\n${packet.lastReviewComment}`);
   }
+  if (packet.reviewDiff) {
+    parts.push(`# Git Diff / Workspace Changes to Review\n${packet.reviewDiff}`);
+  }
   if (packet.sliceArtifacts && packet.sliceArtifacts.length > 0) {
     const lines = packet.sliceArtifacts.map(
       (a) => `- [${a.id}] (${a.kind}) ${a.title}: ${a.summary}${a.filePath ? ` (${a.filePath})` : ""}`,

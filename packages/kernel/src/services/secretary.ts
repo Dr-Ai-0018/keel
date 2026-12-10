@@ -71,6 +71,15 @@ export class SecretaryService {
           ["adopt", "debate"],
         );
       }),
+      this.bus.subscribe("budget.exhausted", (event) => {
+        this.recordBriefing(
+          event,
+          "highlight.flagged",
+          "项目预算已耗尽，已暂停派发新运行",
+          String(event.payload.reason ?? "达到预算上限，如需继续请调整预算设置。"),
+          ["adopt", "debate"],
+        );
+      }),
     );
   }
 

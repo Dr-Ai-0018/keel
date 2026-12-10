@@ -1,5 +1,29 @@
 {
   "defaultTimeoutMs": 10800000,
+  "autonomy": {
+    "enabled": false,
+    "defaultSelfClaim": false,
+    "defaultReview": "human",
+    "autoApproveSubtasks": false,
+    "maxRejectionsBeforeEscalate": 2,
+    "swarmCooldownMs": 30000,
+    "swarmOfferTimeoutMs": 60000,
+    "secretaryBrainAgentId": "pi-member",
+    "secretaryBrainTimeoutMs": 60000
+  },
+  "budget": {
+    "maxTokens": null,
+    "maxCostUsd": null,
+    "maxRuns": null,
+    "maxWallMs": null
+  },
+  "worktree": {
+    "enabled": true,
+    "baseDir": null,
+    "keepOnDone": false,
+    "targetBranch": null,
+    "commitMessageTemplate": "chore: {title}（keel {itemId}）"
+  },
   "agents": [
     {
       "id": "tianqing-secretary",

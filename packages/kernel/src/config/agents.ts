@@ -1,10 +1,47 @@
 import fs from "node:fs";
-import type { AgentDescriptor } from "@keel/shared";
+import type { AgentDescriptor, AutonomyConfig, BudgetLimits, WorktreeConfig } from "@keel/shared";
 
 interface AgentsConfigFile {
   defaultTimeoutMs?: number;
   agents?: AgentDescriptor[];
+  autonomy?: Partial<AutonomyConfig>;
+  budget?: Partial<BudgetLimits>;
+  worktree?: Partial<WorktreeConfig>;
 }
+
+export interface LoadedProjectConfig {
+  agents: AgentDescriptor[];
+  autonomy: AutonomyConfig;
+  budget: BudgetLimits;
+  worktree: WorktreeConfig;
+}
+
+export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
+  enabled: false,
+  defaultSelfClaim: false,
+  defaultReview: "human",
+  autoApproveSubtasks: false,
+  maxRejectionsBeforeEscalate: 2,
+  swarmCooldownMs: 30_000,
+  swarmOfferTimeoutMs: 60_000,
+  secretaryBrainAgentId: "pi-member",
+  secretaryBrainTimeoutMs: 60_000,
+};
+
+export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
+  maxTokens: null,
+  maxCostUsd: null,
+  maxRuns: null,
+  maxWallMs: null,
+};
+
+export const DEFAULT_WORKTREE_CONFIG: WorktreeConfig = {
+  enabled: true,
+  baseDir: null,
+  keepOnDone: false,
+  targetBranch: null,
+  commitMessageTemplate: "chore: {title}（keel {itemId}）",
+};
 
 export const DEFAULT_AGENTS: AgentDescriptor[] = [
   {
@@ -71,24 +108,51 @@ export const DEFAULT_AGENTS: AgentDescriptor[] = [
   },
 ];
 
-export function loadAgentsConfig(
+export function loadProjectConfig(
   configPath: string,
   fallbackTimeoutMs: number,
-): AgentDescriptor[] {
+): LoadedProjectConfig {
   if (!fs.existsSync(configPath) || !fs.statSync(configPath).isFile()) {
-    return DEFAULT_AGENTS.map((a) => ({
-      ...a,
-      defaultTimeoutMs: a.defaultTimeoutMs ?? fallbackTimeoutMs,
-    }));
+    return {
+      agents: DEFAULT_AGENTS.map((a) => ({
+        ...a,
+        defaultTimeoutMs: a.defaultTimeoutMs ?? fallbackTimeoutMs,
+      })),
+      autonomy: { ...DEFAULT_AUTONOMY_CONFIG },
+      budget: { ...DEFAULT_BUDGET_LIMITS },
+      worktree: { ...DEFAULT_WORKTREE_CONFIG },
+    };
   }
 
   const raw = fs.readFileSync(configPath, "utf8");
   const parsed = JSON.parse(raw) as AgentsConfigFile;
   const list = Array.isArray(parsed.agents) && parsed.agents.length > 0 ? parsed.agents : DEFAULT_AGENTS;
   const baseTimeout = typeof parsed.defaultTimeoutMs === "number" ? parsed.defaultTimeoutMs : fallbackTimeoutMs;
-  return list.map((agent) => ({
+  const agents = list.map((agent) => ({
     ...agent,
-    status: "idle",
+    status: "idle" as const,
     defaultTimeoutMs: agent.defaultTimeoutMs ?? baseTimeout,
   }));
+
+  const autonomy: AutonomyConfig = {
+    ...DEFAULT_AUTONOMY_CONFIG,
+    ...(parsed.autonomy ?? {}),
+  };
+  const budget: BudgetLimits = {
+    ...DEFAULT_BUDGET_LIMITS,
+    ...(parsed.budget ?? {}),
+  };
+  const worktree: WorktreeConfig = {
+    ...DEFAULT_WORKTREE_CONFIG,
+    ...(parsed.worktree ?? {}),
+  };
+
+  return { agents, autonomy, budget, worktree };
+}
+
+export function loadAgentsConfig(
+  configPath: string,
+  fallbackTimeoutMs: number,
+): AgentDescriptor[] {
+  return loadProjectConfig(configPath, fallbackTimeoutMs).agents;
 }

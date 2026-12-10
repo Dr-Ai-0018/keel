@@ -97,6 +97,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       agent_id TEXT NOT NULL,
       slice_id TEXT,
       session_id TEXT,
+      purpose TEXT NOT NULL DEFAULT 'task',
       status TEXT NOT NULL,
       output TEXT,
       summary TEXT,
@@ -131,6 +132,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
     ["cwd", "TEXT"],
   ]);
   ensureColumns(db, "runs", [
+    ["purpose", "TEXT NOT NULL DEFAULT 'task'"],
     ["summary", "TEXT"],
     ["result_block", "TEXT"],
     ["usage_json", "TEXT"],

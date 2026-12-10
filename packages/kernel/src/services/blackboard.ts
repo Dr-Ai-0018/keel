@@ -411,6 +411,15 @@ export class BlackboardService {
     return Boolean(row);
   }
 
+  isLeafTaskClaimable(item: BoardItem): boolean {
+    if (item.status !== "active") return false;
+    const isMilestone = this.getKeelNode(item.id)?.spineKind === "milestone" || item.kind === "milestone";
+    if (isMilestone) return false;
+    if (this.hasActiveChildren(item.id)) return false;
+    if (item.payload.needsApproval === true) return false;
+    return true;
+  }
+
   assertClaimableLeaf(item: BoardItem): void {
     if (item.status === "resolved") {
       throw new KernelError(`Slice ${item.id} is already resolved and cannot be claimed.`, 409);
@@ -430,7 +439,12 @@ export class BlackboardService {
     }
   }
 
-  claimOwner(itemId: string, owner: string, state: OwnerState = "editing"): BoardItem {
+  claimOwner(
+    itemId: string,
+    owner: string,
+    state: OwnerState = "editing",
+    meta: { self?: boolean; reason?: string } = {},
+  ): BoardItem {
     assertValidOwnerState(state, "state");
     const existing = this.getItem(itemId);
     if (!existing) {
@@ -451,7 +465,17 @@ export class BlackboardService {
       .prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
       .run(owner, state, nowIso(), itemId);
 
-    this.appendEvent(owner, "owner.claimed", { owner, state }, itemId);
+    this.appendEvent(
+      owner,
+      "owner.claimed",
+      {
+        owner,
+        state,
+        ...(meta.self ? { self: true } : {}),
+        ...(meta.reason ? { reason: meta.reason } : {}),
+      },
+      itemId,
+    );
     return this.getItem(itemId)!;
   }
 
@@ -558,6 +582,7 @@ export class BlackboardService {
     verdict: ReviewVerdict,
     comment = "",
     actor = "human-owner",
+    extra: { rejectionCount?: number } = {},
   ): { item: BoardItem; event: LedgerEvent; previousOwner: string | null } {
     if (verdict !== "approve" && verdict !== "changes") {
       throw new KernelError(`Invalid review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
@@ -620,7 +645,13 @@ export class BlackboardService {
     const event = this.appendEvent(
       actor,
       "item.reviewed",
-      { verdict, comment, previousOwner },
+      {
+        verdict,
+        comment,
+        previousOwner,
+        by: actor,
+        ...(extra.rejectionCount !== undefined ? { rejectionCount: extra.rejectionCount } : {}),
+      },
       itemId,
     );
 
@@ -744,11 +775,21 @@ export class BlackboardService {
     return { artifact, event };
   }
 
-  createSubtask(parentItemId: string, actor: string, title: string, body = ""): BoardItem {
+  createSubtask(
+    parentItemId: string,
+    actor: string,
+    title: string,
+    body = "",
+    options: { autoApprove?: boolean } = {},
+  ): BoardItem {
     const parent = this.getItem(parentItemId);
     if (!parent) {
       throw new KernelError(`Parent item not found: ${parentItemId}`, 400, "ITEM_NOT_FOUND");
     }
+    const inheritedAutonomy =
+      parent.payload.autonomy && typeof parent.payload.autonomy === "object"
+        ? { ...(parent.payload.autonomy as Record<string, unknown>) }
+        : undefined;
     return this.createItem({
       zone: "tasks",
       kind: "task",
@@ -757,7 +798,8 @@ export class BlackboardService {
       author: actor,
       keel: { parentId: parentItemId, spineKind: "task" },
       payload: {
-        needsApproval: true,
+        needsApproval: options.autoApprove ? false : true,
+        ...(inheritedAutonomy ? { autonomy: inheritedAutonomy } : {}),
         keel: { parent: parentItemId, kind: "task" },
         links: { derivedFrom: [parentItemId] },
       },
