@@ -1,4 +1,4 @@
-import type { BoardItem } from "@keel/shared";
+import { readKeelPayload, type BoardItem } from "@keel/shared";
 import type { ChipTone } from "../canvas/nodes/parts";
 import { actorName } from "../lib/labels";
 import { awaitingReview, needsApproval } from "../lib/loop-types";
@@ -29,6 +29,8 @@ export function cardStatus(item: BoardItem, latestRun?: LedgerRun, opts: { withO
   if (item.owner && latestRun?.state === "failed") return { tone: "danger", text: `${who}运行失败`, needsYou: true };
   // What is left with an owner is "idle" or "editing": held, nothing running.
   if (item.owner) return { tone: "write", text: `${who}已认领`, needsYou: false };
+  // A milestone is never claimed; its progress is on the keel, not in a chip.
+  if (readKeelPayload(item).keel.kind === "milestone") return null;
   if (item.zone === "tasks") return { tone: "neutral", text: "待认领", needsYou: false };
   return null;
 }

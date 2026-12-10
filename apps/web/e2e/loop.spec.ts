@@ -39,7 +39,7 @@ const runRows = (drawer: Locator) => drawer.getByRole("list", { name: "运行记
 test("assign → run → submit → send back → re-run → approve → ticked on the keel", async ({ page }) => {
   await open(page);
   const title = `闭环冒烟 ${Date.now()}`;
-  const drawer = await createCard(page, title, "P2 P2 网页闭环");
+  const drawer = await createCard(page, title, "P2 网页闭环");
 
   await assign(drawer, "Claude");
   await expect(drawer.getByRole("status")).toContainText("Claude 运行中");

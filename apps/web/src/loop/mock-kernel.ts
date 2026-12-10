@@ -152,8 +152,8 @@ export class MockKernel {
 
   private seed(): void {
     this.card({ zone: "intent", kind: "intent", title: "Keel 核心闭环（模拟内核）", summary: "派活 → 运行 → 提交 → 复核 → 勾上。这是网页内的假内核，地址里去掉 ?loop=mock 回到真实内核。" });
-    const p2 = this.card({ title: "P2 网页闭环", kind: "milestone", payload: { keel: { kind: "milestone", order: 1, tag: "P2" } } });
-    const p3 = this.card({ title: "P3 真实演练", kind: "milestone", payload: { keel: { kind: "milestone", order: 2, tag: "P3" } } });
+    const p2 = this.card({ title: "网页闭环", kind: "milestone", payload: { keel: { kind: "milestone", order: 1, tag: "P2" } } });
+    const p3 = this.card({ title: "真实演练", kind: "milestone", payload: { keel: { kind: "milestone", order: 2, tag: "P3" } } });
     const done = this.card({ title: "接口草案", summary: "第 12 节接口定稿。", payload: { keel: { parent: p2.id, order: 1 } } });
     this.update(done.id, { status: "resolved", ownerState: "done" });
     this.append(HUMAN, "item.amended", { reason: "seed", changes: { status: "resolved" } }, done.id);
