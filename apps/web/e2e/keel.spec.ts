@@ -30,11 +30,14 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   expect(res.ok()).toBe(true);
 
   // A card without payload.keel lands on the "当前任务" rib, folded behind the demo's current milestone.
-  await page.getByRole("button", { name: /^当前任务，.*展开这一段$/ }).click();
+  // The camera frames "now", so that rib sits past the head (under the rail): reach it by keyboard.
+  await page.getByRole("button", { name: /^当前任务，.*展开这一段$/ }).focus();
+  await page.keyboard.press("Enter");
   const vertebra = page.getByRole("button", { name: `${title}：待认领` });
   await expect(vertebra).toBeVisible({ timeout: 5_000 });
 
-  await vertebra.click();
+  await vertebra.focus();
+  await page.keyboard.press("Enter");
   const drawer = page.getByRole("dialog");
   await expect(drawer).toContainText(title);
   await page.keyboard.press("Escape");

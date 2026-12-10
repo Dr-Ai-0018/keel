@@ -10,7 +10,7 @@ import { api } from "../lib/api";
 import { findPath, type KeelNode, type KeelTree } from "./model";
 import { deriveFromBoard, snapshotAt } from "./source";
 import { sampleKeel } from "./sample";
-import { layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra } from "./layout";
+import { SKULL, layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra } from "./layout";
 import { BoneDefs, DragonHead, KeyVertebra, Knuckle, Pearl, Spine, boneLook } from "./bones";
 import { KeelRail } from "./KeelRail";
 import { ReplayBar } from "./ReplayBar";
@@ -138,24 +138,31 @@ export function KeelView() {
       k = Math.min(1, whole);
       x = 24 + (w - 48 - (maxX - minX) * k) / 2 - minX * k;
     } else {
-      k = Math.max(0.8, Math.min(1, (h - 40) / (maxY - minY)));
-      // A little of the walked body stays in view, so "now" reads as a continuation.
-      x = 40 - (l.now - 90) * k;
+      // "Now" — from a little of the walked body to past the skull — must sit left of the
+      // rail: shrink below full size if that is what it takes, down to the wheel's own minimum.
+      const from = l.now - 90;
+      const to = Math.min(maxX, (Number.isNaN(l.head) ? l.now : l.head) + SKULL + 40);
+      k = Math.max(0.45, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / Math.max(1, to - from)));
+      x = 24 - from * k;
     }
     const y = h / 2 - ((minY + maxY) / 2) * k;
     setCam({ x, y, k });
   }, []);
-  // Re-frame when the level changes, not on every live update.
+  // Re-frame when the level changes, not on every live update — but a frame taken while the
+  // board was still empty (before the first fetch) does not count.
   const framedFor = useRef<string | null>(null);
+  // (An empty board still draws one bare "当前任务" stage, so count what hangs on the spine.)
+  const filled = layout.stages.length > 1 || layout.lanes.length + layout.vertebrae.length > 0;
+  const frameKey = `${focus.id}|${filled ? "full" : "empty"}`;
   useLayoutEffect(() => {
     if (look !== "structure") {
       framedFor.current = null;
       return;
     }
-    if (framedFor.current === focus.id) return;
-    framedFor.current = focus.id;
+    if (framedFor.current === frameKey) return;
+    framedFor.current = frameKey;
     fit(layout);
-  }, [focus.id, layout, fit, look]);
+  }, [frameKey, layout, fit, look]);
 
   const drag = useRef<{ x: number; y: number; cx: number; cy: number } | null>(null);
   const onPointerDown = (e: React.PointerEvent) => {
@@ -532,11 +539,12 @@ function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; 
       transition={{ ...transition, opacity: { duration: 0.35, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
       aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
-      title={node.caption ?? (deep ? "钻进这条龙骨" : undefined)}
+      // The name may be cut short on the bone; the full one is always a hover away.
+      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击钻进这条龙骨" : null].filter(Boolean).join("\n")}
       className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
-      <span className={`${l.depth === 1 ? "text-[13px] font-semibold" : "text-[11.5px] font-medium"} ${color}`}>
+      <span className={`max-w-[240px] truncate ${l.depth === 1 ? "text-[13px] font-semibold" : "text-[11.5px] font-medium"} ${color}`}>
         {prefix}
         {node.title}
       </span>
