@@ -1,7 +1,8 @@
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
-import { memberModels, secretaryId } from "./members.mjs";
+import { secretaryId } from "./members.mjs";
+import { actualModelLabel, modelRows, modelWarning } from "./models.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
@@ -107,6 +108,7 @@ function peakTaskConcurrency(events) {
 
 export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices }) {
   const members = new Set(metadata.agentIds);
+  const allAgents = [...members, ...(metadata.condition === "C1" ? [secretaryId] : [])];
   const categories = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.payload?.keel?.tag]));
   const seen = new Set();
   const claims = [];
@@ -138,6 +140,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   return {
     condition: metadata.condition, rep: metadata.rep, dryRun: metadata.dryRun, outcome: metadata.outcome,
     agentIds: metadata.agentIds, stall: metadata.stall ?? null, mockDeclineOffers: metadata.mockDeclineOffers,
+    models: modelRows(allAgents, metadata.modelConfigs, events),
     offers: events.filter(({ kind }) => kind === "swarm.offered").length,
     peerRuns: runs.filter(({ purpose }) => purpose === "review").length,
     recommendations: Object.fromEntries(["llm", "rule"].map((source) => [source,
@@ -145,7 +148,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     completedCards: resolved.size, completedSeedCards: seeded, seedCards: tasks.length,
     durationMs: Date.parse(metadata.finishedAt) - Date.parse(metadata.startedAt),
     peakTaskConcurrency: peakTaskConcurrency(events),
-    ...summarizeRunCosts(events, runs, prices, [...metadata.agentIds, ...(metadata.condition === "C1" ? [secretaryId] : [])]),
+    ...summarizeRunCosts(events, runs, prices, allAgents),
     unsubmittedCount: new Set([
       ...runs.filter(({ state }) => state === "unsubmitted").map(({ runId }) => runId),
       ...actions.filter(({ kind }) => kind === "unsubmitted").map(({ runId }) => runId),
@@ -173,12 +176,14 @@ function percentage(value) {
 }
 
 export function formatReport(results) {
+  const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? (m.mockDeclineOffers ? "（mock 全拒领）" : "（mock）") : ""}`;
+  const warnings = results.map((m) => modelWarning(m.models, `${label(m)} · `)).filter(Boolean);
   const report = [
     "# Keel EXP 实验报告", "",
+    ...(warnings.length ? [...warnings, ""] : []),
     "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 返工 | 未提交次数 | 转派次数 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
-  const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? (m.mockDeclineOffers ? "（mock 全拒领）" : "（mock）") : ""}`;
   const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
   const value = (metric) => metric ?? "内核未提供";
   const cost = (metric) => metric ?? "—";
@@ -196,11 +201,9 @@ export function formatReport(results) {
       ? "内核未提供" : percentage(m.memberResolvedDivergences.rate);
     report.push(`| ${label(m)} | ${value(m.claimContested)} | ${value(m.worktreeConflicts)} | ${value(m.crossMemberFileEdits)} | ${percentage(d.observed)} ／ ${percentage(d.randomExpected)} | ${m.spontaneousSubtasks} | ${m.spontaneousMail} | ${mail} | ${divergence} |`);
   }
-  report.push("");
-  const ids = [...new Set(results.flatMap((result) => result.agentIds))];
-  report.push(`成员（配置默认模型${results.some(({ dryRun }) => dryRun) ? "，mock 不调用模型" : ""}）：${ids.map((id) => `${id}（${memberModels[id]}）`).join("、")}。`);
-  if (results.some(({ condition }) => condition === "C1")) {
-    report.push(`C1 秘书大脑：${secretaryId}（${memberModels["pi-member"]}，仅推荐）。`);
+  report.push("", "| 轮次 | 成员 | 预期模型 | 实际模型 |", "| --- | --- | --- | --- |");
+  for (const m of results) {
+    for (const row of m.models) report.push(`| ${label(m)} | ${row.id} | ${row.expected} | ${actualModelLabel(row)} |`);
   }
   report.push("", "| 轮次 | 成员 | 已计 Token | 上报 USD | 估算 USD | 已知合计 USD | 费用覆盖 | 无价格 |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");

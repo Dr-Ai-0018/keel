@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { readJson, sortTasks } from "../common.mjs";
-import { calculateMetrics, divisionIndex } from "../metrics.mjs";
+import { calculateMetrics, divisionIndex, formatReport } from "../metrics.mjs";
 import { dispatchReadyTasks } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
 import { recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
@@ -169,6 +169,15 @@ test("aggregates event and run usage once and counts reviews, overlaps and expli
   assert.equal(result.spontaneousMail, 1);
   assert.deepEqual(result.effectiveMail, { changed: 1, total: 1, rate: 1 });
   assert.deepEqual(result.memberResolvedDivergences, { resolved: 1, total: 2, rate: 0.5 });
+
+  const modelResult = calculateMetrics({
+    ...input,
+    metadata: { ...input.metadata, condition: "C0", rep: 1, agentIds: ["codex-member"],
+      modelConfigs: { "codex-member": { model: "gpt-6.2-sol", source: "CLI 参数" } } },
+  });
+  const report = formatReport([modelResult]);
+  assert.ok(report.indexOf("**模型警告**") < report.indexOf("| 轮次 | 结果"));
+  assert.match(report, /\| codex-member \| GPT 6.1-sol \| gpt-6.2-sol（CLI 参数） \|/);
 
   const legacy = calculateMetrics({
     ...input,

@@ -2,13 +2,14 @@ import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { readJson, repoDir } from "./common.mjs";
 
+export const codexExperimentModel = "gpt-6.1-sol";
 export const memberModels = Object.freeze({
   "codex-member": "GPT 6.1-sol",
   "claude-member": "Opus 5.5",
-  "agy-member": "neno",
+  "agy-member": "Gemini 4 Neon",
   "grok-member": "Grok 4.7",
   "dsh-member": "DeepSeek v4.1 flash",
-  "pi-member": "本地 Qwen4",
+  "pi-member": "Qwen4（qwen4-35b-a3b）",
 });
 export const defaultMembers = Object.keys(memberModels);
 export const secretaryId = "pi-secretary";
@@ -19,13 +20,15 @@ export function warnMissingClaudeConfig(agentIds) {
   }
 }
 
-export async function prepareAgents(configPath, { dryRun, agentIds, secretary }) {
-  const root = dryRun ? null : await readJson(path.join(repoDir, "keel.agents.json"));
+export function experimentAgents(root, { dryRun, agentIds, secretary }) {
   function descriptor(sourceId, id = sourceId, role = "member") {
     if (dryRun) return { id, name: id, role, adapter: "mock", capabilities: [] };
     const source = root.agents.find((entry) => entry.id === sourceId);
     if (!source) throw new Error(`项目配置缺少成员 ${sourceId}`);
     const { cwd: _cwd, model: _model, ...agent } = source;
+    if (sourceId === "codex-member") {
+      agent.extraArgs = [...(agent.extraArgs ?? []), "-m", codexExperimentModel];
+    }
     return { ...agent, id, name: id === sourceId ? agent.name : id, role };
   }
   const agents = agentIds.map((id) => descriptor(id));
@@ -34,5 +37,14 @@ export async function prepareAgents(configPath, { dryRun, agentIds, secretary })
       ? secretaryId : "pi-member";
     agents.push(descriptor(sourceId, secretaryId, "secretary"));
   }
+  return agents;
+}
+
+export async function loadExperimentAgents(options) {
+  const root = options.dryRun ? null : await readJson(path.join(repoDir, "keel.agents.json"));
+  return experimentAgents(root, options);
+}
+
+export async function writeAgents(configPath, agents) {
   await writeFile(configPath, JSON.stringify({ agents }, null, 2) + "\n", { mode: 0o600 });
 }

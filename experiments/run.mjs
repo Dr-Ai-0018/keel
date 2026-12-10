@@ -7,8 +7,9 @@ import {
   acceptanceWorkspace, experimentsDir, human, isMain, localProcessEnv, readJson, repoDir, runAcceptance,
   sortTasks, tailFeedback, terminateTree, writeJson,
 } from "./common.mjs";
-import { defaultMembers, prepareAgents, secretaryId, warnMissingClaudeConfig } from "./members.mjs";
+import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
+import { printModelConfigs, readModelConfigs } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
@@ -508,17 +509,20 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
   await mkdir(stateDir);
   const log = (message) => appendFile(path.join(out, "run.log"), `${new Date().toISOString()} ${message}\n`);
   const configPath = path.join(stateDir, "keel.agents.json");
-  await prepareAgents(configPath, { ...options, secretary: options.condition === "C1" });
+  const agents = await loadExperimentAgents({ ...options, secretary: options.condition === "C1" });
+  await writeAgents(configPath, agents);
+  const modelConfigs = await readModelConfigs(agents);
   await writeJson(path.join(out, "tasks.json"), tasks);
   if (prices) await writeJson(path.join(out, "prices.json"), prices);
   const startedAt = new Date();
   const deadline = startedAt.getTime() + options.timeoutMs;
   const metadata = { stallMs: 120_000, ...options, ...initial, pricingEnabled: Boolean(prices),
-    startedAt: startedAt.toISOString(), itemIds: {} };
+    startedAt: startedAt.toISOString(), itemIds: {}, modelConfigs };
   const events = [];
   const actions = [];
   const recovery = { offset: 0, missed: new Map(), pending: new Map() };
-  warnMissingClaudeConfig(options.agentIds);
+  if (!options.dryRun) warnMissingClaudeConfig(options.agentIds);
+  printModelConfigs(agents.map(({ id }) => id), modelConfigs, options.dryRun);
   const child = launchKernel(cwd, configPath, options);
   metadata.kernelPid = child.pid;
   console.log(`实验运行目录 ${cwd}`);

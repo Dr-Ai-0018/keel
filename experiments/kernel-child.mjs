@@ -1,11 +1,20 @@
 import { once } from "node:events";
 import { createHttpServer } from "../packages/kernel/src/api/server.ts";
 import { createKernel } from "../packages/kernel/src/kernel.ts";
+import { ClaudeCliAdapter } from "../packages/kernel/src/adapters/cli-harness.ts";
+import { AgyCliAdapter, DshCliAdapter, GrokCliAdapter, PiCliAdapter } from "../packages/kernel/src/adapters/extra-harnesses.ts";
 import { isActiveRun } from "./common.mjs";
 import { mockLedgerlite } from "./mock-ledgerlite.mjs";
+import { observeAdapterModels } from "./models.mjs";
 
 async function main() {
-  const kernel = createKernel({}, process.argv.includes("--mock") ? { mockHandler: mockLedgerlite } : {});
+  const mock = process.argv.includes("--mock");
+  const kernel = createKernel({}, mock ? { mockHandler: mockLedgerlite } : {});
+  if (!mock) {
+    for (const Adapter of [ClaudeCliAdapter, AgyCliAdapter, GrokCliAdapter, DshCliAdapter, PiCliAdapter]) {
+      kernel.runtime.registerAdapter(observeAdapterModels(new Adapter(), kernel.board));
+    }
+  }
   const recommendations = new Set();
   const invoke = kernel.runtime.invokeDirectForSecretary.bind(kernel.runtime);
   kernel.runtime.invokeDirectForSecretary = async (...args) => {

@@ -3,12 +3,12 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isActiveRun, isMain, repoDir } from "./common.mjs";
-import { defaultMembers, memberModels, prepareAgents, secretaryId, warnMissingClaudeConfig } from "./members.mjs";
+import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
+import { actualModelLabel, modelRows, modelWarning, printModelConfigs, readModelConfigs } from "./models.mjs";
 import { launchKernel, readEvents } from "./run.mjs";
 
 const cap = 3;
 const timeoutMs = 10 * 60_000;
-const model = (id) => memberModels[id === secretaryId ? "pi-member" : id];
 
 export function diagnostic(error) {
   const message = typeof error === "string" ? error : String(error?.message ?? "");
@@ -63,12 +63,12 @@ async function hasIntroduction(cwd, filename) {
   }
 }
 
-async function isolated(dir, row, { dryRun, remaining, brain }, act) {
+async function isolated(dir, row, { dryRun, remaining, brain, agents }, act) {
   const cwd = path.join(dir, row.id);
   const stateDir = path.join(cwd, ".keel-exp");
   await mkdir(stateDir, { recursive: true });
   const configPath = path.join(stateDir, "agents.json");
-  await prepareAgents(configPath, { dryRun, agentIds: brain ? defaultMembers : [row.id], secretary: brain });
+  await writeAgents(configPath, brain ? agents : agents.filter(({ id }) => id === row.id));
   const child = launchKernel(cwd, configPath, { dryRun, timeoutMs, observeSubmit: true });
   row.kernelPid = child.pid;
   try {
@@ -117,6 +117,7 @@ async function smokeMember(row, { api, cwd, child }) {
     } while (true);
     const events = [];
     await readEvents(api, events);
+    row.events = events;
     Object.assign(row, readUsage(run, events));
     row.writeback = submissionKind(run, events, child.callbackSubmits);
     const fileOk = await hasIntroduction(cwd, filename);
@@ -151,22 +152,30 @@ async function smokeSecretary(row, { api }) {
   const recommendation = runs.find(({ purpose }) => purpose === "recommend");
   row.logged = Boolean(recommendation);
   if (recommendation) Object.assign(row, readUsage(recommendation, []));
+  row.events = [];
+  await readEvents(api, row.events);
 }
 
-function report(rows, brain, { dryRun, known, unknown, reason }) {
+function report(rows, brain, { dryRun, known, unknown, reason, configs }) {
   const seconds = (row) => row.durationMs === undefined ? "—" : (row.durationMs / 1000).toFixed(2);
   const outcome = (row) => row.attempted ? row.passed ? "通过" : "未通过" : "未运行";
   const kernel = (row) => row.kernelPid ? `${row.shutdown ?? "未确认"}（PID ${row.kernelPid}）` : "—";
-  const reportRows = rows.map((row) => `| ${row.id} | ${model(row.id)} | ${outcome(row)} | ${row.writeback ?? "—"} | ${row.attempted ? (row.hasUsage ? `有（${row.tokens ?? "未报 token"}）` : "未取得") : "—"} | ${row.cost ?? "—"} | ${seconds(row)} | ${kernel(row)} | ${row.note ?? "—"} |`);
+  const identities = [...rows, brain].map((row) => modelRows([row.id], configs, row.events)[0]);
+  const reportRows = rows.map((row, index) => `| ${row.id} | ${identities[index].expected} | ${actualModelLabel(identities[index])} | ${outcome(row)} | ${row.writeback ?? "—"} | ${row.attempted ? (row.hasUsage ? `有（${row.tokens ?? "未报 token"}）` : "未取得") : "—"} | ${row.cost ?? "—"} | ${seconds(row)} | ${kernel(row)} | ${row.note ?? "—"} |`);
+  const brainIdentity = identities.at(-1);
+  const warning = modelWarning(identities);
   const total = dryRun ? "0 USD（mock）" : unknown ? `未知（内核可核算部分 ${known.toFixed(6)} USD）`
     : rows.some(({ attempted }) => attempted) || brain.attempted ? `${known.toFixed(6)} USD（内核回报；秘书按已确认的本地实例执行）`
       : "0 USD（没有发起真实 CLI 调用）";
   return [
     "# Keel 六成员冒烟", "", dryRun ? "Mock：未调用真实 CLI，表中费用为模拟值。" : "真实 CLI 冒烟（3 USD 硬上限）。",
+    ...(warning ? ["", warning] : []),
     ...(reason ? [`停止原因：${reason}。`] : []), "",
-    "| 成员 | 默认模型 | 结果 | 写回 | 用量（token） | USD | 秒 | 内核进程 | 摘要 |",
-    "| --- | --- | --- | --- | --- | ---: | ---: | --- | --- |", ...reportRows, "",
-    `- 秘书 ${brain.id}（${model(brain.id)}）：${outcome(brain)}，source=${brain.source ?? "—"}，候选含秘书=${brain.candidate ?? "—"}，${seconds(brain)} 秒，recommend 记录=${brain.logged ?? "—"}，用量=${brain.logged ? (brain.hasUsage ? `${brain.tokens ?? "—"} token / ${brain.cost ?? "—"} USD` : "未报") : "—"}，内核=${kernel(brain)}，${brain.note ?? "无备注"}。`,
+    "| 成员 | 预期模型 | 实际模型 | 结果 | 写回 | 用量（token） | USD | 秒 | 内核进程 | 摘要 |",
+    "| --- | --- | --- | --- | --- | --- | ---: | ---: | --- | --- |", ...reportRows, "",
+    "| 秘书 | 预期模型 | 实际模型 | 结果 | 推荐来源 | 候选含秘书 | 秒 | 推荐运行记录 | 用量 | 内核进程 | 摘要 |",
+    "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | --- | --- |",
+    `| ${brain.id} | ${brainIdentity.expected} | ${actualModelLabel(brainIdentity)} | ${outcome(brain)} | ${brain.source ?? "—"} | ${brain.candidate ?? "—"} | ${seconds(brain)} | ${brain.logged ?? "—"} | ${brain.logged ? (brain.hasUsage ? `${brain.tokens ?? "—"} token / ${brain.cost ?? "—"} USD` : "未报") : "—"} | ${kernel(brain)} | ${brain.note ?? "—"} |`,
     `- 实际总花费：${total}。`, "",
   ].join("\n");
 }
@@ -189,17 +198,24 @@ async function main(args) {
   let known = 0;
   let unknown = false;
   let reason = dryRun || confirmed ? null : "未确认外部 3 USD 硬上限及本地秘书，未启动 CLI";
-  if (!reason) warnMissingClaudeConfig(defaultMembers);
+  let agents = [];
+  let configs = {};
   async function check(row, brainOnly) {
     try {
       const remaining = Number(Math.max(0, cap - known).toFixed(6));
-      await isolated(dir, row, { dryRun, remaining, brain: brainOnly }, brainOnly ? smokeSecretary.bind(null, row) : smokeMember.bind(null, row));
+      await isolated(dir, row, { dryRun, remaining, brain: brainOnly, agents }, brainOnly ? smokeSecretary.bind(null, row) : smokeMember.bind(null, row));
     } catch (error) {
       row.note = diagnostic(error);
       row.passed = false;
     }
   }
   try {
+    if (!reason) {
+      if (!dryRun) warnMissingClaudeConfig(defaultMembers);
+      agents = await loadExperimentAgents({ dryRun, agentIds: defaultMembers, secretary: true });
+      configs = await readModelConfigs(agents);
+      printModelConfigs([...defaultMembers, secretaryId], configs, dryRun);
+    }
     for (const row of rows) {
       if (reason) break;
       await check(row, false);
@@ -220,7 +236,7 @@ async function main(args) {
     }
   } finally {
     const reportPath = path.join(dir, "smoke-report.md");
-    await writeFile(reportPath, report(rows, brain, { dryRun, known, unknown, reason }), "utf8");
+    await writeFile(reportPath, report(rows, brain, { dryRun, known, unknown, reason, configs }), "utf8");
     console.log(reportPath);
   }
   if (reason || !rows.every(({ passed }) => passed) || !brain.passed) process.exitCode = 1;

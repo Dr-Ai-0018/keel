@@ -15,7 +15,9 @@ node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 
 运行目录由脚本在 Keel 同级的 `keel-exp-runs/` 下创建。各轮独立初始化 Git，并在相同模板和 Git 提交身份下生成相同初始提交。可用 `out/run.json` 的 `initialTree` 跨本机身份核对起始内容。临时成员配置和全新的 SQLite 数据库放在只用于本轮的 `.keel-exp/`，内核在本机回环的独立端口启动。结束后导出 `events.json`（按 seq 分页）、`runs.json`（列表触顶时按账本 run ID 补齐）、`board.json`、题目快照、点名记录和运行日志，再等待内核退出。运行产物可能保留成员输出、会话标识和本机路径，应留在本地。
 
-默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式使用各 CLI 自己的默认模型。
+默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式的临时配置为 Codex 追加 `-m gpt-6.1-sol`，其他成员按 CLI 配置选模型。
+
+正式开跑前核对控制台上的「预期模型 / 配置模型」清单。报告优先采用本轮适配器事件上报的模型，缺失时显示开跑前的配置来源，均无证据时写「未核实」。同一成员观测到多个模型时全部列出，任一与预期不符会在报告顶部提示。配置来源为已知的 CLI 模型参数、Claude `ANTHROPIC_MODEL` 或 `settings.json` 的 `model`、Grok `config.toml` 的 `[models].default`、Pi `settings.json` 的 `defaultModel`。Mock 的实际模型统一显示「未核实」。
 
 启动 Claude 成员前，请在运行实验或冒烟的同一个 shell 设置 `CLAUDE_CONFIG_DIR`。缺失时脚本会发出警告并继续。
 
