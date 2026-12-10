@@ -11,9 +11,23 @@ const FILTERS = [
   { key: "talk", label: "邮件", kinds: ["mail.sent"] },
   { key: "decide", label: "分歧与决定", kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged", "item.reviewed"] },
   { key: "runs", label: "运行", kinds: ["run.queued", "run.started", "run.progress", "run.cancelled", "run.finished"] },
+  {
+    key: "autonomy",
+    label: "自治",
+    kinds: ["secretary.recommended", "review.requested", "item.reviewed", "swarm.offered", "owner.claimed", "claim.contested", "budget.exhausted", "worktree.created", "worktree.merged", "worktree.conflict", "worktree.removed"],
+  },
 ] as const;
 
 const DOT: Partial<Record<string, string>> = {
+  "secretary.recommended": "bg-intent",
+  "review.requested": "bg-attention",
+  "swarm.offered": "bg-mail",
+  "claim.contested": "bg-attention",
+  "budget.exhausted": "bg-danger",
+  "worktree.created": "bg-read",
+  "worktree.merged": "bg-decision",
+  "worktree.conflict": "bg-danger",
+  "owner.claimed": "bg-write",
   "artifact.added": "bg-write",
   "item.submitted": "bg-attention",
   "item.reviewed": "bg-decision",

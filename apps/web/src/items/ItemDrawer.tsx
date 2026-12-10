@@ -8,6 +8,9 @@ import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
 import { ItemLoopPanel } from "../loop/ItemLoopPanel";
 import { awaitingReview } from "../lib/loop-types";
+import { SelfClaimMark } from "../loop/AutonomyPanel";
+import { useLatestRuns } from "../loop/hooks";
+import { peerReviewing } from "../loop/status";
 import { Field, Sheet } from "../ui/Sheet";
 
 const STATUS_LABEL = { active: "进行中", resolved: "已了结", superseded: "已被替代", archived: "已归档" } as const;
@@ -20,6 +23,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
   const events = useSociety((s) => s.events);
   const briefings = useSociety((s) => s.briefings);
   const item = items.get(itemId);
+  const latestRun = useLatestRuns().get(itemId);
 
   const history = useMemo(() => events.filter((event) => event.refId === itemId).reverse(), [events, itemId]);
   const children = useMemo(
@@ -101,16 +105,19 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       )}
 
       <dl className="mt-3 border-t border-line pt-2">
-        <Field label="状态">{awaitingReview(item) ? "待复核" : item.status === "resolved" && item.zone === "tasks" ? "已完成" : STATUS_LABEL[item.status]}</Field>
+        <Field label="状态">{awaitingReview(item) ? (peerReviewing(latestRun) ? "互审中" : "待复核") : item.status === "resolved" && item.zone === "tasks" ? "已完成" : STATUS_LABEL[item.status]}</Field>
         <Field label="写下">
           {actorName(item.author, agents)} · {relativeTime(item.createdAt)}
         </Field>
         <Field label="持有">
-          {item.status === "resolved"
-            ? "已完成，已释放"
-            : item.owner
-              ? `${actorName(item.owner, agents)} · ${item.ownerState === "editing" ? "已认领" : OWNER_STATE_LABEL[item.ownerState]}`
-              : OWNER_STATE_LABEL[item.ownerState]}
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            {item.status === "resolved"
+              ? "已完成，已释放"
+              : item.owner
+                ? `${actorName(item.owner, agents)} · ${item.ownerState === "editing" ? "已认领" : OWNER_STATE_LABEL[item.ownerState]}`
+                : OWNER_STATE_LABEL[item.ownerState]}
+            <SelfClaimMark item={item} compact />
+          </span>
         </Field>
         {item.filePath && (
           <Field label="文件">

@@ -3,6 +3,7 @@ import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
 import { ZONE_META, actorName, zoneOf } from "../../lib/labels";
 import { cardStatus } from "../../loop/status";
+import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { NODE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
 import { Beacon, Chip, SideHandles, ZONE_ICON } from "./parts";
@@ -50,7 +51,10 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
         <span>{ZONE_META[zone].noun}</span>
         {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label="切片已锁定" />}
-        <span className="ml-auto">{chip && <Chip tone={chip.tone}>{chip.text}</Chip>}</span>
+        <span className="ml-auto flex items-center gap-1">
+          {item.zone === "tasks" && <SelfClaimMark item={item} compact />}
+          {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
+        </span>
       </div>
       <div className={`mt-1 line-clamp-2 text-[14.5px] leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
         {item.title}

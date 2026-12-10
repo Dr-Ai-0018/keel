@@ -3,6 +3,7 @@ import type { BoardItem } from "@keel/shared";
 import { ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { cardStatus } from "../loop/status";
+import { SelfClaimMark } from "../loop/AutonomyPanel";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { membersOf } from "../canvas/layers/spots";
@@ -125,6 +126,7 @@ export function ListView() {
                             <span className="block truncate text-[14px]">{item.title}</span>
                             {item.summary && <span className="block truncate text-[12.5px] text-ink-3">{item.summary}</span>}
                           </span>
+                          {zone === "tasks" && <SelfClaimMark item={item} compact />}
                           <span className={`shrink-0 text-[12px] ${action || status?.needsYou ? "font-medium text-attention" : "text-ink-3"}`}>
                             {action ? "等你拍板" : (status?.text ?? "")}
                           </span>

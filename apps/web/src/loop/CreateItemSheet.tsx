@@ -1,7 +1,8 @@
 import { useId, useMemo, useState } from "react";
-import { readKeelPayload, type KeelPayload } from "@keel/shared";
+import { readKeelPayload, type ItemAutonomy, type KeelPayload } from "@keel/shared";
 import { toast } from "sonner";
-import { api, errorText } from "../lib/api";
+import { UNSUPPORTED_HINT, api, errorText } from "../lib/api";
+import { AutonomyFields } from "./AutonomyPanel";
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { Sheet } from "../ui/Sheet";
@@ -19,6 +20,13 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
   const [milestone, setMilestone] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const agents = useSociety((s) => s.agents);
+  const config = useSociety((s) => s.autonomy);
+  const autonomySupport = useSociety((s) => s.autonomySupport);
+  const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
+  const autonomyId = useId();
+  // Only what the human set; untouched fields follow the project defaults.
+  const [autonomy, setAutonomy] = useState<ItemAutonomy>({});
 
   // Milestones first, then open tasks a new card could sit under.
   const { milestones, tasks } = useMemo(() => {
@@ -42,7 +50,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
     setError(null);
     const keel: KeelPayload = milestone ? { kind: "milestone" } : parent ? { parent } : {};
     try {
-      const item = await api.createItem({ title: title.trim(), summary: summary.trim(), kind: milestone ? "milestone" : "task", keel });
+      const item = await api.createItem({ title: title.trim(), summary: summary.trim(), kind: milestone ? "milestone" : "task", keel, autonomy: milestone ? undefined : autonomy });
       society.refreshNow();
       toast.success(`已建卡「${item.title}」`);
       // Straight to its drawer: the next step is usually to hand it to someone.
@@ -139,6 +147,13 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
             </select>
             <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">挂到一张任务下面以后，那张任务就成了父卡，不能再直接派活。</p>
           </div>
+        )}
+        {!milestone && (
+          <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
+            <legend className="px-1 text-[12.5px] font-medium">自治</legend>
+            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">{UNSUPPORTED_HINT}：自治设置要等内核 M6a。</p>}
+            <AutonomyFields value={autonomy} onChange={setAutonomy} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
+          </fieldset>
         )}
       </form>
     </Sheet>

@@ -1,13 +1,16 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { readKeelPayload, type BoardItem } from "@keel/shared";
+import { readKeelPayload, type BoardItem, type RunPurpose } from "@keel/shared";
 import { AlertTriangle, ChevronDown, ChevronRight, Eye, Hourglass, Play, Square } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, UNSUPPORTED_HINT, api, errorText } from "../lib/api";
-import { actorName, relativeTime } from "../lib/labels";
+import { PURPOSE_LABEL, REVIEW_LABEL, exhaustedText, readItemAutonomy, resolveAutonomy, type PeerReview } from "../lib/autonomy";
+import { HUMAN_ID, actorName, relativeTime } from "../lib/labels";
 import { DEFAULT_TIMEOUT_MS, artifactRunId, lastReview, needsApproval, usageParts, usageTag, type RunDetail, type RunState, type RunSummary } from "../lib/loop-types";
 import { society, useSociety } from "../store/society";
 import { Chip, type ChipTone } from "../canvas/nodes/parts";
+import { EscalationNotice, ItemAutonomyEditor, RecommendBox, SelfClaimNote, WorktreeBox } from "./AutonomyPanel";
 import { useLatestRuns, useQueueLengths } from "./hooks";
+import { peerReviewing } from "./status";
 
 const RUN_STATE: Record<RunState, { text: string; tone: ChipTone }> = {
   queued: { text: "排队中", tone: "neutral" },
@@ -68,6 +71,10 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   );
 
   const reviewing = item.status === "active" && item.ownerState === "reviewing";
+  // M6a: a member is reviewing it now; the human review box waits until it answers (or doesn't).
+  const peerLive = reviewing ? peerReviewing(latest) : null;
+  const config = useSociety((s) => s.autonomy);
+  const peerCard = resolveAutonomy(item, config).review === "peer";
 
   // The control just used (派活, 通过, 打回, 取消) unmounts as the card moves on. Park focus on the
   // drawer heading so it never falls to <body>, and Esc still closes the drawer.
@@ -95,8 +102,11 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
       {needsApproval(item) && <ApproveSubtask item={item} disabled={unsupported} />}
 
-      {(reviewing || legacyDone) && (
-        <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={unsupported || legacyDone} legacy={legacyDone} />
+      <SelfClaimNote item={item} />
+      <EscalationNotice item={item} />
+
+      {(reviewing || legacyDone) && !peerLive && (
+        <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={unsupported || legacyDone} legacy={legacyDone} peer={peerCard} />
       )}
 
       {live && (
@@ -105,7 +115,11 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
             {live.state === "queued" ? <Hourglass size={14} className="text-ink-2" aria-hidden="true" /> : <span className="keel-breathe size-2 rounded-full bg-write" aria-hidden="true" />}
             <span className="min-w-0 flex-1">
               <b className="font-semibold">{actorName(live.agentId)}</b>
-              {live.state === "queued"
+              {live.purpose === "review"
+                ? live.state === "queued"
+                  ? ` 排队等着复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""}`
+                  : ` 正在复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""} · 成员互审，结论会写回这里`
+                : live.state === "queued"
                 ? ` 排队中 · 等它手上的活做完${(queues.get(live.agentId) ?? 0) > 1 ? `（共 ${queues.get(live.agentId)} 项在排）` : ""}`
                 : wrappingUp
                   ? " 已提交，收尾中 · 进程退出后这次运行就结束"
@@ -139,12 +153,15 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       )}
       {review?.verdict === "changes" && item.status === "active" && !reviewing && (
         <p className="border-l-2 border-attention pl-2 text-[12.5px] text-ink-2">
-          你上次打回的意见：<span className="text-ink">{review.comment}</span>
+          {!review.by || review.by === HUMAN_ID ? "你上次打回的意见" : `${actorName(review.by)} 互审打回的意见`}
+          {typeof item.payload.rejectionCount === "number" && review.by && review.by !== HUMAN_ID ? `（第 ${item.payload.rejectionCount} 次）` : ""}：<span className="text-ink">{review.comment}</span>
         </p>
       )}
 
       {item.status === "active" && !reviewing && !live && <AssignForm item={item} parent={hasChildren(item, items) || readKeelPayload(item).keel.kind === "milestone"} disabled={unsupported} />}
 
+      <WorktreeBox item={item} />
+      <ItemAutonomyEditor item={item} />
       <RunHistory item={item} />
     </section>
   );
@@ -216,7 +233,7 @@ function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: boolean
   );
 }
 
-function ReviewBox({ item, summary, by, disabled, legacy }: { item: BoardItem; summary?: string; by: string | null; disabled: boolean; legacy: boolean }) {
+function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item: BoardItem; summary?: string; by: string | null; disabled: boolean; legacy: boolean; peer?: boolean }) {
   const commentId = useId();
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<"approve" | "changes" | null>(null);
@@ -249,6 +266,7 @@ function ReviewBox({ item, summary, by, disabled, legacy }: { item: BoardItem; s
         待你复核
         {by && <span className="font-normal text-ink-2">· {actorName(by)} 提交</span>}
       </div>
+      {peer && !legacy && <p className="mt-0.5 text-[11.5px] text-ink-2">这张卡是成员互审，但现在没有成员在审（没给出结论、升级给你，或者没能开审），由你来定。</p>}
       {legacy ? (
         <p className="mt-1 text-[12.5px] text-ink-2">这张卡在旧流程里被"放下为完成"，没有经过复核，所以还不算完成。内核支持复核后可以在这里通过或打回。</p>
       ) : (
@@ -299,7 +317,13 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
   const memberId = useId();
   const timeoutId = useId();
   const [agentId, setAgentId] = useState(() => (item.owner && members.some((m) => m.id === item.owner) ? item.owner : (members[0]?.id ?? "")));
+  // Once the human picks a member, a late recommendation must not take the choice back.
+  const userPicked = useRef(false);
   const [skipReview, setSkipReview] = useState(item.payload.skipReview === true);
+  const budget = useSociety((s) => s.budget);
+  // The card's own review setting wins over the old checkbox, and the kernel honours an explicit
+  // `skipReview` over it, so the form only sends one when the card has none.
+  const cardReview = readItemAutonomy(item).review;
   // The kernel keeps the last per-card timeout on the card (`payload.timeoutMs`); show it again.
   const storedTimeout = cardTimeoutMs(item);
   const [hours, setHours] = useState(() => String(roundHours(storedTimeout ?? DEFAULT_TIMEOUT_MS)));
@@ -322,7 +346,7 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
     }
     setBusy(true);
     try {
-      const result = await api.assign(item.id, { agentId, skipReview, timeoutMs: Math.round(h * 3_600_000) });
+      const result = await api.assign(item.id, { agentId, ...(cardReview ? {} : { skipReview }), timeoutMs: Math.round(h * 3_600_000) });
       toast.success(result.queued ? `${actorName(agentId)} 正忙，已排队` : `已派给 ${actorName(agentId)}，开始运行`);
       society.refreshNow();
     } catch (err) {
@@ -346,12 +370,26 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
         <p className="mt-1 text-[12.5px] text-ink-3">{blocked}</p>
       ) : (
         <>
+          {budget?.exhausted && (
+            <p className="mt-1.5 rounded-[6px] bg-danger-soft px-2 py-1 text-[12px] text-danger" role="alert">
+              预算已用完（{exhaustedText(budget)}），内核会拒绝新派活。到顶栏「自治与预算」里调高上限或重新计数。
+            </p>
+          )}
           <div className="mt-2 grid grid-cols-[1fr_92px] gap-2">
             <div>
               <label htmlFor={memberId} className="text-[11.5px] text-ink-3">
                 派给
               </label>
-              <select id={memberId} className="field mt-0.5 py-1.5" value={agentId} disabled={disabled} onChange={(event) => setAgentId(event.target.value)}>
+              <select
+                id={memberId}
+                className="field mt-0.5 py-1.5"
+                value={agentId}
+                disabled={disabled}
+                onChange={(event) => {
+                  userPicked.current = true;
+                  setAgentId(event.target.value);
+                }}
+              >
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {actorName(m.id) === m.id ? m.name : actorName(m.id)}
@@ -368,14 +406,33 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
             </div>
           </div>
           <div className="mt-2 flex items-center gap-2">
-            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="成员提交后直接算完成，不经过你复核">
-              <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
-              免复核
-            </label>
+            {cardReview ? (
+              <span className="text-[12.5px] text-ink-2" title="在下方「自治」里改">
+                复核：{REVIEW_LABEL[cardReview]}
+              </span>
+            ) : (
+              <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="成员提交后直接算完成，不经过你复核">
+                <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
+                免复核
+              </label>
+            )}
             <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId} title={disabled ? UNSUPPORTED_HINT : undefined}>
               <Play size={13} aria-hidden="true" />
               {busy ? "派活中…" : "派活"}
             </button>
+          </div>
+          {/* Below the button on purpose: the box grows when the (slow) answer lands, and must not move what you are about to click. */}
+          <div className="mt-2">
+            <RecommendBox
+              item={item}
+              selected={agentId}
+              disabled={disabled}
+              onPick={(id, byUser) => {
+                if (byUser) userPicked.current = true;
+                else if (userPicked.current || (item.owner && members.some((m) => m.id === item.owner))) return;
+                if (members.some((m) => m.id === id)) setAgentId(id);
+              }}
+            />
           </div>
           <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">成员在后台运行，进度和产物会写回这张卡；接入真实 CLI 时会消耗对应额度。</p>
         </>
@@ -389,19 +446,41 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
 function RunHistory({ item }: { item: BoardItem }) {
   const support = useSociety((s) => s.loopSupport);
   const runsInLedger = useSociety((s) => s.runs);
+  const recCount = useSociety((s) => s.autonomyLedger.recommendations[item.id]?.length ?? 0);
   // Refetch whenever a run on this card changes state in the ledger.
   const key = useMemo(
     () =>
       Object.values(runsInLedger)
         .filter((r) => r.itemId === item.id)
         .map((r) => `${r.runId}:${r.state}`)
-        .join(",") + `|${item.status}:${item.ownerState}`,
-    // The card moving on (a submit, before the run itself ends) also changes what the rows say.
-    [runsInLedger, item.id, item.status, item.ownerState],
+        .join(",") + `|${item.status}:${item.ownerState}|${recCount}`,
+    // The card moving on (a submit, before the run itself ends) also changes what the rows say; a new
+    // recommendation may have left a `recommend` run, which files no run events of its own.
+    [runsInLedger, item.id, item.status, item.ownerState, recCount],
   );
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const reviews = useSociety((s) => s.autonomyLedger.reviews[item.id]);
+  const recommendations = useSociety((s) => s.autonomyLedger.recommendations[item.id]);
+  const offers = useSociety((s) => s.autonomyLedger.offers);
+  const reviewByRun = useMemo(() => new Map((reviews ?? []).filter((r) => r.runId).map((r) => [r.runId!, r])), [reviews]);
+  // Offers have no card of their own (one offer lists every claimable card), so they come from the ledger
+  // and sit between the runs by time. Recommendations are the secretary's calls, not member runs: they get
+  // their own line under the list (expandable to the brain's output when the kernel recorded a run, b69b87d+).
+  const rows = useMemo((): HistoryRow[] | null => {
+    if (!runs) return null;
+    const seen = new Set(runs.map((r) => r.runId));
+    const out: HistoryRow[] = runs.filter((run) => run.purpose !== "recommend").map((run) => ({ kind: "run", at: run.startedAt ?? "", run }));
+    for (const o of offers) {
+      if (!o.itemIds.includes(item.id)) continue;
+      if (o.runId && seen.has(o.runId)) continue;
+      out.push({ kind: "offer", at: o.at, agentId: o.agentId, runId: o.runId, count: o.itemIds.length });
+    }
+    return out.sort((a, b) => b.at.localeCompare(a.at));
+  }, [runs, offers, item.id]);
+  const lastRec = recommendations?.at(-1);
+  const recRun = useMemo(() => runs?.find((r) => r.purpose === "recommend"), [runs]);
 
   useEffect(() => {
     if (support === "no") return;
@@ -429,42 +508,126 @@ function RunHistory({ item }: { item: BoardItem }) {
       <h3 className="mt-1 mb-1 text-[12.5px] font-medium text-ink-2">运行记录</h3>
       {error ? (
         <p className="text-[12.5px] text-danger">{error}</p>
-      ) : runs === null ? (
+      ) : rows === null ? (
         <p className="text-[12.5px] text-ink-3">读取中…</p>
-      ) : runs.length === 0 ? (
+      ) : rows.length === 0 ? (
         <p className="text-[12.5px] text-ink-3">还没有派过活。</p>
       ) : (
         <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label="运行记录">
-          {runs.map((run) => {
-            const expanded = open === run.runId;
-            const state =
-              run.state === "running" && run.submitted ? { text: "已提交 · 收尾中", tone: "write" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
-            const usage = usageTag(run.usage);
+          {rows.map((row) => {
+            const runId = row.kind === "run" ? row.run.runId : row.runId;
+            const expanded = runId !== null && open === runId;
+            const purpose: RunPurpose = row.kind === "run" ? (row.run.purpose ?? "task") : "swarm_offer";
+            const agentId = row.kind === "run" ? row.run.agentId : row.agentId;
+            const run = row.kind === "run" ? row.run : null;
+            const state = !run ? null : run.state === "running" && run.submitted ? { text: "已提交 · 收尾中", tone: "write" as const } : purpose !== "task" && run.state === "finished" ? { text: "已结束", tone: "neutral" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
+            const usage = run ? usageTag(run.usage) : null;
+            const peer = runId ? reviewByRun.get(runId) : undefined;
+            const summary = row.kind === "offer" ? `收到邀请：黑板上有 ${row.count} 张可自领的卡（含这张）` : (run?.summary ?? "");
             return (
-              <li key={run.runId}>
+              <li key={runId ?? `offer:${row.at}:${agentId}`} data-purpose={purpose}>
                 <button
                   type="button"
-                  aria-expanded={expanded}
-                  onClick={() => setOpen(expanded ? null : run.runId)}
-                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12.5px] hover:bg-ink/[0.03]"
+                  aria-expanded={runId ? expanded : undefined}
+                  disabled={!runId}
+                  onClick={() => runId && setOpen(expanded ? null : runId)}
+                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-[12.5px] enabled:hover:bg-ink/[0.03] disabled:cursor-default"
                 >
-                  {expanded ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" />}
-                  <span className="shrink-0 font-medium">{actorName(run.agentId)}</span>
-                  <Chip tone={state.tone}>{state.text}</Chip>
-                  <span className="min-w-0 flex-1 truncate text-ink-3">{run.summary ?? ""}</span>
-                  {usage && (
+                  {!runId ? <span className="w-[13px] shrink-0" aria-hidden="true" /> : expanded ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" />}
+                  <PurposeChip purpose={purpose} />
+                  <span className="shrink-0 font-medium">{actorName(agentId)}</span>
+                  {state && <Chip tone={state.tone}>{state.text}</Chip>}
+                  <span className="min-w-0 flex-1 truncate text-ink-3">{summary}</span>
+                  {usage && run && (
                     <span className="shrink-0 font-mono text-[11px] text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={`用量 ${usage}`}>
                       {usage}
                     </span>
                   )}
-                  <span className="shrink-0 text-[11px] text-ink-3">{run.startedAt ? relativeTime(run.startedAt) : ""}</span>
+                  <span className="shrink-0 text-[11px] text-ink-3">{row.at ? relativeTime(row.at) : ""}</span>
                 </button>
-                {expanded && <RunDetailView runId={run.runId} state={run.state} />}
+                {peer && <PeerVerdict review={peer} />}
+                {expanded && runId && <RunDetailView runId={runId} state={run?.state ?? "finished"} />}
               </li>
             );
           })}
         </ol>
       )}
+      {lastRec && (
+        <ul className="mt-1.5 overflow-hidden rounded-[8px] border border-dashed border-line" aria-label="推荐记录">
+          <li data-purpose="recommend">
+            <button
+              type="button"
+              disabled={!recRun}
+              aria-expanded={recRun ? open === recRun.runId : undefined}
+              onClick={() => recRun && setOpen(open === recRun.runId ? null : recRun.runId)}
+              className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] enabled:hover:bg-ink/[0.03] disabled:cursor-default"
+              title={recRun ? "展开看秘书大脑的原始回答" : lastRec.fallbackReason}
+            >
+              {recRun ? open === recRun.runId ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <span className="w-[13px] shrink-0" aria-hidden="true" />}
+              <PurposeChip purpose="recommend" />
+              <span className="min-w-0 flex-1 truncate text-ink-3">
+                {lastRec.source === "llm" ? `秘书大脑${lastRec.brainAgentId ? `（${actorName(lastRec.brainAgentId)}）` : ""}` : "规则打分"}：{lastRec.candidates.slice(0, 3).map((c) => `${actorName(c.agentId)} ${c.score.toFixed(2)}`).join("、") || "没有候选"}
+                {(recommendations?.length ?? 0) > 1 ? `（共 ${recommendations!.length} 次）` : ""}
+              </span>
+              {recRun && usageTag(recRun.usage) && <span className="shrink-0 font-mono text-[11px] text-ink-3">{usageTag(recRun.usage)}</span>}
+              <span className="shrink-0 text-[11px] text-ink-3">{relativeTime(lastRec.at)}</span>
+            </button>
+            {recRun && open === recRun.runId && <RunDetailView runId={recRun.runId} state={recRun.state} />}
+          </li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
+type HistoryRow = { kind: "run"; at: string; run: RunSummary } | { kind: "offer"; at: string; agentId: string; runId: string | null; count: number };
+
+const PURPOSE_TONE: Record<RunPurpose, ChipTone> = { task: "neutral", review: "attention", swarm_offer: "intent", recommend: "intent" };
+
+function PurposeChip({ purpose }: { purpose: RunPurpose }) {
+  return (
+    <span className="shrink-0" aria-label={`用途：${PURPOSE_LABEL[purpose]}`}>
+      <Chip tone={PURPOSE_TONE[purpose]}>{PURPOSE_LABEL[purpose]}</Chip>
+    </span>
+  );
+}
+
+/** Under a review run: who reviewed, what they said, and which send-back this was. */
+function PeerVerdict({ review }: { review: PeerReview }) {
+  const items = useSociety((s) => s.items);
+  // The kernel escalates without an `item.reviewed` (a second send-back, or the reviewer's "escalate"):
+  // the divergence it opens is the verdict.
+  const escalation = review.verdict
+    ? undefined
+    : [...items.values()].find((d) => d.zone === "divergences" && d.payload.reason === "peer_review_escalated" && d.payload.reviewerId === review.reviewerId && d.createdAt >= review.requestedAt);
+  if (escalation) {
+    // A threshold escalation's summary is the kernel's sentence around the latest comment; show just the comment.
+    const latest = /最新意见：(.*)）/.exec(escalation.summary)?.[1];
+    const threshold = latest !== undefined;
+    const n = threshold && typeof escalation.payload.rejectionCount === "number" ? escalation.payload.rejectionCount : null;
+    const note = threshold ? (latest === "无补充说明" ? "" : latest) : escalation.summary;
+    return (
+      <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="复核结论">
+        <span className="font-medium">{actorName(review.reviewerId)} 复核：</span>
+        <span className="text-attention">{n ? `打回（第 ${n} 次），升级成分歧` : "拿不准，升级成分歧"}</span>
+        {note && <span className="text-ink-2"> · {note}</span>}
+      </div>
+    );
+  }
+  if (!review.verdict) {
+    return <p className="px-2.5 pb-1.5 pl-[33px] text-[12px] text-ink-3">{actorName(review.reviewerId)} 复核{review.authorId ? ` ${actorName(review.authorId)} 的提交` : ""}，还没给结论。</p>;
+  }
+  return (
+    <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="复核结论">
+      <span className="font-medium">{review.overriddenBy ? `${actorName(review.overriddenBy)}代复核` : `${actorName(review.reviewerId)} 复核`}：</span>
+      {review.verdict === "approve" ? (
+        <span className="text-decision">通过</span>
+      ) : (
+        <span className="text-attention">
+          打回{review.rejectionCount ? `（第 ${review.rejectionCount} 次）` : ""}
+        </span>
+      )}
+      {review.comment && <span className="text-ink-2"> · {review.comment}</span>}
     </div>
   );
 }
