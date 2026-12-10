@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { AgentDescriptor, AutonomyConfig, BoardItem, BudgetSnapshot, LedgerEvent, SecretaryBriefing, WorktreeConfig } from "@keel/shared";
 import { ApiError, api } from "../lib/api";
 import { EMPTY_AUTONOMY, foldAutonomy, type AutonomyLedger } from "../lib/autonomy";
-import { LEDGER_KINDS } from "../lib/labels";
+import { LEDGER_KINDS, setKnownAgents } from "../lib/labels";
 import { LOOP_EVENT_KINDS } from "../lib/loop-types";
 import { openStream, type StreamLike } from "../lib/transport";
 import { applyKeelEvents, type KeelBoard } from "../keel/source";
@@ -47,6 +47,11 @@ const EVENT_WINDOW = 400;
 /** Run lifecycle events move cards (claim, reviewing, back to claimed) and member queues. */
 const RUN_KINDS = new Set<string>(["run.queued", "run.started", "run.finished", "run.cancelled"]);
 /** What moves the budget (or says it ran out). */
+/** `?autonomyPoll=ms` lets the e2e run see another tab's change without waiting the full interval. */
+const AUTONOMY_POLL_MS = (() => {
+  const raw = typeof window === "undefined" ? null : Number(new URLSearchParams(window.location.search).get("autonomyPoll"));
+  return raw && raw >= 200 ? raw : 15_000;
+})();
 const BUDGET_KINDS = new Set<string>(["run.queued", "run.finished", "run.cancelled", "budget.exhausted"]);
 const BOARD_KINDS = new Set<string>([
   ...RUN_KINDS,
@@ -116,7 +121,12 @@ export class SocietyStore {
   };
   private listeners = new Set<Listener>();
   private budgetTimer: ReturnType<typeof setTimeout> | null = null;
-  private budgetPoll: ReturnType<typeof setInterval> | null = null;
+  private autonomyPoll: ReturnType<typeof setInterval> | null = null;
+  private autonomyChannel: BroadcastChannel | null = null;
+  private lastAutonomyRead = 0;
+  private readonly onPageBack = () => {
+    if (document.visibilityState === "visible" && Date.now() - this.lastAutonomyRead > 2000) void this.refreshAutonomy();
+  };
   private fxListeners = new Set<FxListener>();
   private source: StreamLike | null = null;
   private agentsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -143,6 +153,7 @@ export class SocietyStore {
   }
 
   private set(patch: Partial<SocietyState>): void {
+    if (patch.agents) setKnownAgents(patch.agents);
     this.state = { ...this.state, ...patch };
     for (const listener of this.listeners) listener();
   }
@@ -150,6 +161,7 @@ export class SocietyStore {
   start(): void {
     this.stopped = false;
     this.connect();
+    this.watchAutonomy();
   }
 
   stop(): void {
@@ -159,8 +171,14 @@ export class SocietyStore {
     for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.agentsTimer, this.budgetTimer]) {
       if (timer) clearTimeout(timer);
     }
-    if (this.budgetPoll) clearInterval(this.budgetPoll);
-    this.budgetPoll = null;
+    if (this.autonomyPoll) clearInterval(this.autonomyPoll);
+    this.autonomyPoll = null;
+    this.autonomyChannel?.close();
+    this.autonomyChannel = null;
+    if (typeof window !== "undefined") {
+      window.removeEventListener("focus", this.onPageBack);
+      document.removeEventListener("visibilitychange", this.onPageBack);
+    }
   }
 
   private connect(): void {
@@ -382,22 +400,57 @@ export class SocietyStore {
 
   /** Read the M6a switches and the budget; a 404 greys out the autonomy controls. */
   async refreshAutonomy(): Promise<void> {
+    this.lastAutonomyRead = Date.now();
     try {
       const [config, budget] = await Promise.all([api.autonomyConfig(), api.budget()]);
-      this.set({ autonomy: config.autonomy, worktreeConfig: config.worktree ?? null, budget, autonomySupport: "yes" });
-      this.ensureBudgetPoll();
+      const next = { autonomy: config.autonomy, worktreeConfig: config.worktree ?? null, budget, autonomySupport: "yes" as const };
+      const s = this.state;
+      // Polled: skip the re-render when nothing moved.
+      if (s.autonomySupport === "yes" && JSON.stringify([s.autonomy, s.worktreeConfig, s.budget]) === JSON.stringify([next.autonomy, next.worktreeConfig, next.budget])) return;
+      this.set(next);
     } catch (err) {
       if (err instanceof ApiError && err.unsupported) this.set({ autonomySupport: "no" });
     }
   }
 
+  /**
+   * The kernel changes autonomy settings and budget limits without a ledger event, so another tab (or
+   * the CLI) can change them under us. Tabs of this browser tell each other on save; for the rest,
+   * re-read when the page comes back to the front and every 15 s while it is visible. Wall time keeps
+   * running with nothing in the ledger either, so this poll also keeps the time budget current.
+   */
+  private watchAutonomy(): void {
+    if (typeof window === "undefined" || this.autonomyPoll) return;
+    window.addEventListener("focus", this.onPageBack);
+    document.addEventListener("visibilitychange", this.onPageBack);
+    this.autonomyPoll = setInterval(() => {
+      if (this.bootstrapped && this.state.autonomySupport !== "no" && document.visibilityState === "visible") void this.refreshAutonomy();
+    }, AUTONOMY_POLL_MS);
+    if (typeof BroadcastChannel !== "undefined") {
+      this.autonomyChannel = new BroadcastChannel("keel-autonomy");
+      this.autonomyChannel.onmessage = () => {
+        if (this.bootstrapped) void this.refreshAutonomy();
+      };
+    }
+  }
+
+  /** Saved here; the other tabs of this browser re-read. */
+  private announceAutonomy(): void {
+    try {
+      this.autonomyChannel?.postMessage("changed");
+    } catch {
+      /* closed channel: polling still catches up */
+    }
+  }
+
   setAutonomy(config: { autonomy: AutonomyConfig; worktree?: WorktreeConfig }): void {
     this.set({ autonomy: config.autonomy, worktreeConfig: config.worktree ?? this.state.worktreeConfig });
+    this.announceAutonomy();
   }
 
   setBudget(budget: BudgetSnapshot): void {
     this.set({ budget });
-    this.ensureBudgetPoll();
+    this.announceAutonomy();
   }
 
   markAutonomyUnsupported(): void {
@@ -414,16 +467,6 @@ export class SocietyStore {
         /* keep the last snapshot */
       }
     }, 200);
-  }
-
-  /** Wall time keeps running with nothing in the ledger; re-read every half minute while a time limit is set. */
-  private ensureBudgetPoll(): void {
-    const wants = typeof this.state.budget?.limits.maxWallMs === "number";
-    if (wants && !this.budgetPoll) this.budgetPoll = setInterval(() => this.scheduleBudget(), 30_000);
-    if (!wants && this.budgetPoll) {
-      clearInterval(this.budgetPoll);
-      this.budgetPoll = null;
-    }
   }
 
   /** An action came back 404: the kernel predates the loop, so stop offering it. */

@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Eye, GitFork, ListChecks, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
+import { briefingText, budgetReasonText } from "../lib/autonomy";
 import { toast } from "sonner";
 import type { SecretaryBriefing } from "@keel/shared";
 import { api } from "../lib/api";
@@ -13,6 +14,7 @@ const KIND = {
   "task.blocked": { icon: AlertTriangle, tone: "text-danger", label: "受阻" },
   "highlight.flagged": { icon: Sparkles, tone: "text-attention", label: "发现" },
 } as const;
+const BUDGET_KIND = { icon: Gauge, tone: "text-danger", label: "预算" } as const;
 
 /** Loop work waiting on you; not secretary briefings, but she points at them all the same. */
 const INBOX = {
@@ -173,7 +175,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             );
           })}
           {shown.map((briefing) => {
-            const meta = KIND[briefing.triggerKind];
+            // The kernel files "budget exhausted" as a highlight with no card and an English summary.
+            const isBudget = budgetReasonText(briefing.summary) !== null;
+            const meta = isBudget ? BUDGET_KIND : KIND[briefing.triggerKind];
             const Icon = meta.icon;
             const isDivergence = briefing.triggerKind === "divergence.opened";
             const exists = items.has(briefing.refItemId);
@@ -185,9 +189,18 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                   <span className="ml-auto text-ink-3">{relativeTime(briefing.createdAt)}</span>
                 </div>
                 <div className="mt-0.5 text-[13.5px] leading-snug font-medium">{briefing.headline.replace(/^[^：]+：/, "")}</div>
-                <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-ink-2">{briefing.summary}</p>
+                <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-ink-2">{briefingText(briefing.summary)}</p>
                 <div className="mt-2 flex gap-1.5">
-                  {isDivergence ? (
+                  {isBudget ? (
+                    <>
+                      <button type="button" className="btn h-7 min-h-0" onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}>
+                        调预算
+                      </button>
+                      <button type="button" className="btn btn-ghost h-7 min-h-0 text-ink-2" disabled={acking === briefing.id} onClick={() => void acknowledge(briefing)}>
+                        {acking === briefing.id ? "标记中…" : "知道了"}
+                      </button>
+                    </>
+                  ) : isDivergence ? (
                     <button
                       type="button"
                       className="btn btn-primary h-7 min-h-0"

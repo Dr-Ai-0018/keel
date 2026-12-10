@@ -98,6 +98,24 @@ export function budgetHeadline(snap: BudgetSnapshot): BudgetLine & { unlimited: 
   return { ...lines[0]!, unlimited: true };
 }
 
+/**
+ * The kernel's reason on its own, in Chinese: "Run count budget exhausted (1 / 1)" → "运行次数已用 1 次，上限 1 次".
+ * Null when it is not one of the kernel's four sentences (see packages/kernel/src/services/budget.ts).
+ */
+export function budgetReasonText(reason: string | null | undefined): string | null {
+  const m = /^(Token|Cost|Run count|Wall time) budget exhausted \(\$?([\d.]+)(?:ms)? \/ \$?([\d.]+)(?:ms)?\)/i.exec((reason ?? "").trim());
+  if (!m) return null;
+  const key: BudgetDim = /^token/i.test(m[1]!) ? "tokens" : /^cost/i.test(m[1]!) ? "cost" : /^run/i.test(m[1]!) ? "runs" : "wall";
+  const dim = BUDGET_DIMS.find((d) => d.key === key)!;
+  return `${dim.label}已用 ${dim.fmt(Number(m[2]))}，上限 ${dim.fmt(Number(m[3]))}`;
+}
+
+/** A briefing's summary, with the budget sentence the kernel writes in English said in Chinese. */
+export function briefingText(summary: string): string {
+  const said = budgetReasonText(summary);
+  return said ? `预算已用完：${said}。要继续就到顶栏「自治与预算」里放宽上限或重新计数。` : summary;
+}
+
 /** The kernel's reason is English ("Run count budget exhausted (3 / 3)"); say which limit, in Chinese. */
 export function exhaustedText(snap: Pick<BudgetSnapshot, "exhaustedReason" | "limits" | "used">): string {
   const reason = snap.exhaustedReason ?? "";

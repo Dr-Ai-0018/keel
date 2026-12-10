@@ -9,6 +9,7 @@ import { ZONE_ICON } from "../canvas/nodes/parts";
 import { ItemLoopPanel } from "../loop/ItemLoopPanel";
 import { awaitingReview } from "../lib/loop-types";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
+import { briefingText } from "../lib/autonomy";
 import { useLatestRuns } from "../loop/hooks";
 import { peerReviewing } from "../loop/status";
 import { Field, Sheet } from "../ui/Sheet";
@@ -58,7 +59,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       footer={
         briefing ? (
           <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 text-[12.5px] text-attention">秘书：{briefing.summary}</p>
+            <p className="min-w-0 flex-1 text-[12.5px] text-attention">秘书：{briefingText(briefing.summary)}</p>
             {briefing.triggerKind === "divergence.opened" ? (
               <button type="button" className="btn btn-primary" onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}>
                 去拍板

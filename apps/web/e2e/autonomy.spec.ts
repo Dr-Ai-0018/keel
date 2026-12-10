@@ -210,11 +210,101 @@ test("budget: limits from the settings, the top bar turns red when spent, assign
   await expect(toast).not.toContainText("409");
   await expect(runRows(drawer)).toHaveCount(0);
 
+  // The secretary says it in the same Chinese as the top bar (the kernel's summary is English) and leads to the settings.
+  await drawer.getByRole("button", { name: "关闭", exact: true }).first().click();
+  await expect(drawer).toBeHidden();
+  const dock = page.getByRole("complementary", { name: "天晴小秘书" });
+  await expect(dock).toContainText("预算已用完：运行次数已用 1 次，上限 1 次");
+  await expect(dock).not.toContainText(/budget exhausted/i);
+  await dock.getByRole("button", { name: "调预算" }).click();
+
   // Raising the limit lifts it.
-  const again = await openSettings(page);
+  const again = page.getByRole("dialog", { name: "自治与预算" });
+  await expect(again).toBeVisible();
   await again.getByLabel(/运行次数/).fill("");
   await saveSettings(page, again);
   await expect(pill).toContainText("不限");
+});
+
+/** Change settings on the kernel behind this page's back, as another tab or the CLI would. */
+async function changeElsewhere(page: Page, change: { autonomy?: Record<string, unknown>; budget?: Record<string, unknown> }) {
+  await page.evaluate((c) => (globalThis as unknown as { __keelMock: { changeElsewhere(c: unknown): void } }).__keelMock.changeElsewhere(c), change);
+}
+
+test("settings changed elsewhere: coming back to the tab re-reads them, and a save in one tab tells the others", async ({ context, page }) => {
+  await open(page);
+  const pill = page.getByRole("banner").getByRole("button", { name: /打开自治与预算/ });
+  await expect(pill).toContainText("不限");
+
+  // The kernel sends no event for these; the page re-reads when it comes back to the front.
+  await changeElsewhere(page, { autonomy: { enabled: true }, budget: { maxRuns: 5 } });
+  await page.waitForTimeout(2100); // past the re-read throttle
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(pill).toContainText("运行次数 0 次 / 5 次", { timeout: 3000 });
+  await expect(page.getByRole("banner").getByRole("button", { name: /自治已开/ })).toBeVisible();
+
+  // Two tabs: saving in one makes the other re-read at once (well before its 15 s poll).
+  const other = await context.newPage();
+  await open(other);
+  const otherPill = other.getByRole("banner").getByRole("button", { name: /打开自治与预算/ });
+  await expect(otherPill).toContainText("不限");
+  await changeElsewhere(other, { budget: { maxRuns: 0 } }); // what the shared kernel will say on re-read
+  const sheet = await openSettings(page);
+  await sheet.getByLabel(/运行次数/).fill("5");
+  await saveSettings(page, sheet);
+  await expect(otherPill).toContainText("预算已用完", { timeout: 3000 });
+  await other.close();
+});
+
+test("settings changed elsewhere: the poll keeps the top bar and an open settings sheet current", async ({ page }) => {
+  await open(page, `${MOCK}&autonomyPoll=400`);
+  const pill = page.getByRole("banner").getByRole("button", { name: /打开自治与预算/ });
+  await changeElsewhere(page, { autonomy: { enabled: true }, budget: { maxRuns: 0 } });
+  await expect(pill).toContainText("预算已用完", { timeout: 3000 });
+
+  const sheet = await openSettings(page);
+  await expect(sheet.getByLabel(/开启自治/)).toBeChecked();
+  await expect(sheet.getByRole("alert")).toContainText("预算已用完");
+  // The other tab turns autonomy off and clears the run limit: this sheet follows, nothing stale.
+  await changeElsewhere(page, { autonomy: { enabled: false }, budget: { maxRuns: null } });
+  await expect(sheet.getByLabel(/开启自治/)).not.toBeChecked({ timeout: 3000 });
+  await expect(sheet.getByRole("alert")).toHaveCount(0);
+  await expect(sheet.getByLabel(/运行次数/)).toHaveValue("");
+  await sheet.getByRole("button", { name: "关闭", exact: true }).first().click();
+  await expect(pill).toContainText("不限");
+  await expect(page.getByRole("banner").getByRole("button", { name: /自治已开/ })).toHaveCount(0);
+});
+
+test("a member we have no short name for shows its registered name everywhere, never its id", async ({ page }) => {
+  await open(page, "/?loop=mock&tick=300&reviewer=1");
+  const title = `复核清单 ${Date.now()}`;
+  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
+  const create = page.getByRole("dialog", { name: "建一张卡" });
+  await create.getByLabel("标题").fill(title);
+  await create.getByLabel("复核方式").selectOption({ label: "成员互审" });
+  await create.getByLabel("复核人（可选）").selectOption({ label: "复核员" });
+  await create.getByRole("button", { name: "建卡", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: title });
+
+  // Recommendation and the autonomy summary.
+  const rec = drawer.getByRole("group", { name: "秘书推荐" });
+  await expect(rec.getByRole("list", { name: "推荐候选" }).getByRole("listitem").first()).toContainText("复核员");
+  await expect(rec).not.toContainText("mock-reviewer");
+  await expect(drawer.getByRole("group", { name: "自治设置" })).toContainText("成员互审（复核员）");
+
+  // Peer review by it: the live line, the verdict and the run row.
+  const form = drawer.getByRole("form", { name: "点名派活" });
+  await form.getByLabel("派给").selectOption("claude-member");
+  await form.getByRole("button", { name: "派活" }).click();
+  const reviews = drawer.getByRole("list", { name: "运行记录" }).locator(':scope > li[data-purpose="review"]');
+  await expect(reviews.first().getByLabel("复核结论")).toContainText("复核员 复核：通过", { timeout: 15_000 });
+  await expect(reviews.first()).not.toContainText("mock-reviewer");
+
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "龙骨账本" }).click();
+  const ledger = page.locator("#keel-ledger");
+  await expect(ledger).toContainText("秘书请复核员复核Claude交的");
+  await expect(ledger).not.toContainText("mock-reviewer");
 });
 
 test("worktree conflict: approving reports it in Chinese, the drawer lists the files and leads to the divergence", async ({ page }) => {

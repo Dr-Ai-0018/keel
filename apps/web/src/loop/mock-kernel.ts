@@ -187,6 +187,8 @@ export class MockKernel {
   ];
 
   constructor() {
+    // `&reviewer=1`: a member we have no short name for, like the real kernel's `mock-reviewer`; the web must show its registered name.
+    if (param("reviewer") === "1") this.agents.push({ id: "mock-reviewer", name: "复核员", adapter: "mock", role: "member", capabilities: ["复核"], status: "idle" });
     this.seed();
   }
 
@@ -348,6 +350,8 @@ export class MockKernel {
     if (!this.budgetNotified) {
       this.budgetNotified = true;
       this.append(SECRETARY, "budget.exhausted", { limits: snap.limits, used: snap.used, reason: snap.exhaustedReason }, null);
+      // The kernel's secretary files it as a highlight with no card and the English reason as the summary.
+      this.brief("highlight.flagged", "", "项目预算已耗尽，已暂停派发新运行", snap.exhaustedReason ?? "达到预算上限，如需继续请调整预算设置。");
     }
     throw new HttpError(409, snap.exhaustedReason ?? "Budget exhausted", "BUDGET_EXHAUSTED");
   }
@@ -882,7 +886,7 @@ export class MockKernel {
   /** The brain's opinion, made up but stable: tests go to Codex, docs to DeepSeek, the rest to Claude. */
   private scoreByBrain(item: BoardItem): RecommendCandidate[] {
     const text = `${item.title} ${item.summary}`;
-    const lead = /测试|test/i.test(text) ? "codex-member" : /文档|README|说明/.test(text) ? "dsh-member" : "claude-member";
+    const lead = /复核/.test(text) && this.agents.some((a) => a.id === "mock-reviewer") ? "mock-reviewer" : /测试|test/i.test(text) ? "codex-member" : /文档|README|说明/.test(text) ? "dsh-member" : "claude-member";
     const why: Record<string, string> = {
       "claude-member": "擅长前端和改界面，最近两次都一次过复核",
       "codex-member": "写测试最稳，跑得快，返工少",
@@ -1077,6 +1081,15 @@ export class MockKernel {
     this.append(String(body.actor ?? HUMAN), "owner.released", { previousOwner: item.owner, nextState }, itemId);
     this.scheduleSwarm();
     return { status: 200, body: { item: this.items.get(itemId) } };
+  }
+
+  /**
+   * Change settings the way another tab or the CLI would: straight on the kernel, no event, nothing
+   * told to this page (the real kernel's PATCH routes emit nothing either). Used by e2e via `__keelMock`.
+   */
+  changeElsewhere(change: { autonomy?: Partial<AutonomyConfig>; budget?: Partial<BudgetLimits> & { reset?: boolean } }): void {
+    if (change.autonomy) this.patchAutonomy({ autonomy: change.autonomy });
+    if (change.budget) this.patchBudget(change.budget);
   }
 
   private patchAutonomy(body: Record<string, unknown>) {

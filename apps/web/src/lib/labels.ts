@@ -74,10 +74,18 @@ export function agentInitials(agent: Pick<AgentDescriptor, "id" | "name">): stri
   return INITIALS[agent.id] ?? agent.name.slice(0, 2);
 }
 
+/** The members the kernel last listed; the store keeps it current so `actorName(id)` needs no list. */
+let knownNames = new Map<string, string>();
+
+export function setKnownAgents(agents: Array<Pick<AgentDescriptor, "id" | "name">>): void {
+  knownNames = new Map(agents.filter((a) => a.name).map((a) => [a.id, a.name]));
+}
+
+/** A member's display name: our short name for the known CLIs, else the name the kernel registered, else the id. */
 export function actorName(actorId: string | null | undefined, agents?: AgentDescriptor[]): string {
   if (!actorId) return "未知";
   if (SHORT_NAMES[actorId]) return SHORT_NAMES[actorId]!;
-  return agents?.find((agent) => agent.id === actorId)?.name ?? actorId;
+  return agents?.find((agent) => agent.id === actorId)?.name ?? knownNames.get(actorId) ?? actorId;
 }
 
 export type ZoneKey = "intent" | "tasks" | "divergences" | "artifacts" | "ideas" | "proposals";
