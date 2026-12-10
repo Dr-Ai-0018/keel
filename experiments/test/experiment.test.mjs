@@ -3,6 +3,7 @@ import { access } from "node:fs/promises";
 import { test } from "node:test";
 import { readJson, sortTasks } from "../common.mjs";
 import { calculateMetrics, divisionIndex } from "../metrics.mjs";
+import { dispatchReadyTasks } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
 
 const task = (key, dependsOn = [], keel = { tag: "storage" }) =>
@@ -15,6 +16,34 @@ test("orders tasks by prerequisites and Dragon Spine parents", () => {
   assert.throws(() => sortTasks([task("report", ["unknown"])]), /unknown/);
   assert.throws(() => sortTasks([task("a", ["b"]), task("b", ["a"])]), /循环/);
   assert.throws(() => sortTasks([task("a"), task("a")]), /重复/);
+});
+
+test("a single C0 poll assigns to every idle member once and advances rotation", async () => {
+  const agentIds = ["a", "b", "c", "d"];
+  const calls = [];
+  const assign = async ({ key }, agentId, source) => calls.push([key, agentId, source]);
+  const cursor = await dispatchReadyTasks({ tasks: [task("one"), task("two"), task("three")],
+    agentIds, idle: new Set(["b", "c"]), cursor: 0, assign });
+  await dispatchReadyTasks({ tasks: [task("three")], agentIds, idle: new Set(agentIds), cursor, assign });
+  assert.deepEqual(calls, [
+    ["one", "b", "round-robin"], ["two", "c", "round-robin"], ["three", "d", "round-robin"],
+  ]);
+});
+
+test("C1 defers a card without an idle candidate and continues to the next card", async () => {
+  const calls = [];
+  const recommended = [];
+  await dispatchReadyTasks({ tasks: [task("wait"), task("next"), task("last")],
+    agentIds: ["a", "b", "c"], idle: new Set(["b", "c"]), cursor: 0,
+    recommend: async ({ key }) => {
+      recommended.push(key);
+      const ids = key === "wait" ? ["a"] : ["a", "c", "b"];
+      return { source: "llm", candidates: ids.map((agentId) => ({ agentId })) };
+    },
+    assign: async ({ key }, agentId, source) => calls.push([key, agentId, source]),
+  });
+  assert.deepEqual(recommended, ["wait", "next", "last"]);
+  assert.deepEqual(calls, [["next", "c", "llm"], ["last", "b", "llm"]]);
 });
 
 test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {

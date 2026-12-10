@@ -116,6 +116,19 @@ function divergenceMetrics(events, members) {
     rate: memberResolved.size ? ratio(resolved, opened.size) : null };
 }
 
+function peakTaskConcurrency(events) {
+  const running = new Set();
+  let peak = 0;
+  for (const { kind, payload } of events) {
+    if (kind === "run.started" && payload.purpose === "task") {
+      running.add(payload.runId);
+      peak = Math.max(peak, running.size);
+    }
+    if (kind === "run.finished" || kind === "run.cancelled") running.delete(payload.runId);
+  }
+  return peak;
+}
+
 export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance }) {
   const members = new Set(metadata.agentIds);
   const categories = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.payload?.keel?.tag]));
@@ -139,7 +152,8 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   const contested = events.filter((event) => event.kind === "claim.contested").length;
   const interventions = {
     assignments: actions.filter((action) => action.kind === "assign").length,
-    reviews: reviewEvents.filter((event) => (event.payload.by ?? event.actor) === human && !event.payload.auto).length,
+    reviews: reviewEvents.filter((event) => (event.payload.by ?? event.actor) === human && !event.payload.auto).length
+      + actions.filter(({ kind }) => kind === "review_conflict").length,
     decisions: events.filter((event) => event.kind === "sovereign.decided" && event.actor === human).length,
     budget: Number(metadata.outcome === "budget_exhausted" || events.some((event) => event.kind === "budget.exhausted")),
   };
@@ -154,6 +168,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
       events.filter((event) => event.kind === "secretary.recommended" && event.payload.source === source).length])),
     completedCards: resolved.size, completedSeedCards: seeded, seedCards: tasks.length,
     durationMs: Date.parse(metadata.finishedAt) - Date.parse(metadata.startedAt),
+    peakTaskConcurrency: peakTaskConcurrency(events),
     ...usageTotals(events, runs),
     reworkCount: reviewEvents.filter((event) => event.payload.verdict === "changes").length
       + events.filter((event) => event.kind === "item.amended" && event.payload.reason === "peer-review:rejection-threshold").length,
@@ -209,7 +224,7 @@ export function formatReport(results) {
     const { runs, tokens, costUsd } = m.coverage;
     const checks = m.acceptance.filter((entry) => entry.passed).length;
     report.push(`- ${label(m)} · 最终验收 ${checks}/${m.acceptance.length}。用户点名 ${assignments}、复核 ${reviews}、拍板 ${decisions}、预算提醒 ${budget} 次。Token 与费用覆盖分别为 ${tokens}/${runs}、${costUsd}/${runs} 次运行。`);
-    report.push(`- ${label(m)} · 自领邀请 ${m.offers} 次，互审运行 ${m.peerRuns} 次，秘书推荐 LLM ${m.recommendations.llm} 次、规则 ${m.recommendations.rule} 次。`);
+    report.push(`- ${label(m)} · 同时运行的任务峰值 ${m.peakTaskConcurrency}，自领邀请 ${m.offers} 次，互审运行 ${m.peerRuns} 次，秘书推荐 LLM ${m.recommendations.llm} 次、规则 ${m.recommendations.rule} 次。`);
     if (m.stall) {
       const { lastEvent, idleMs, activeRuns, claimable, pending, divergences = [] } = m.stall;
       report.push(`- ${label(m)} · 静默 ${(idleMs / 1000).toFixed(1)} 秒，最后事件 #${lastEvent?.seq ?? "—"} ${lastEvent?.kind ?? "—"}；活跃运行：${activeRuns.join("、") || "无"}；可领未领：${claimable.join("、") || "无"}；未完成：${Object.entries(pending).map(([key, state]) => `${key}=${state}`).join("、") || "无"}。`);

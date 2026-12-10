@@ -179,13 +179,13 @@ export async function readEvents(api, events) {
   }
 }
 
-function activeRunIds(events) {
-  const ids = new Set();
-  for (const { kind, payload } of events) {
-    if (kind === "run.started" || kind === "run.queued") ids.add(payload.runId);
-    if (kind === "run.finished" || kind === "run.cancelled") ids.delete(payload.runId);
+function activeRuns(events) {
+  const runs = new Map();
+  for (const { kind, actor, payload } of events) {
+    if (kind === "run.started" || kind === "run.queued") runs.set(payload.runId, actor);
+    if (kind === "run.finished" || kind === "run.cancelled") runs.delete(payload.runId);
   }
-  return ids;
+  return runs;
 }
 
 async function exportRuns(api, events) {
@@ -249,18 +249,52 @@ async function seed(api, tasks, options) {
   return Object.fromEntries(ids);
 }
 
+export async function dispatchReadyTasks({ tasks, agentIds, idle, cursor, recommend, assign }) {
+  for (const task of tasks) {
+    if (idle.size === 0) break;
+    let agentId;
+    let source = "round-robin";
+    if (recommend) {
+      const recommendation = await recommend(task);
+      const candidates = recommendation.candidates ?? [];
+      if (candidates.some((candidate) => !agentIds.includes(candidate.agentId))) {
+        throw new Error("秘书推荐包含本轮成员名单之外的人选");
+      }
+      agentId = candidates.find((candidate) => idle.has(candidate.agentId))?.agentId;
+      source = recommendation.source ?? "recommend";
+    } else {
+      for (let offset = 0; offset < agentIds.length; offset++) {
+        const index = (cursor + offset) % agentIds.length;
+        if (!idle.has(agentIds[index])) continue;
+        agentId = agentIds[index];
+        cursor = (index + 1) % agentIds.length;
+        break;
+      }
+    }
+    if (!agentId) continue;
+    await assign(task, agentId, source);
+    idle.delete(agentId);
+  }
+  return cursor;
+}
+
 async function supervise({ api, cwd, tasks, metadata, log, events, actions, deadline }) {
   const { condition, agentIds, itemIds, stallMs } = metadata;
   const swarm = condition === "C2" || condition === "C3";
   const assigned = new Set();
   const claimable = new Set();
+  const mergeConflicts = new Set();
+  let cursor = 0;
   let budgetReached = false;
   let lastEventAt = Date.now();
+  let lastSeq;
   for (;;) {
-    const previousSeq = events.at(-1)?.seq;
     await readEvents(api, events);
-    if (events.at(-1)?.seq !== previousSeq) lastEventAt = Date.now();
-    const active = activeRunIds(events);
+    if (events.at(-1)?.seq !== lastSeq) {
+      lastEventAt = Date.now();
+      lastSeq = events.at(-1)?.seq;
+    }
+    const active = activeRuns(events);
     const { items } = await api("GET", "/api/board");
     const byId = new Map(items.map((item) => [item.id, item]));
     const allResolved = tasks.every((task) => byId.get(itemIds[task.key])?.status === "resolved")
@@ -292,7 +326,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
       metadata.stall = {
         idleMs: Date.now() - lastEventAt,
         lastEvent: last ? { seq: last.seq, kind: last.kind } : null,
-        activeRuns: [...active],
+        activeRuns: [...active.keys()],
         claimable: claimableKeys,
         divergences: items.filter((item) => item.zone === "divergences" && item.status === "active")
           .map((item) => ({ id: item.id, reason: item.payload.reason ?? null,
@@ -323,49 +357,57 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
         });
         await log(`分歧 ${item.id} 已选第一个方案 ${first.id}`);
       }
-    } else if (active.size === 0) {
-      const pending = tasks.find((task) => byId.get(itemIds[task.key])?.ownerState === "reviewing");
-      if (pending) {
-        const id = itemIds[pending.key];
-        const result = await runAcceptance(pending, acceptanceWorkspace(cwd, events, id),
+    } else {
+      for (const task of pending) {
+        const id = itemIds[task.key];
+        if (byId.get(id)?.ownerState !== "reviewing" || mergeConflicts.has(id)) continue;
+        await readEvents(api, events);
+        const result = await runAcceptance(task, acceptanceWorkspace(cwd, events, id),
           Math.min(60_000, deadline - Date.now()));
         if (Date.now() >= deadline) return "timeout";
         const verdict = result.passed ? "approve" : "changes";
-        await api("POST", `${itemPath(id)}/review`, {
-          actor: human, verdict,
-          comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
-        });
-        await log(`复核 ${pending.key} → ${verdict}`);
-      } else {
-        const task = tasks.find((entry) => !assigned.has(entry.key) && ready(entry));
-        if (!task) {
-          await pause(pollMs);
-          continue;
-        }
-        const id = itemIds[task.key];
-        let agentId = agentIds[tasks.indexOf(task) % agentIds.length];
-        let source = "fixed";
-        if (condition === "C1") {
-          if (deadline - Date.now() < 2_000) return "timeout";
-          await api("PATCH", "/api/config/autonomy", {
-            secretaryBrainTimeoutMs: Math.min(60_000, deadline - Date.now() - 1500),
+        try {
+          const { item } = await api("POST", `${itemPath(id)}/review`, {
+            actor: human, verdict,
+            comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
           });
-          const recommendation = await api("GET", `${itemPath(id)}/recommend`, undefined,
-            Math.min(65_000, Math.max(1, deadline - Date.now())));
-          agentId = recommendation.candidates?.[0]?.agentId;
-          source = recommendation.source ?? "recommend";
-          if (recommendation.candidates?.some((candidate) => candidate.agentId === secretaryId)) {
-            throw new Error("秘书大脑不应是派活候选");
-          }
+          byId.set(id, item);
+          await log(`复核 ${task.key} → ${verdict}`);
+        } catch (error) {
+          if (error.code !== "WORKTREE_CONFLICT") throw error;
+          mergeConflicts.add(id);
+          actions.push({ kind: "review_conflict", itemId: id });
+          await log(`复核 ${task.key} → 合并冲突，保留副本待处理`);
         }
-        if (!agentIds.includes(agentId)) throw new Error("派活人选不在本轮成员名单中");
-        if (Date.now() >= deadline) return "timeout";
-        const assignedRun = await api("POST", `${itemPath(id)}/assign`, {
-          agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
+      }
+      await readEvents(api, events);
+      const busy = new Set(activeRuns(events).values());
+      const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
+      try {
+        cursor = await dispatchReadyTasks({
+          tasks: tasks.filter((task) => !assigned.has(task.key) && ready(task)), agentIds, idle, cursor,
+          recommend: condition === "C1" ? async (task) => {
+            if (deadline - Date.now() < 2_000) throw new DOMException("推荐时限已到", "TimeoutError");
+            await api("PATCH", "/api/config/autonomy", {
+              secretaryBrainTimeoutMs: Math.min(60_000, deadline - Date.now() - 1500),
+            });
+            return api("GET", `${itemPath(itemIds[task.key])}/recommend`, undefined,
+              Math.min(65_000, Math.max(1, deadline - Date.now())));
+          } : undefined,
+          assign: async (task, agentId, source) => {
+            if (Date.now() >= deadline) throw new DOMException("派活时限已到", "TimeoutError");
+            const id = itemIds[task.key];
+            const { runId } = await api("POST", `${itemPath(id)}/assign`, {
+              agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
+            });
+            assigned.add(task.key);
+            actions.push({ kind: "assign", itemId: id, agentId, runId, source });
+            await log(`派活 ${task.key} → ${agentId}`);
+          },
         });
-        assigned.add(task.key);
-        actions.push({ kind: "assign", itemId: id, agentId, runId: assignedRun.runId, source });
-        await log(`派活 ${task.key} → ${agentId}`);
+      } catch (error) {
+        if (error.name === "TimeoutError" && deadline - Date.now() < 2_000) return "timeout";
+        throw error;
       }
     }
     await pause(pollMs);
@@ -419,7 +461,7 @@ export async function runExperiment(options) {
       if (api) {
         await child.quiesce();
         await readEvents(api, events);
-        for (const runId of activeRunIds(events)) {
+        for (const runId of activeRuns(events).keys()) {
           try {
             await api("POST", `${runPath(runId)}/cancel`, { actor: "experiment-cleanup" });
           } catch (error) {
