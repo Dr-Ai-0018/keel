@@ -54,6 +54,8 @@ pnpm --filter @keel/web dev
 - **列表**：同一片共享背景的阅读顺序，是键盘与窄屏的替代路径；768px 以下默认进入列表。
 - **成员面板**：点击成员即可绕过秘书直接点名运行。
 
+龙骨结构由内核保存在 `keel_nodes` 中。客户端用 `GET /api/keel` 读取扁平的 `{ nodes }`，按 `itemId` 和黑板卡片关联。建卡仍接收 `payload.keel`。用 `PUT /api/items/:id/keel` 传入整份结构（如 `{"spineKind":"task","parentId":null,"lane":"main"}`），或用 `PATCH /api/items/:id` 的 `keel` 字段更新部分结构。用 `DELETE /api/items/:id/keel` 移除结构，卡片保留。结构变更随账本和 SSE 发出，供网页回放。
+
 验证：
 
 ```powershell

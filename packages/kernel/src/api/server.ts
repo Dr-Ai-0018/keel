@@ -99,7 +99,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
     if (method === "OPTIONS") {
       res.writeHead(204, {
         ...resolveCorsHeaders(req),
-        "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
+        "Access-Control-Allow-Methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type,Authorization",
       });
       res.end();
@@ -124,6 +124,11 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      if (method === "GET" && pathname === "/api/keel") {
+        sendJson(req, res, 200, { nodes: kernel.board.listKeelNodes() });
+        return;
+      }
+
       if (method === "POST" && pathname === "/api/intent") {
         requireHuman(tokenCtx, "update project intent");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
@@ -143,7 +148,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
             ? { ...(body.payload as Record<string, unknown>) }
             : {};
-        if (body.keel && typeof body.keel === "object" && !Array.isArray(body.keel) && !rawPayload.keel) {
+        if (Object.hasOwn(body, "keel") && !Object.hasOwn(rawPayload, "keel")) {
           rawPayload.keel = body.keel;
         }
         const item = kernel.board.createItem({
@@ -166,23 +171,9 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           throw new KernelError(`Agent run token can only modify its own slice (${tokenCtx.itemId ?? "none"}).`, 403);
         }
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
-        const existing = kernel.board.getItem(itemId);
-        if (!existing) {
-          throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
-        }
         let payloadPatch: Record<string, unknown> | undefined;
         if (body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)) {
           payloadPatch = { ...(body.payload as Record<string, unknown>) };
-        }
-        if (body.keel && typeof body.keel === "object" && !Array.isArray(body.keel)) {
-          const prevKeel =
-            existing.payload.keel && typeof existing.payload.keel === "object" && !Array.isArray(existing.payload.keel)
-              ? (existing.payload.keel as Record<string, unknown>)
-              : {};
-          payloadPatch = {
-            ...(payloadPatch ?? {}),
-            keel: { ...prevKeel, ...(body.keel as Record<string, unknown>) },
-          };
         }
         const item = kernel.board.amendItem({
           itemId,
@@ -196,9 +187,24 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
                 ? body.filePath
                 : undefined,
           payloadPatch,
+          keelPatch: body.keel,
           reason: typeof body.reason === "string" ? body.reason : "patch",
         });
         sendJson(req, res, 200, { item });
+        return;
+      }
+
+      const keelMatch = pathname.match(/^\/api\/items\/([^/]+)\/keel$/);
+      if ((method === "PUT" || method === "DELETE") && keelMatch) {
+        const itemId = decodeURIComponent(keelMatch[1] ?? "");
+        if (tokenCtx && tokenCtx.itemId !== itemId) {
+          throw new KernelError(`Agent run token can only modify its own slice (${tokenCtx.itemId ?? "none"}).`, 403);
+        }
+        const { actor = "human-owner", ...fields } = method === "PUT"
+          ? await readJsonBody(req, kernel.config.maxBodyBytes)
+          : {};
+        const node = kernel.board.setKeelNode(itemId, tokenCtx?.agentId ?? String(actor), method === "PUT" ? fields : null);
+        sendJson(req, res, 200, { node });
         return;
       }
 

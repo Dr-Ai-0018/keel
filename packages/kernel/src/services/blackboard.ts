@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { keelPayloadFromNode } from "@keel/shared";
 import type {
   ArtifactKind,
   BoardItem,
@@ -7,6 +8,8 @@ import type {
   DivergenceOption,
   DivergencePayload,
   ItemStatus,
+  KeelNodeChange,
+  KeelNodeMeta,
   LedgerEvent,
   LedgerEventKind,
   OwnerState,
@@ -14,6 +17,7 @@ import type {
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KernelEventBus } from "./event-bus.ts";
+import { KeelNodes, legacyKeelNodes } from "./keel-nodes.ts";
 
 const VALID_OWNER_STATES = new Set<OwnerState>(["idle", "editing", "waiting", "reviewing", "done"]);
 const VALID_ARTIFACT_KINDS = new Set<ArtifactKind>(["diff", "doc", "test", "note"]);
@@ -43,14 +47,6 @@ function isPrivilegedReleaser(actor: string): boolean {
   return actor === "human-owner" || actor === "human" || actor === "tianqing-secretary" || actor.endsWith("-secretary");
 }
 
-function getKeelMeta(item: BoardItem): Record<string, unknown> | null {
-  const raw = item.payload.keel;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
-    return null;
-  }
-  return raw as Record<string, unknown>;
-}
-
 export interface CreateItemInput {
   zone: BoardZone;
   kind: string;
@@ -59,6 +55,8 @@ export interface CreateItemInput {
   author: string;
   filePath?: string | null;
   payload?: Record<string, unknown>;
+  /** Internal callers can set structure directly; HTTP create still accepts payload.keel. */
+  keel?: unknown;
 }
 
 export interface AmendItemInput {
@@ -69,6 +67,7 @@ export interface AmendItemInput {
   status?: ItemStatus;
   filePath?: string | null;
   payloadPatch?: Record<string, unknown>;
+  keelPatch?: unknown;
   reason?: string;
 }
 
@@ -125,10 +124,32 @@ function rowToEvent(row: Record<string, unknown>): LedgerEvent {
 export class BlackboardService {
   private readonly db: DatabaseSync;
   private readonly bus: KernelEventBus;
+  private readonly keelNodes: KeelNodes;
+  private transactionEvents: LedgerEvent[] | null = null;
 
   constructor(db: DatabaseSync, bus: KernelEventBus) {
     this.db = db;
     this.bus = bus;
+    this.keelNodes = new KeelNodes(db);
+  }
+
+  /** Commit cards, structure and their ledger records before broadcasting any of them. */
+  private transaction<T>(write: () => T): T {
+    const events: LedgerEvent[] = [];
+    this.db.exec("BEGIN IMMEDIATE");
+    this.transactionEvents = events;
+    let result: T;
+    try {
+      result = write();
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    } finally {
+      this.transactionEvents = null;
+    }
+    for (const event of events) this.bus.publish(event);
+    return result;
   }
 
   appendEvent(
@@ -155,7 +176,8 @@ export class BlackboardService {
       refId,
       payload,
     };
-    this.bus.publish(event);
+    if (this.transactionEvents) this.transactionEvents.push(event);
+    else this.bus.publish(event);
     return event;
   }
 
@@ -188,9 +210,18 @@ export class BlackboardService {
   }
 
   createItem(input: CreateItemInput): BoardItem {
+    return this.transaction(() => this.insertItem(input));
+  }
+
+  private insertItem(input: CreateItemInput): BoardItem {
     const id = makeId("item");
     const ts = nowIso();
-    const payload = input.payload ?? {};
+    const payload = { ...input.payload };
+    const rawKeel = input.keel ?? payload.keel;
+    const node = rawKeel == null
+      ? (input.kind === "milestone" ? this.keelNodes.prepare({ id, kind: input.kind }, {}) : null)
+      : this.keelNodes.prepare({ id, kind: input.kind }, rawKeel);
+    if (node && payload.keel == null) payload.keel = keelPayloadFromNode(node);
     this.db
       .prepare(
         `INSERT INTO board_items
@@ -217,6 +248,7 @@ export class BlackboardService {
       { zone: item.zone, kind: item.kind, title: item.title, filePath: item.filePath },
       item.id,
     );
+    if (node) this.recordKeelChange(input.author, { itemId: id, before: null, after: node });
     return item;
   }
 
@@ -243,13 +275,34 @@ export class BlackboardService {
   }
 
   amendItem(input: AmendItemInput): BoardItem {
+    return this.transaction(() => this.updateItem(input));
+  }
+
+  private updateItem(input: AmendItemInput): BoardItem {
     const existing = this.getItem(input.itemId);
     if (!existing) {
       throw new KernelError(`Board item not found: ${input.itemId}`, 400, "ITEM_NOT_FOUND");
     }
-    const mergedPayload = input.payloadPatch
-      ? { ...existing.payload, ...input.payloadPatch }
+    const payloadPatch = input.payloadPatch ? { ...input.payloadPatch } : undefined;
+    let keelChange: KeelNodeChange | undefined;
+    if (input.keelPatch !== undefined || payloadPatch?.keel !== undefined) {
+      const raw = input.keelPatch !== undefined ? input.keelPatch : payloadPatch?.keel;
+      const before = this.getKeelNode(existing.id);
+      const after = raw === null
+        ? null
+        : this.keelNodes.prepare(existing, raw, input.keelPatch !== undefined ? before ?? undefined : undefined);
+      keelChange = { itemId: existing.id, before, after };
+    }
+    const changesPayload = keelChange && input.keelPatch !== undefined
+      ? {
+          ...payloadPatch,
+          keel: keelChange.after ? keelPayloadFromNode(keelChange.after, existing.payload.keel, input.keelPatch) : null,
+        }
+      : payloadPatch;
+    const mergedPayload = changesPayload
+      ? { ...existing.payload, ...changesPayload }
       : existing.payload;
+    if (keelChange?.after === null) delete mergedPayload.keel;
     const updatedAt = nowIso();
     this.db
       .prepare(
@@ -272,8 +325,8 @@ export class BlackboardService {
     if (input.summary !== undefined) changes.summary = input.summary;
     if (input.status !== undefined) changes.status = input.status;
     if (input.filePath !== undefined) changes.filePath = input.filePath;
-    if (input.payloadPatch && Object.keys(input.payloadPatch).length > 0) {
-      changes.payload = input.payloadPatch;
+    if (changesPayload && Object.keys(changesPayload).length > 0) {
+      changes.payload = changesPayload;
     }
 
     this.appendEvent(
@@ -282,7 +335,53 @@ export class BlackboardService {
       { reason: input.reason ?? "amend", changes },
       existing.id,
     );
+    if (keelChange) this.recordKeelChange(input.actor, keelChange);
     return this.getItem(existing.id)!;
+  }
+
+  getKeelNode(itemId: string): KeelNodeMeta | null {
+    return this.keelNodes.get(itemId);
+  }
+
+  listKeelNodes(): KeelNodeMeta[] {
+    return this.keelNodes.list();
+  }
+
+  setKeelNode(itemId: string, actor: string, raw: unknown): KeelNodeMeta | null {
+    return this.transaction(() => {
+      const item = this.getItem(itemId);
+      if (!item) throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+      const before = this.getKeelNode(itemId);
+      const after = raw === null ? null : this.keelNodes.prepare(item, raw);
+      const current = this.recordKeelChange(actor, { itemId, before, after });
+      const payload = { ...item.payload };
+      if (current) payload.keel = keelPayloadFromNode(current, raw);
+      else delete payload.keel;
+      this.db.prepare("UPDATE board_items SET payload = ? WHERE id = ?").run(JSON.stringify(payload), itemId);
+      return current;
+    });
+  }
+
+  private recordKeelChange(actor: string, change: KeelNodeChange): KeelNodeMeta | null {
+    const { itemId, before, after } = change;
+    if (before && after && Object.entries(after).every(([key, value]) =>
+      key === "updatedAt" || before[key as keyof KeelNodeMeta] === value)) return before;
+    if (after) this.keelNodes.write(after);
+    else if (before) this.keelNodes.remove(itemId);
+    else return null;
+    this.appendEvent(actor, after ? "keel.node.set" : "keel.node.removed", change, itemId);
+    return after;
+  }
+
+  migrateLegacyKeelNodes(): void {
+    this.transaction(() => {
+      const migration = "keel-payload-to-nodes";
+      if (this.db.prepare("SELECT 1 FROM schema_migrations WHERE name = ?").get(migration)) return;
+      for (const node of legacyKeelNodes(this.listItems())) {
+        this.recordKeelChange("keel-migration", { itemId: node.itemId, before: null, after: node, migrated: true });
+      }
+      this.db.prepare("INSERT INTO schema_migrations (name) VALUES (?)").run(migration);
+    });
   }
 
   supersedeItem(oldId: string, newId: string, actor: string, reason: string): BoardItem {
@@ -303,13 +402,12 @@ export class BlackboardService {
   hasActiveChildren(itemId: string): boolean {
     const row = this.db
       .prepare(
-        `SELECT id FROM board_items
-         WHERE zone = 'tasks'
-           AND status != 'archived' AND status != 'superseded'
-           AND (json_extract(payload, '$.keel.parent') = ? OR json_extract(payload, '$.keel.parentId') = ?)
+        `SELECT b.id FROM keel_nodes AS k JOIN board_items AS b ON b.id = k.item_id
+         WHERE k.parent_id = ? AND b.zone = 'tasks'
+           AND b.status != 'archived' AND b.status != 'superseded'
          LIMIT 1`,
       )
-      .get(itemId, itemId) as Record<string, unknown> | undefined;
+      .get(itemId);
     return Boolean(row);
   }
 
@@ -320,11 +418,7 @@ export class BlackboardService {
     if (item.status === "archived" || item.status === "superseded") {
       throw new KernelError(`Slice ${item.id} is ${item.status} and cannot be claimed.`, 409);
     }
-    const keel = getKeelMeta(item);
-    const isMilestone =
-      item.kind === "milestone" ||
-      keel?.kind === "milestone" ||
-      keel?.spineKind === "milestone";
+    const isMilestone = this.getKeelNode(item.id)?.spineKind === "milestone" || item.kind === "milestone";
     if (isMilestone) {
       throw new KernelError(`Milestone ${item.id} cannot be claimed directly; claim a leaf task instead.`, 409);
     }
@@ -661,6 +755,7 @@ export class BlackboardService {
       title,
       summary: body,
       author: actor,
+      keel: { parentId: parentItemId, spineKind: "task" },
       payload: {
         needsApproval: true,
         keel: { parent: parentItemId, kind: "task" },
@@ -701,25 +796,18 @@ export class BlackboardService {
   }
 
   getKeelContext(item: BoardItem): { parentTitle: string | null; siblingTitles: string[] } {
-    const keel = getKeelMeta(item);
-    const parentId =
-      typeof keel?.parent === "string"
-        ? keel.parent
-        : typeof keel?.parentId === "string"
-          ? keel.parentId
-          : null;
+    const parentId = this.getKeelNode(item.id)?.parentId;
     if (!parentId) {
       return { parentTitle: null, siblingTitles: [] };
     }
     const parent = this.getItem(parentId);
     const rows = this.db
       .prepare(
-        `SELECT title FROM board_items
-         WHERE id != ? AND status != 'archived' AND status != 'superseded'
-           AND (json_extract(payload, '$.keel.parent') = ? OR json_extract(payload, '$.keel.parentId') = ?)
-         ORDER BY created_at ASC LIMIT 20`,
+        `SELECT b.title FROM keel_nodes AS k JOIN board_items AS b ON b.id = k.item_id
+         WHERE k.parent_id = ? AND b.id != ? AND b.status != 'archived' AND b.status != 'superseded'
+         ORDER BY b.created_at ASC LIMIT 20`,
       )
-      .all(item.id, parentId, parentId) as Array<{ title: string }>;
+      .all(parentId, item.id) as Array<{ title: string }>;
     return {
       parentTitle: parent?.title ?? null,
       siblingTitles: rows.map((r) => String(r.title)),

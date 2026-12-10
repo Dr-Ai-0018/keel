@@ -32,6 +32,7 @@ export function createKernel(
   const db = openDatabase(config.dbPath);
   const bus = new KernelEventBus();
   const board = new BlackboardService(db, bus);
+  board.migrateLegacyKeelNodes();
   const secretary = new SecretaryService(db, board, bus);
   const runtime = new RuntimeService(
     db,

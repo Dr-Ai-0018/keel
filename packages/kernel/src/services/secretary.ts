@@ -11,6 +11,7 @@ import type {
 import { KernelError } from "../infrastructure/errors.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { KernelEventBus } from "./event-bus.ts";
+import { divergenceSource } from "./keel-nodes.ts";
 
 function rowToBriefing(row: Record<string, unknown>): SecretaryBriefing {
   return {
@@ -177,6 +178,11 @@ export class SecretaryService {
         title: input.experimentTitle ?? `主权验证实验：${existing.title}`,
         summary: input.note,
         author: actor,
+        keel: {
+          spineKind: "task",
+          lane: "experiment",
+          parentId: divergenceSource(existing, this.board.getKeelNode(existing.id)?.parentId ?? null, (id) => this.board.getItem(id)),
+        },
         payload: {
           sourceDivergenceId: existing.id,
           links: { derivedFrom: [existing.id] },

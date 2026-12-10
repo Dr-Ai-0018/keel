@@ -47,6 +47,25 @@ export function openDatabase(dbPath: string): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_board_zone_status ON board_items(zone, status);
     CREATE INDEX IF NOT EXISTS idx_board_owner ON board_items(owner);
 
+    CREATE TABLE IF NOT EXISTS keel_nodes (
+      item_id TEXT NOT NULL PRIMARY KEY REFERENCES board_items(id),
+      spine_kind TEXT NOT NULL CHECK (spine_kind IN ('milestone', 'task')),
+      parent_id TEXT REFERENCES board_items(id),
+      sort_order REAL,
+      lane TEXT NOT NULL CHECK (lane IN ('main', 'side', 'experiment')),
+      tag TEXT,
+      merge_into_id TEXT REFERENCES board_items(id),
+      branch_state TEXT CHECK (branch_state IN ('open', 'merged', 'abandoned')),
+      branch_name TEXT,
+      updated_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_keel_parent ON keel_nodes(parent_id);
+
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      name TEXT PRIMARY KEY
+    );
+
     CREATE TABLE IF NOT EXISTS briefings (
       id TEXT PRIMARY KEY,
       trigger_event_seq INTEGER NOT NULL,

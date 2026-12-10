@@ -20,14 +20,14 @@ test("readKeelPayload keeps valid hints and reports malformed ones", () => {
   });
 });
 
-test("payload.keel is stored and returned verbatim through /api/board, including after an amend", async () => {
+test("valid payload.keel is returned verbatim through /api/board, including after an unrelated amend", async () => {
   const kernel = createKernel({ dbPath: ":memory:" });
   const server = createHttpServer(kernel);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   const base = `http://127.0.0.1:${port}`;
   try {
-    const keel = { kind: "milestone", order: 5, tag: "M5", lane: "typo-is-kept" };
+    const keel = { kind: "milestone", order: 5, tag: "M5", lane: "main", extra: "preserved" };
     const res = await fetch(`${base}/api/board/items`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -50,20 +50,20 @@ test("demo seed draws a structured keel and the society only claims leaf slices"
   try {
     seedDemoBoard(kernel);
     const tasks = () => kernel.board.listItems({ zone: "tasks" });
-    const hintOf = (item: BoardItem) => readKeelPayload(item).keel;
-    const milestones = tasks().filter((item) => hintOf(item).kind === "milestone");
+    const hintOf = (item: BoardItem) => kernel.board.getKeelNode(item.id);
+    const milestones = tasks().filter((item) => hintOf(item)?.spineKind === "milestone");
     assert.equal(milestones.filter((m) => m.status === "resolved").length, 3);
     const open = milestones.filter((m) => m.status === "active");
     assert.equal(open.length, 1);
 
     const ids = new Set(tasks().map((item) => item.id));
     for (const item of tasks()) {
-      const parent = hintOf(item).parent;
+      const parent = hintOf(item)?.parentId;
       if (parent) assert.ok(ids.has(parent), `${item.title} points at a real parent`);
     }
-    const underCurrent = tasks().filter((item) => hintOf(item).parent === open[0]!.id);
-    assert.ok(underCurrent.some((item) => hintOf(item).lane === "side"), "one side quest under the current milestone");
-    const withSteps = underCurrent.filter((task) => tasks().some((other) => hintOf(other).parent === task.id));
+    const underCurrent = tasks().filter((item) => hintOf(item)?.parentId === open[0]!.id);
+    assert.ok(underCurrent.some((item) => hintOf(item)?.lane === "side"), "one side quest under the current milestone");
+    const withSteps = underCurrent.filter((task) => tasks().some((other) => hintOf(other)?.parentId === task.id));
     assert.equal(withSteps.length, 1);
 
     let seed = 11;
@@ -81,7 +81,7 @@ test("demo seed draws a structured keel and the society only claims leaf slices"
     for (const event of claimed) assert.ok(!structural.has(event.refId ?? ""), "milestones and parent tasks are never claimed");
 
     for (const item of tasks()) {
-      if (!ids.has(item.id) && item.kind === "task") assert.equal(hintOf(item).parent, open[0]!.id, `${item.title} joins the current milestone`);
+      if (!ids.has(item.id) && item.kind === "task") assert.equal(hintOf(item)?.parentId, open[0]!.id, `${item.title} joins the current milestone`);
     }
   } finally {
     kernel.close();

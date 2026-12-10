@@ -16,6 +16,8 @@ export type LedgerEventKind =
   | "item.created"
   | "item.amended"
   | "item.superseded"
+  | "keel.node.set"
+  | "keel.node.removed"
   | "owner.claimed"
   | "owner.released"
   | "divergence.opened"
@@ -151,9 +153,7 @@ export function readItemLinks(item: Pick<BoardItem, "payload">): BoardItemLinks 
 }
 
 /**
- * Optional keel-structure convention stored inside `BoardItem.payload.keel`.
- * The kernel stores and returns it verbatim; the keel view reads it to place a card
- * on the main checklist (see docs/plans/keel-view-contract.md, option A).
+ * Compatibility input and old-kernel view of keel structure inside `BoardItem.payload.keel`.
  */
 export type KeelKindHint = "milestone" | "task";
 export type KeelLaneHint = "main" | "side" | "experiment";
@@ -183,6 +183,149 @@ export interface KeelPayloadRead {
 const KEEL_KINDS: readonly string[] = ["milestone", "task"] satisfies KeelKindHint[];
 const KEEL_LANES: readonly string[] = ["main", "side", "experiment"] satisfies KeelLaneHint[];
 
+export type KeelBranchState = "open" | "merged" | "abandoned";
+
+export interface KeelNodeMeta {
+  itemId: string;
+  spineKind: KeelKindHint;
+  parentId: string | null;
+  order: number | null;
+  lane: KeelLaneHint;
+  tag: string | null;
+  mergeIntoId: string | null;
+  branchState: KeelBranchState | null;
+  branchName: string | null;
+  updatedAt: string;
+}
+
+export type KeelNodeFields = Omit<KeelNodeMeta, "itemId" | "updatedAt">;
+export type KeelValidationCode =
+  | "INVALID_KEEL_NODE"
+  | "INVALID_KEEL_KIND"
+  | "INVALID_KEEL_LANE"
+  | "KEEL_PARENT_NOT_FOUND"
+  | "KEEL_PARENT_CYCLE"
+  | "KEEL_MERGE_TARGET_NOT_FOUND";
+
+export interface KeelValidationIssue {
+  code: KeelValidationCode;
+  field: string;
+}
+
+export type KeelNodeChange = {
+  itemId: string;
+  before: KeelNodeMeta | null;
+  after: KeelNodeMeta | null;
+  /** The best known baseline for cards that predate structured ledger events. */
+  migrated?: true;
+};
+
+const KEEL_BRANCH_STATES: readonly string[] = ["open", "merged", "abandoned"] satisfies KeelBranchState[];
+const keelId = (value: unknown) => value === null || (typeof value === "string" && value.trim().length > 0);
+const keelText = (value: unknown) => value === null || typeof value === "string";
+
+/** Normalize legacy aliases as well as canonical write input. Canonical names take precedence. */
+export function readKeelNodeFields(raw: unknown): { fields: Partial<KeelNodeFields>; issues: KeelValidationIssue[] } {
+  const fields: Partial<KeelNodeFields> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { fields, issues: [{ code: "INVALID_KEEL_NODE", field: "keel" }] };
+  }
+  const input = raw as Record<string, unknown>;
+  const issues: KeelValidationIssue[] = [];
+  const read = <K extends keyof KeelNodeFields>(
+    key: K,
+    valid: (value: unknown) => boolean,
+    code: KeelValidationCode = "INVALID_KEEL_NODE",
+    alias?: string,
+  ) => {
+    for (const field of alias ? [alias, key] : [key]) {
+      if (!Object.hasOwn(input, field)) continue;
+      const value = input[field];
+      if (valid(value)) fields[key] = value as KeelNodeFields[K];
+      else issues.push({ code, field });
+    }
+  };
+  read("spineKind", (v) => typeof v === "string" && KEEL_KINDS.includes(v), "INVALID_KEEL_KIND", "kind");
+  read("parentId", keelId, "INVALID_KEEL_NODE", "parent");
+  read("order", (v) => v === null || (typeof v === "number" && Number.isFinite(v)));
+  read("lane", (v) => typeof v === "string" && KEEL_LANES.includes(v), "INVALID_KEEL_LANE");
+  read("tag", keelText);
+  read("mergeIntoId", keelId);
+  read("branchState", (v) => v === null || (typeof v === "string" && KEEL_BRANCH_STATES.includes(v)));
+  read("branchName", keelText);
+  return { fields, issues };
+}
+
+export function defaultKeelNodeFields(itemKind: string): KeelNodeFields {
+  return {
+    spineKind: itemKind === "milestone" ? "milestone" : "task",
+    parentId: null,
+    order: null,
+    lane: "main",
+    tag: null,
+    mergeIntoId: null,
+    branchState: null,
+    branchName: null,
+  };
+}
+
+/** Keep legacy board readers working when a node is edited through the canonical API. */
+export function keelPayloadFromNode(node: KeelNodeMeta, ...hints: unknown[]): Record<string, unknown> {
+  const compatibility: Record<string, unknown> = {};
+  for (const hint of hints) {
+    if (hint && typeof hint === "object" && !Array.isArray(hint)) Object.assign(compatibility, hint);
+  }
+  const { itemId, updatedAt, spineKind, parentId, ...fields } = node;
+  delete compatibility.itemId;
+  delete compatibility.updatedAt;
+  if (Object.hasOwn(compatibility, "spineKind")) compatibility.spineKind = spineKind;
+  if (Object.hasOwn(compatibility, "parentId")) compatibility.parentId = parentId;
+  for (const [key, value] of Object.entries({ ...fields, kind: spineKind, parent: parentId })) {
+    if (value === null) delete compatibility[key];
+    else compatibility[key] = value;
+  }
+  return compatibility;
+}
+
+/** Validate references against the board and the authoritative parent graph. */
+export function validateKeelNodeLinks(
+  node: Pick<KeelNodeMeta, "itemId" | "parentId" | "mergeIntoId">,
+  hasItem: (id: string) => boolean,
+  parentOf: (id: string) => string | null,
+): KeelValidationIssue | undefined {
+  if (node.parentId && node.parentId !== node.itemId && !hasItem(node.parentId)) {
+    return { code: "KEEL_PARENT_NOT_FOUND", field: "parentId" };
+  }
+  const seen = new Set([node.itemId]);
+  for (let id = node.parentId; id !== null; id = parentOf(id)) {
+    if (seen.has(id)) return { code: "KEEL_PARENT_CYCLE", field: "parentId" };
+    seen.add(id);
+  }
+  if (node.mergeIntoId && !hasItem(node.mergeIntoId)) {
+    return { code: "KEEL_MERGE_TARGET_NOT_FOUND", field: "mergeIntoId" };
+  }
+}
+
+/** Return the members of parent cycles, excluding descendants of those cycles. */
+export function keelParentCycles(parentOf: ReadonlyMap<string, string>): Set<string> {
+  const cycles = new Set<string>();
+  const settled = new Set<string>();
+  for (const start of parentOf.keys()) {
+    const path = new Map<string, number>();
+    let id: string | undefined = start;
+    while (id !== undefined && !settled.has(id) && !path.has(id)) {
+      path.set(id, path.size);
+      id = parentOf.get(id);
+    }
+    const cycleStart = id === undefined ? undefined : path.get(id);
+    for (const [member, index] of path) {
+      if (cycleStart !== undefined && index >= cycleStart) cycles.add(member);
+      settled.add(member);
+    }
+  }
+  return cycles;
+}
+
 /** Lenient reader: unknown fields are ignored, malformed ones are dropped and reported. */
 export function readKeelPayload(item: Pick<BoardItem, "payload">): KeelPayloadRead {
   const raw = item.payload.keel;
@@ -195,13 +338,14 @@ export function readKeelPayload(item: Pick<BoardItem, "payload">): KeelPayloadRe
   const r = raw as Record<string, unknown>;
   const keel: KeelPayload = {};
   const invalid: string[] = [];
-  const check = <K extends keyof KeelPayload>(key: K, ok: (value: unknown) => boolean) => {
-    if (r[key] === undefined) return;
-    if (ok(r[key])) keel[key] = r[key] as KeelPayload[K];
+  const check = <K extends keyof KeelPayload>(key: K, ok: (value: unknown) => boolean, alias?: string) => {
+    const value = alias && Object.hasOwn(r, alias) ? r[alias] : r[key];
+    if (value === undefined || value === null) return;
+    if (ok(value)) keel[key] = value as KeelPayload[K];
     else invalid.push(key);
   };
-  check("kind", (v) => typeof v === "string" && KEEL_KINDS.includes(v));
-  check("parent", (v) => typeof v === "string" && v.length > 0);
+  check("kind", (v) => typeof v === "string" && KEEL_KINDS.includes(v), "spineKind");
+  check("parent", (v) => typeof v === "string" && v.length > 0, "parentId");
   check("order", (v) => typeof v === "number" && Number.isFinite(v));
   check("lane", (v) => typeof v === "string" && KEEL_LANES.includes(v));
   check("tag", (v) => typeof v === "string");

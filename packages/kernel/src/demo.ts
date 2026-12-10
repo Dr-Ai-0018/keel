@@ -1,7 +1,7 @@
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readKeelPayload, type AgentDescriptor, type BoardItem, type DivergenceOption, type KeelPayload } from "@keel/shared";
+import type { AgentDescriptor, BoardItem, DivergenceOption, KeelPayload } from "@keel/shared";
 import { createKernel, type KeelKernel } from "./kernel.ts";
 import { createHttpServer } from "./api/server.ts";
 
@@ -53,18 +53,12 @@ export interface DemoSociety {
   step(): Promise<string>;
 }
 
-/** Milestones and parent cards are structure on the keel, not slices anyone claims. */
-function isClaimableSlice(item: BoardItem, tasks: BoardItem[]): boolean {
-  if (readKeelPayload(item).keel.kind === "milestone") return false;
-  return !tasks.some((other) => readKeelPayload(other).keel.parent === item.id);
-}
-
 /** The milestone being worked on: the first open one in keel order. */
 function currentMilestone(board: KeelKernel["board"]): BoardItem | undefined {
   return board
     .listItems({ zone: "tasks", status: "active" })
-    .filter((item) => readKeelPayload(item).keel.kind === "milestone")
-    .sort((a, b) => (readKeelPayload(a).keel.order ?? 0) - (readKeelPayload(b).keel.order ?? 0))[0];
+    .filter((item) => board.getKeelNode(item.id)?.spineKind === "milestone")
+    .sort((a, b) => (board.getKeelNode(a.id)?.order ?? 0) - (board.getKeelNode(b.id)?.order ?? 0))[0];
 }
 
 export function seedDemoBoard(kernel: KeelKernel): BoardItem {
@@ -161,9 +155,13 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
     board
       .listItems({ zone: "tasks", owner: agentId })
       .find((item) => item.ownerState === "editing" || item.ownerState === "reviewing");
+  const isClaimableSlice = (item: BoardItem) =>
+    item.payload.needsApproval !== true &&
+    board.getKeelNode(item.id)?.spineKind !== "milestone" && !board.hasActiveChildren(item.id);
   const openTasks = () => {
     const tasks = board.listItems({ zone: "tasks" });
-    return tasks.filter((item) => item.status === "active" && !item.owner && item.ownerState !== "done" && isClaimableSlice(item, tasks));
+    return tasks.filter((item) =>
+      item.status === "active" && !item.owner && item.ownerState !== "done" && isClaimableSlice(item));
   };
   const working = () => MEMBER_IDS.filter((id) => ownedBy(id));
   const idle = () => MEMBER_IDS.filter((id) => !ownedBy(id));
@@ -223,7 +221,7 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
     if (roll < 0.32 && free.length > 0 && open.length === 0 && taskPool.length === 0) {
       // Nothing new to start: someone picks up a finished slice for review.
       const tasks = board.listItems({ zone: "tasks" });
-      const done = tasks.filter((item) => item.status === "active" && !item.owner && item.ownerState === "done" && isClaimableSlice(item, tasks));
+      const done = tasks.filter((item) => item.status === "active" && !item.owner && item.ownerState === "done" && isClaimableSlice(item));
       if (done.length > 0) {
         const agentId = pick(free);
         const task = pick(done);
