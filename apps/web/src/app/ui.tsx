@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-export type View = "canvas" | "list";
+export type View = "canvas" | "keel" | "list";
 
 export interface UiActions {
   view: View;

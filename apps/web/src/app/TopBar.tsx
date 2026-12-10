@@ -1,5 +1,5 @@
 import type { RefObject } from "react";
-import { LayoutList, Map as MapIcon, Maximize, RotateCcw } from "lucide-react";
+import { GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, RotateCcw } from "lucide-react";
 import { useSociety, type ConnectionState } from "../store/society";
 import type { CanvasApi } from "../canvas/SocietyCanvas";
 import { useUi } from "./ui";
@@ -59,6 +59,7 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
           {(
             [
               ["canvas", "画布", MapIcon],
+              ["keel", "龙骨", GitCommitHorizontal],
               ["list", "列表", LayoutList],
             ] as const
           ).map(([value, label, Icon]) => (

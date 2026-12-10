@@ -32,6 +32,9 @@
   --color-decision-soft: #eef5e3;
   --color-danger: #b91c1c;
   --color-danger-soft: #fdecec;
+  /* Small keels: side quests branch off and merge back; experiments may never return. */
+  --color-side: #4338ca;
+  --color-experiment: #b45309;
 
   --radius-card: 10px;
   --radius-control: 8px;
@@ -102,6 +105,14 @@
   .eyebrow {
     @apply text-[12px] text-ink-3;
   }
+}
+
+/* Keel view: the same quiet ground as the canvas */
+.keel-stage {
+  background-color: var(--color-canvas);
+  background-image: radial-gradient(circle, rgb(217 214 206 / 0.75) 1px, transparent 1.3px);
+  touch-action: none;
+  user-select: none;
 }
 
 /* React Flow surface tuning */

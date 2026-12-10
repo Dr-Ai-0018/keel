@@ -8,6 +8,7 @@ import { AgentPanel } from "../agents/AgentPanel";
 import { ItemDrawer } from "../items/ItemDrawer";
 import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
+import { KeelView } from "../keel/KeelView";
 import { society } from "../store/society";
 import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
 import { TopBar } from "./TopBar";
@@ -25,7 +26,11 @@ export function App() {
     return () => society.stop();
   }, []);
 
-  const [view, setView] = useState<View>(() => (window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas"));
+  const [view, setView] = useState<View>(() => {
+    // ?keel=… opens straight into the keel view (sample data, demos, e2e).
+    if (new URLSearchParams(window.location.search).has("keel")) return "keel";
+    return window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas";
+  });
   const [overlay, setOverlay] = useState<Overlay>(null);
   const canvas = useRef<CanvasApi | null>(null);
   const secretaryAnchor = useRef<HTMLElement | null>(null);
@@ -76,6 +81,8 @@ export function App() {
           <main className="relative min-h-0 flex-1">
             {view === "canvas" ? (
               <SocietyCanvas onReady={onCanvasReady} onOpenItem={(id, returnFocus) => ui.openItem(id, { returnFocus })} />
+            ) : view === "keel" ? (
+              <KeelView />
             ) : (
               <ListView />
             )}
@@ -88,7 +95,7 @@ export function App() {
               )}
             </AnimatePresence>
           </main>
-          <KeelTimeline />
+          {view !== "keel" && <KeelTimeline />}
         </div>
         <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>

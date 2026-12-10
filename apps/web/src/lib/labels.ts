@@ -47,6 +47,24 @@ const SHORT_NAMES: Record<string, string> = {
   "keel-dispatcher": "调度器",
 };
 
+/** Member identity colours (from the direction mock); unknown members fall back to ink. */
+const IDENTITY: Record<string, string> = {
+  "codex-member": "#0f766e",
+  "claude-member": "#b85c38",
+  "agy-member": "#0e7490",
+  "grok-member": "#3f3f46",
+  "dsh-member": "#4f6bd8",
+  "pi-member": "#be185d",
+};
+
+export function agentColor(agentId: string | null | undefined): string {
+  return (agentId && IDENTITY[agentId]) || "#55524c";
+}
+
+export function initialsOf(agentId: string): string {
+  return INITIALS[agentId] ?? agentId.slice(0, 2);
+}
+
 export function agentInitials(agent: Pick<AgentDescriptor, "id" | "name">): string {
   return INITIALS[agent.id] ?? agent.name.slice(0, 2);
 }
