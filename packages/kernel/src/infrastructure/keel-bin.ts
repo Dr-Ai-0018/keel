@@ -47,3 +47,49 @@ export function prependDirToPath(dir: string, existingEnv: NodeJS.ProcessEnv = p
   }
   return [dir, ...parts.filter((p) => p.toLowerCase() !== dir.toLowerCase())].join(sep);
 }
+
+export interface KeelRunContextFile {
+  url: string;
+  agentId: string;
+  runId: string;
+  token: string;
+}
+
+/**
+ * Write a per-run context file outside the workspace so child CLIs whose
+ * subprocess scrubber strips env vars matching /TOKEN|KEY|SECRET/i (e.g. dsh)
+ * can still authenticate `keel` CLI commands via `KEEL_RUN_FILE`.
+ */
+export function writeKeelRunContextFile(ctx: KeelRunContextFile): string {
+  const dir = path.join(os.tmpdir(), "keel-runs");
+  fs.mkdirSync(dir, { recursive: true });
+  const safeId = ctx.runId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const filePath = path.join(dir, `${safeId}.json`);
+  fs.writeFileSync(filePath, JSON.stringify(ctx), { encoding: "utf8", mode: 0o600 });
+  return filePath;
+}
+
+export function removeKeelRunContextFile(filePath: string): void {
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch {
+    // ignore cleanup errors
+  }
+}
+
+export function readKeelRunContextFile(filePath?: string): Partial<KeelRunContextFile> | null {
+  if (!filePath) return null;
+  try {
+    const raw = fs.readFileSync(filePath, "utf8");
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      url: typeof parsed.url === "string" ? parsed.url : undefined,
+      agentId: typeof parsed.agentId === "string" ? parsed.agentId : undefined,
+      runId: typeof parsed.runId === "string" ? parsed.runId : undefined,
+      token: typeof parsed.token === "string" ? parsed.token : undefined,
+    };
+  } catch {
+    return null;
+  }
+}

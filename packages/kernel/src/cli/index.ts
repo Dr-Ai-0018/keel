@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 import fs from "node:fs";
+import { readKeelRunContextFile } from "../infrastructure/keel-bin.ts";
 
-const baseUrl = process.env.KEEL_URL ?? "http://127.0.0.1:4318";
-const runToken = process.env.KEEL_RUN_TOKEN ?? "";
-const runIdEnv = process.env.KEEL_RUN_ID ?? "";
+const fileCtx =
+  !process.env.KEEL_RUN_TOKEN || !process.env.KEEL_URL || !process.env.KEEL_RUN_ID || !process.env.KEEL_AGENT_ID
+    ? readKeelRunContextFile(process.env.KEEL_RUN_FILE)
+    : null;
+
+const baseUrl = process.env.KEEL_URL || fileCtx?.url || "http://127.0.0.1:4318";
+const runToken = process.env.KEEL_RUN_TOKEN || fileCtx?.token || "";
+const runIdEnv = process.env.KEEL_RUN_ID || fileCtx?.runId || "";
+const agentIdEnv = process.env.KEEL_AGENT_ID || fileCtx?.agentId || "";
 const [command, ...rest] = process.argv.slice(2);
 
 async function request(method: string, route: string, body?: unknown): Promise<unknown> {
@@ -268,7 +275,7 @@ async function main(): Promise<void> {
     if (!topic || !optA || !optB) {
       throw new Error("Usage: keel diverge <topic> <optionA> <optionB> [summary]");
     }
-    const actor = process.env.KEEL_AGENT_ID ?? "member";
+    const actor = agentIdEnv || "member";
     console.log(
       JSON.stringify(
         await request("POST", "/api/divergences", {

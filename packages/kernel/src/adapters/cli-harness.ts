@@ -292,7 +292,7 @@ export class CodexCliAdapter implements AgentAdapter {
     const launcher = discoverCodexLauncher(options.cwd, agent.command);
     const codexShellEnvArgs: string[] = [];
     if (options.envOverrides) {
-      for (const key of ["KEEL_URL", "KEEL_AGENT_ID", "KEEL_RUN_ID", "KEEL_RUN_TOKEN", "PATH"]) {
+      for (const key of ["KEEL_URL", "KEEL_AGENT_ID", "KEEL_RUN_ID", "KEEL_RUN_TOKEN", "KEEL_RUN_FILE", "PATH"]) {
         const val = options.envOverrides[key];
         if (typeof val === "string" && val.length > 0) {
           codexShellEnvArgs.push("-c", `shell_environment_policy.set.${key}=${JSON.stringify(val)}`);

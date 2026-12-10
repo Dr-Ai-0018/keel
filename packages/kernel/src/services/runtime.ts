@@ -14,7 +14,12 @@ import type {
   RunUsage,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
-import { ensureKeelCliBinDir, prependDirToPath } from "../infrastructure/keel-bin.ts";
+import {
+  ensureKeelCliBinDir,
+  prependDirToPath,
+  removeKeelRunContextFile,
+  writeKeelRunContextFile,
+} from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
@@ -1083,6 +1088,12 @@ export class RuntimeService {
     );
 
     const keelBinDir = ensureKeelCliBinDir();
+    const runContextFile = writeKeelRunContextFile({
+      url: this.keelUrl,
+      agentId,
+      runId,
+      token,
+    });
     const envOverrides: Record<string, string> = {
       ...(agent.env ?? {}),
       PATH: prependDirToPath(keelBinDir),
@@ -1090,6 +1101,7 @@ export class RuntimeService {
       KEEL_AGENT_ID: agentId,
       KEEL_RUN_ID: runId,
       KEEL_RUN_TOKEN: token,
+      KEEL_RUN_FILE: runContextFile,
       ...options.envOverrides,
     };
 
@@ -1309,6 +1321,7 @@ export class RuntimeService {
       );
       return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
     } finally {
+      removeKeelRunContextFile(runContextFile);
       this.activeTokens.delete(token);
       this.runIdToToken.delete(runId);
       this.abortControllers.delete(runId);

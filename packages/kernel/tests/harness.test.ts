@@ -1,10 +1,16 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
+
+const execFileAsync = promisify(execFile);
 import { JsonlStreamParser } from "../src/infrastructure/jsonl-stream.ts";
 import { parseClaudeEvents, parseCodexEvents } from "../src/adapters/cli-harness.ts";
 import { extractAgyStreamText, parseAgyEvents } from "../src/adapters/extra-harnesses.ts";
 import { DEFAULT_AGENTS, loadAgentsConfig } from "../src/config/agents.ts";
+import { createHttpServer } from "../src/api/server.ts";
 import { createKernel } from "../src/kernel.ts";
 
 test("JsonlStreamParser decodes multi-byte UTF-8 across chunk boundaries and drops oversized lines", () => {
@@ -246,4 +252,119 @@ test("parseAgyEvents extracts top-level init conversation_id and agy-member enab
     (a) => a.id === "agy-member",
   );
   assert.ok(projectAgy?.extraArgs?.includes("--dangerously-skip-permissions"));
+});
+
+test("keel CLI authenticates via KEEL_RUN_FILE when KEEL_RUN_TOKEN is scrubbed, and kernel cleans up the file", async () => {
+  const cliEntry = path.resolve(import.meta.dirname, "../src/cli/index.ts");
+  let observedRunFile = "";
+
+  const kernel = createKernel(
+    { dbPath: ":memory:", port: 0 },
+    {
+      mockHandler: async (_agent, _packet, options) => {
+        const env = options.envOverrides ?? {};
+        observedRunFile = env.KEEL_RUN_FILE ?? "";
+        assert.ok(observedRunFile && fs.existsSync(observedRunFile), "KEEL_RUN_FILE should exist during run");
+
+        // Simulate dsh's scrubbedParentEnv() stripping any env var matching /KEY|PASSWORD|SECRET|TOKEN/i
+        const scrubbedEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+        delete scrubbedEnv.KEEL_RUN_TOKEN;
+
+        const { stdout } = await execFileAsync(process.execPath, [cliEntry, "submit", "Submitted via KEEL_RUN_FILE"], {
+          env: scrubbedEnv,
+          encoding: "utf8",
+        });
+        const parsed = JSON.parse(stdout) as { item?: { ownerState?: string } };
+        assert.equal(parsed.item?.ownerState, "reviewing");
+        return { output: "Done via CLI" };
+      },
+    },
+  );
+  const server = createHttpServer(kernel);
+
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const addr = server.address();
+    assert.ok(addr && typeof addr === "object");
+    kernel.runtime.setKeelUrl(`http://127.0.0.1:${addr.port}`);
+    kernel.runtime.registerAgent({
+      id: "scrubbed-worker",
+      name: "Scrubbed Worker",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["test"],
+      status: "idle",
+    });
+
+    const item = kernel.board.createItem({
+      zone: "slices",
+      kind: "task",
+      author: "human-owner",
+      title: "Test KEEL_RUN_FILE fallback",
+      summary: "Verify keel submit works without KEEL_RUN_TOKEN",
+    });
+    kernel.board.claimOwner(item.id, "scrubbed-worker");
+
+    const res = await kernel.runtime.invokeAgent("scrubbed-worker", "Run keel submit", { sliceId: item.id });
+    assert.equal(res.ok, true, res.error);
+    assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+    assert.equal(fs.existsSync(observedRunFile), false, "KEEL_RUN_FILE should be deleted after run finishes");
+
+    // Also verify `keel review approve` works via KEEL_RUN_FILE without KEEL_RUN_TOKEN
+    const reviewKernel = createKernel(
+      { dbPath: ":memory:", port: 0 },
+      {
+        mockHandler: async (_agent, _packet, options) => {
+          const env = options.envOverrides ?? {};
+          const scrubbedEnv: NodeJS.ProcessEnv = { ...process.env, ...env };
+          delete scrubbedEnv.KEEL_RUN_TOKEN;
+          const { stdout } = await execFileAsync(process.execPath, [cliEntry, "review", "approve", "LGTM via KEEL_RUN_FILE"], {
+            env: scrubbedEnv,
+            encoding: "utf8",
+          });
+          const parsed = JSON.parse(stdout) as { item?: { status?: string } };
+          assert.equal(parsed.item?.status, "resolved");
+          return { output: "Reviewed via CLI" };
+        },
+      },
+    );
+    const reviewServer = createHttpServer(reviewKernel);
+    try {
+      await new Promise<void>((resolve) => reviewServer.listen(0, "127.0.0.1", () => resolve()));
+      const rAddr = reviewServer.address();
+      assert.ok(rAddr && typeof rAddr === "object");
+      reviewKernel.runtime.setKeelUrl(`http://127.0.0.1:${rAddr.port}`);
+      reviewKernel.runtime.registerAgent({
+        id: "scrubbed-reviewer",
+        name: "Scrubbed Reviewer",
+        adapter: "mock",
+        role: "member",
+        capabilities: ["review"],
+        status: "idle",
+      });
+      const rItem = reviewKernel.board.createItem({
+        zone: "slices",
+        kind: "task",
+        author: "human-owner",
+        title: "Review via KEEL_RUN_FILE",
+        summary: "Verify keel review works without KEEL_RUN_TOKEN",
+        payload: { autonomy: { review: "peer" } },
+      });
+      reviewKernel.board.claimOwner(rItem.id, "codex-member");
+      reviewKernel.board.submitItem(rItem.id, "codex-member", "Submitted");
+      const rRes = await reviewKernel.runtime.invokeAgent("scrubbed-reviewer", "Run keel review", {
+        sliceId: rItem.id,
+        purpose: "review",
+        reviewItemId: rItem.id,
+      });
+      assert.equal(rRes.ok, true, rRes.error);
+      assert.equal(reviewKernel.board.getItem(rItem.id)?.status, "resolved");
+    } finally {
+      await new Promise<void>((resolve) => reviewServer.close(() => resolve()));
+      reviewKernel.close();
+    }
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+  }
 });
