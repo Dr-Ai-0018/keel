@@ -245,8 +245,9 @@ export function KeelView() {
     const el = stageRef.current;
     // Its capsule near the left edge, its ribs opening to the right of it.
     if (el) setCam((c) => ({ ...c, x: 60 - (s.x - 40) * c.k }));
-    // Keyboard users land on the stage, so Tab walks on into its ribs.
-    el?.querySelector<HTMLButtonElement>(`[data-stage="${CSS.escape(reveal)}"] button`)?.focus({ preventScroll: true });
+    // Focus lands on its first card (not the capsule, where Enter would fold it again).
+    const first = s.node.children[0] ?? s.node.branches[0];
+    if (first) el?.querySelector<HTMLElement>(`[data-node="${CSS.escape(first.id)}"]:not([aria-hidden="true"])`)?.focus({ preventScroll: true });
   }, [reveal, layout, look]);
 
   useEffect(() => {
@@ -522,7 +523,6 @@ function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live:
       initial={false}
       animate={{ x: s.x, y: -12 }}
       transition={transition}
-      data-stage={s.node.id}
       className={`absolute top-0 left-0 flex h-6 items-center rounded-[7px] text-[12px] whitespace-nowrap ${look}`}
       style={{ width: s.width }}
     >
@@ -570,6 +570,7 @@ function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; 
       exit={appear === null ? undefined : { opacity: 0, transition: { duration: 0.15 } }}
       transition={{ ...transition, opacity: { duration: 0.35, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
+      data-node={node.id}
       aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       // The name may be cut short on the bone; the full one is always a hover away.
       title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击钻进这条龙骨" : null].filter(Boolean).join("\n")}
@@ -652,6 +653,7 @@ function Vertebra({ v, transition, appear, highlighted, onPress }: { v: LVertebr
       exit={appear === null ? undefined : { opacity: 0, scale: 0.4, transition: { duration: 0.15 } }}
       transition={{ ...transition, opacity: { duration: 0.3, delay: appear ?? 0 }, scale: { type: "spring", stiffness: 260, damping: 18, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
+      data-node={node.id}
       aria-label={`${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       aria-hidden={v.self || undefined}
       tabIndex={v.self ? -1 : undefined}

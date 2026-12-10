@@ -36,16 +36,18 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   expect(res.ok()).toBe(true);
 
   // A card without payload.keel lands on the "当前任务" rib, folded past the demo's head.
-  // The rail counts such cards; its entry brings that stage in, opens it and focuses it.
+  // The rail counts such cards; its entry brings that stage in, opens it and focuses its first card.
   const entry = page.getByRole("button", { name: /^还有 \d+ 张卡没挂到龙骨上/ });
   await expect(entry).toBeVisible({ timeout: 5_000 });
   expect(await milestones()).toBe(total);
   await entry.focus();
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("button", { name: /^当前任务，.*收起这一段$/ })).toBeFocused();
+  await expect(page.getByRole("button", { name: /^当前任务，.*收起这一段$/ })).toBeVisible();
+  // Focus is on the stage's first card (an earlier run may have left one ahead of ours), not on its capsule.
+  await expect(page.locator("[data-node]:focus")).toHaveCount(1);
   expect(await milestones()).toBe(total);
   const vertebra = page.getByRole("button", { name: `${title}：待认领` });
-  await expect(vertebra).toBeVisible({ timeout: 5_000 });
+  await expect(vertebra).toBeVisible();
 
   await vertebra.focus();
   await page.keyboard.press("Enter");
