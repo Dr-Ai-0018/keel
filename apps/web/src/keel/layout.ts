@@ -38,6 +38,8 @@ export interface LPath {
   depth: number;
   /** A bone is a filled, tapering shape; anything else is a stroked line. */
   bone?: boolean;
+  /** The bone's centre line, drawn as a lit ridge along its face. */
+  ridge?: string;
   /** Where it grows from, and its turn in the stage: bones grow out one after another. */
   origin: [number, number];
   order: number;
@@ -98,7 +100,7 @@ export const HEAD_W = 150;
 /** The thin, curling tail between the intent card and the body. */
 export const TAIL_W = 64;
 /** The skull's length along the spine, from its back to the snout. */
-export const SKULL = 118;
+export const SKULL = 150;
 /** Belly ribs hang down from the body and sweep a little back, toward the tail. */
 const BELLY = { cos: Math.cos((74 * Math.PI) / 180), sin: Math.sin((74 * Math.PI) / 180), lean: -1 as const };
 /** How far a dorsal spine's tip sweeps back per unit of height. */
@@ -109,6 +111,9 @@ const SWEEP = 0.5;
  */
 const RHYTHM = [1, 0.84, 1.12, 0.9, 1.04, 0.8, 0.96];
 const rhythm = (i: number) => RHYTHM[i % RHYTHM.length]!;
+/** Folded stages are small enough to swing harder: lengths and spacing both vary. */
+const MINI_SWING = [1, 0.58, 1.34, 0.76, 1.16, 0.5, 0.92, 1.26];
+const MINI_JITTER = [0, 3, -2, 4, -3, 1, -1];
 function countAll(node: KeelNode): number {
   return node.children.reduce((n, c) => n + 1 + countAll(c), 0);
 }
@@ -176,11 +181,25 @@ export function taper(a: Pt, c: Pt, b: Pt, w0: number, w1: number): string {
  * A dorsal spine: a neural spine rising from its vertebra and curving back toward
  * the tail, broad at the root and thinning to a rounded tip.
  */
+export function dorsalCurve(bx: number, h: number, sweep: number): [Pt, Pt, Pt] {
+  return [
+    [bx, -3],
+    [bx - h * sweep * 0.12, -h * 0.58],
+    [bx - h * sweep, -h],
+  ];
+}
 export function dorsal(bx: number, h: number, base: number, sweep: number): string {
-  const B: Pt = [bx, -3];
-  const T: Pt = [bx - h * sweep, -h];
-  const C: Pt = [bx - h * sweep * 0.12, -h * 0.58];
+  const [B, C, T] = dorsalCurve(bx, h, sweep);
   return taper(B, C, T, base, Math.max(1.4, base * 0.16));
+}
+/** The lit ridge along a bone: its centre line, stopping short of both ends. */
+export function ridge(a: Pt, c: Pt, b: Pt): string {
+  const p = quad(a, c, b, 0.12);
+  const q = quad(a, c, b, 0.86);
+  const m = quad(a, c, b, 0.5);
+  // Control point of the sub-curve through p, m, q.
+  const k: Pt = [2 * m[0] - (p[0] + q[0]) / 2, 2 * m[1] - (p[1] + q[1]) / 2];
+  return `M${f(p[0])} ${f(p[1])} Q${f(k[0])} ${f(k[1])} ${f(q[0])} ${f(q[1])}`;
 }
 /** Control point that bows a straight segment sideways by `bow` of its length. */
 function bowed(a: Pt, b: Pt, bow: number): Pt {
@@ -309,7 +328,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     // Leaves the body straight down, then curls back like a rib round a chest.
     const C: Pt = [bx + ux * p.length * 0.12, uy * p.length * 0.7];
     const at = (s: number): Pt => quad(B, C, T, Math.min(1, s / p.length));
-    out.paths.push({ key: `bl:${p.node.id}`, d: taper(B, C, T, 10, 2), tone, depth: 2, bone: true, origin: B, order });
+    out.paths.push({ key: `bl:${p.node.id}`, d: taper(B, C, T, 10, 2), ridge: ridge(B, C, T), tone, depth: 2, bone: true, origin: B, order });
     grow(tx - 12, ty + 12);
     for (const { node, s, sub } of p.items) {
       const [px, py] = at(s);
@@ -325,7 +344,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const E: Pt = [ex, ey];
       const Q = bowed(P, E, -p.side * 0.1);
       const on = (h: number): Pt => quad(P, Q, E, Math.min(1, h / sub.length));
-      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 6, 1.4), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
+      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 6, 1.4), ridge: ridge(P, Q, E), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: px, y: py, tone: "main", filled: true, r: 2.4 });
       out.lanes.push({ key: `lh:${node.id}`, node, x: ex + 6, y: ey, depth: p.depth + 1, anchor: "right", order });
       grow(ex + 8 + sub.tipW, ey - 12);
@@ -377,7 +396,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const tone = ribTone(node, planned);
       const T: Pt = [bx - h * SWEEP, -h];
       const base = Math.min(16, 9 + h * 0.05);
-      out.paths.push({ key: `r:${node.id}`, d: dorsal(bx, h, base, SWEEP), tone, depth: 1, bone: true, origin: [bx, 0], order });
+      out.paths.push({ key: `r:${node.id}`, d: dorsal(bx, h, base, SWEEP), ridge: ridge(...dorsalCurve(bx, h, SWEEP)), tone, depth: 1, bone: true, origin: [bx, 0], order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: bx, y: 0, tone: "main", filled: true, r: 5 });
       out.lanes.push({ key: `lh:${node.id}`, node, x: T[0], y: T[1] - lift, depth: 1, anchor: "above", order });
       if (!deep) out.vertebrae.push({ key: `v:${node.id}`, node, x: T[0], y: T[1], depth: 1, self: true, order });
@@ -403,31 +422,40 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     const tone: Tone = stage.state === "done" ? "rib-done" : "rib";
     const nodes = stage.children;
     const anchor = capX + capW - 14;
-    const step = Math.min(15, (capW - 24) / Math.max(1, nodes.length - 1));
+    const step = Math.min(16, (capW - 24) / Math.max(1, nodes.length - 1));
     nodes.forEach((node, i) => {
-      const x = anchor - i * step;
-      const len = (30 + 9 * Math.min(Math.sqrt(countAll(node)) * 2, 6)) * rhythm(i);
-      const B: Pt = [x, 0];
-      const T: Pt = [x - len * 0.62, -len];
-      const C: Pt = [x - len * 0.2, -len * 0.5];
-      out.paths.push({ key: `mini:${node.id}`, d: dorsal(x, len, 5 + len * 0.05, 0.62), tone, depth: 2, bone: true, origin: B, order });
+      // Neighbours never match: a wide, fixed swing on top of the work each holds.
+      const x = anchor - i * step + MINI_JITTER[(i + stage.id.length) % MINI_JITTER.length]!;
+      const swing = MINI_SWING[(i * 3 + stage.id.length) % MINI_SWING.length]!;
+      const len = (24 + 8 * Math.min(Math.sqrt(countAll(node)) * 2, 6)) * swing;
+      const [B, C, T] = dorsalCurve(x, len, 0.62);
+      out.paths.push({ key: `mini:${node.id}`, d: dorsal(x, len, 5 + len * 0.05, 0.62), ridge: ridge(B, C, T), tone, depth: 2, bone: true, origin: [x, 0], order });
       const spurs = Math.min(node.children.length, 3);
       for (let k = 0; k < spurs; k++) {
-        // Forked spurs split off toward the tip and reach back, like antlers.
-        const t0 = 0.45 + k * (0.4 / spurs);
+        // Forked spurs split off the spine itself toward the tip and reach back, like antlers.
+        const t0 = 0.42 + k * (0.42 / spurs);
         const P = quad(B, C, T, t0);
         const along = quad(B, C, T, Math.min(1, t0 + 0.08));
         const dx = along[0] - P[0];
         const dy = along[1] - P[1];
         const dl = Math.hypot(dx, dy) || 1;
-        const turn = (k % 2 === 0 ? -1 : 1) * 0.6;
+        const turn = (k % 2 === 0 ? -1 : 1) * 0.55;
         const cs = Math.cos(turn);
         const sn = Math.sin(turn);
-        const L = 10 + (spurs - k) * 2;
+        const L = (8 + (spurs - k) * 2.5) * Math.min(1.2, swing);
         const E: Pt = [P[0] + ((dx * cs - dy * sn) / dl) * L, P[1] + ((dx * sn + dy * cs) / dl) * L];
-        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.12), E, 1.6, 0.5), tone, depth: 3, bone: true, origin: P, order });
+        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.1), E, 2, 0.6), tone, depth: 3, bone: true, origin: P, order });
       }
       grow(T[0] - 14, -len - 10);
+      // Below, a short belly rib for a direction that held tasks, its length the tasks it held.
+      if (node.children.length > 0) {
+        const down = (16 + 6 * Math.min(node.children.length, 5)) * MINI_SWING[(i * 5 + 2 + stage.id.length) % MINI_SWING.length]!;
+        const R: Pt = [x + 3, 8];
+        const RT: Pt = [x + 3 - down * 0.34, 8 + down];
+        const RC: Pt = [x + 3 + down * 0.04, 8 + down * 0.62];
+        out.paths.push({ key: `minib:${node.id}`, d: taper(R, RC, RT, 4.5 + down * 0.04, 1.2), ridge: ridge(R, RC, RT), tone, depth: 2, bone: true, origin: R, order });
+        grow(RT[0] - 8, RT[1] + 8);
+      }
       order++;
     });
     // Claws (come back) and whiskers (do not), small, under the capsule.
@@ -503,9 +531,9 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const placeHead = (x0: number, whiskers: KeelNode[]): number => {
     const hx = x0 + 10;
     out.head = hx;
-    grow(hx - 90, -112);
-    grow(hx + SKULL + 16, 52);
-    const end = placeBranches(whiskers, hx + SKULL + 10, false, [hx + SKULL - 8, 6]);
+    grow(hx - 0.55 * SKULL, -0.78 * SKULL);
+    grow(hx + SKULL + 16, 0.64 * SKULL);
+    const end = placeBranches(whiskers, hx + SKULL + 10, false, [hx + SKULL - 8, 8]);
     return Math.max(hx + SKULL + 28, end);
   };
 

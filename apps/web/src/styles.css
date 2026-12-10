@@ -194,13 +194,46 @@
 .keel-breathe {
   animation: keel-breathe 1.4s ease-in-out infinite;
 }
+/* Spine links settle in from tail to head; the lit eye and the pearl breathe slowly. */
+@keyframes keel-link-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.6);
+  }
+}
+.keel-link {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: keel-link-in 0.42s var(--ease-out-soft) backwards;
+}
+@keyframes keel-glow {
+  50% {
+    opacity: 0.18;
+  }
+}
+.keel-eye,
+.keel-pearl-halo {
+  animation: keel-glow 3.2s ease-in-out infinite;
+}
+@keyframes keel-orbit {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.keel-pearl-ring {
+  animation: keel-orbit 14s linear infinite;
+}
 @media (prefers-reduced-motion: reduce) {
   .keel-beacon {
     animation: none;
     opacity: 0.5;
     transform: scale(1.04);
   }
-  .keel-breathe {
+  .keel-breathe,
+  .keel-link,
+  .keel-eye,
+  .keel-pearl-halo,
+  .keel-pearl-ring {
     animation: none;
   }
 }

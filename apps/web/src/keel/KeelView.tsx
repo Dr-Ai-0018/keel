@@ -282,7 +282,12 @@ export function KeelView() {
                         leaveDelay={p.depth >= 3 ? 0 : 0.12}
                         still={!!reduce}
                       >
-                        <motion.path initial={false} animate={{ d: p.d }} transition={t} {...(boneLook(p, svgId) as object)} />
+                        <>
+                          <motion.path initial={false} animate={{ d: p.d }} transition={t} {...(boneLook(p, svgId) as object)} />
+                          {p.ridge && p.tone !== "rib-plan" && p.tone !== "side-plan" && (
+                            <motion.path initial={false} animate={{ d: p.ridge }} transition={t} fill="none" stroke="#ffffff" strokeWidth={p.depth === 1 ? 1.6 : 1.1} strokeLinecap="round" opacity={0.75} />
+                          )}
+                        </>
                       </Grow>
                     );
                   })}
