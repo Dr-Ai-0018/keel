@@ -3,11 +3,13 @@ import type {
   AgentDescriptor,
   AutonomyConfig,
   BoardItem,
+  DivergencePayload,
   ItemAutonomy,
   PeerReviewVerdict,
   RecommendCandidate,
   RecommendResult,
   ReviewPolicy,
+  SovereignDecisionInput,
 } from "@keel/shared";
 import { DEFAULT_AUTONOMY_CONFIG } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
@@ -645,6 +647,111 @@ export class AutonomyService {
       },
     );
     return { item, escalated: true, divergence };
+  }
+
+  applyEscalatedDivergenceDecision(
+    divergence: BoardItem<DivergencePayload>,
+    input: SovereignDecisionInput,
+  ): {
+    refItem?: BoardItem | null;
+    rerunId?: string;
+    dispatchedAgentId?: string;
+    mergeConflict?: boolean;
+  } {
+    if (input.action !== "adopt") {
+      return {};
+    }
+    if (divergence.payload.reason !== "peer_review_escalated") {
+      return {};
+    }
+    const refItemId =
+      typeof divergence.payload.refItemId === "string" && divergence.payload.refItemId.trim().length > 0
+        ? divergence.payload.refItemId.trim()
+        : null;
+    if (!refItemId) {
+      return {};
+    }
+    const refItem = this.board.getItem(refItemId);
+    if (!refItem || refItem.status === "resolved" || refItem.ownerState !== "reviewing") {
+      return { refItem };
+    }
+
+    const actor = input.actor ?? "human-owner";
+    const chosenOption = divergence.payload.options.find((opt) => opt.id === input.chosenOptionId);
+    const note = input.note?.trim() || chosenOption?.rationale || "";
+
+    // Option 1: Adopt current submission -> merge worktree first, then mark reviewed/approved & resolved.
+    if (input.chosenOptionId === "opt-accept") {
+      const merge = this.worktree.mergeWorktree(refItem, this.runtime.getWorkspaceDir());
+      if (merge.conflict) {
+        return { refItem: this.board.getItem(refItemId), mergeConflict: true };
+      }
+      const reviewed = this.board.reviewItem(
+        refItemId,
+        "approve",
+        note || `人类在决策剧场拍板采纳当前提交（分歧 ${divergence.id}）`,
+        actor,
+      );
+      return { refItem: reviewed.item };
+    }
+
+    // Option 2: Request changes (opt-revise) or reassign if a different valid member proposed the chosen option.
+    const proposedBy = chosenOption?.proposedBy;
+    const isReassignToOtherMember =
+      input.chosenOptionId !== "opt-revise" &&
+      typeof proposedBy === "string" &&
+      proposedBy.length > 0 &&
+      proposedBy !== refItem.owner &&
+      Boolean(this.runtime.getAgent(proposedBy)) &&
+      this.runtime.getAgent(proposedBy)?.role === "member";
+
+    // Reset rejection counter so the next cycle starts fresh after human intervention.
+    this.board.amendItem({
+      itemId: refItemId,
+      actor,
+      payloadPatch: { rejectionCount: 0 },
+      reason: "sovereign:reset-rejection-count",
+    });
+
+    const feedback = note || `请按决策剧场拍板方案（${chosenOption?.label ?? input.chosenOptionId ?? "修订"}）修改并重新提交。`;
+
+    if (isReassignToOtherMember && proposedBy) {
+      this.board.reviewItem(refItemId, "changes", feedback, actor);
+      this.board.releaseOwner(refItemId, actor, "idle");
+      if (!this.budget.isExhausted()) {
+        const prompt = [
+          `Human sovereign resolved divergence [${divergence.id}] for task [${refItem.id}] "${refItem.title}" and assigned revision to you:`,
+          feedback,
+          `Please implement the chosen direction and submit via \`keel submit "<summary>"\`.`,
+        ].join("\n\n");
+        const assigned = this.runtime.assignItem(refItemId, proposedBy, { prompt });
+        return { refItem: assigned.item, rerunId: assigned.runId, dispatchedAgentId: proposedBy };
+      }
+      return { refItem: this.board.getItem(refItemId) };
+    }
+
+    const reviewed = this.board.reviewItem(refItemId, "changes", feedback, actor);
+    let rerunId: string | undefined;
+    let dispatchedAgentId: string | undefined;
+    if (reviewed.previousOwner && !this.budget.isExhausted()) {
+      const ownerAgent = this.runtime.getAgent(reviewed.previousOwner);
+      if (ownerAgent) {
+        const prompt = [
+          `Human sovereign resolved divergence [${divergence.id}] for [${reviewed.item.id}] "${reviewed.item.title}" with change requests:`,
+          feedback,
+          `Please address the feedback and call \`keel submit "<summary>"\` when ready.`,
+        ].join("\n\n");
+        const queued = this.runtime.enqueueRun(reviewed.previousOwner, prompt, {
+          sliceId: reviewed.item.id,
+          purpose: "task",
+          skipReview: this.resolveItemAutonomy(reviewed.item).review === "none",
+          requireSubmission: true,
+        });
+        rerunId = queued.runId;
+        dispatchedAgentId = reviewed.previousOwner;
+      }
+    }
+    return { refItem: reviewed.item, rerunId, dispatchedAgentId };
   }
 
   claimItemForAgent(

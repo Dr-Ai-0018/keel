@@ -68,6 +68,9 @@ export function createKernel(
   runtime.setOnItemSubmitted((itemId, actor, summary, opts) => {
     autonomy.handleSubmission(itemId, actor, summary, opts);
   });
+  secretary.setOnSovereignDecided((divergence, input) =>
+    autonomy.applyEscalatedDivergenceDecision(divergence, input),
+  );
 
   const defaultAutoWake =
     process.env.KEEL_AUTO_WAKE !== undefined

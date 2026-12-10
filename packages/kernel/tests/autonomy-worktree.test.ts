@@ -730,3 +730,109 @@ test("M6a smoke regressions: budget pre-check, recommend lifecycle, usage parser
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("M6a: sovereign decision on peer_review_escalated divergence resolves & merges on opt-accept, or requests changes & reruns on opt-revise", async () => {
+  const repoDir = createTempGitRepo();
+  const worktreesBase = fs.mkdtempSync(path.join(os.tmpdir(), "keel-wt-sovereign-"));
+  let rerunPromptSeen = "";
+
+  const kernel = createKernel(
+    { dbPath: ":memory:", workspaceDir: repoDir },
+    {
+      autoWake: false,
+      mockHandler: async (_agent, packet, options) => {
+        if (packet.slice?.title === "Sovereign accept task") {
+          fs.writeFileSync(path.join(options.cwd, "accepted.txt"), "approved by sovereign\n", "utf8");
+          return '```keel-result\n{"submit":"implemented feature"}\n```';
+        }
+        if (packet.slice?.title === "Sovereign revise task") {
+          rerunPromptSeen = packet.prompt;
+          return '```keel-result\n{"submit":"revised per sovereign decision"}\n```';
+        }
+        return "ok";
+      },
+    },
+  );
+  kernel.worktree.updateConfig({ enabled: true, baseDir: worktreesBase, keepOnDone: false });
+
+  try {
+    kernel.db.prepare(`DELETE FROM agents WHERE id NOT IN ('tianqing-secretary')`).run();
+    kernel.runtime.registerAgent({
+      id: "author-a",
+      name: "Author A",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+
+    // Case 1: opt-accept -> approves, resolves, releases owner, and merges worktree
+    const tAccept = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Sovereign accept task",
+      summary: "Should resolve and merge on opt-accept",
+      author: "human-owner",
+      payload: { autonomy: { review: "human" } },
+    });
+    kernel.runtime.assignItem(tAccept.id, "author-a");
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.board.getItem(tAccept.id)?.ownerState, "reviewing");
+
+    const esc1 = kernel.autonomy.submitPeerReview(tAccept.id, "peer-b", "escalate", "Dispute on approach");
+    assert.equal(esc1.escalated, true);
+
+    const dec1 = kernel.secretary.applySovereignDecision({
+      divergenceId: esc1.divergence!.id,
+      action: "adopt",
+      chosenOptionId: "opt-accept",
+      note: "采纳当前提交",
+      actor: "human-owner",
+    });
+    assert.equal(dec1.divergence.status, "resolved");
+    assert.equal(dec1.refItem?.status, "resolved");
+    assert.equal(dec1.refItem?.owner, null);
+    assert.equal(dec1.refItem?.ownerState, "done");
+    assert.equal(fs.readFileSync(path.join(repoDir, "accepted.txt"), "utf8").trim(), "approved by sovereign");
+    assert.ok(
+      kernel.board.listEvents(0, 500).some((e) => e.kind === "worktree.merged" && e.refId === tAccept.id),
+      "Expected worktree.merged event on opt-accept",
+    );
+
+    // Case 2: opt-revise -> resets rejectionCount, requests changes, reruns author, no duplicate mail to author
+    const tRevise = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Sovereign revise task",
+      summary: "Should request changes and rerun on opt-revise",
+      author: "human-owner",
+      payload: { autonomy: { review: "human" }, rejectionCount: 2 },
+    });
+    kernel.board.claimOwner(tRevise.id, "author-a", "editing");
+    kernel.board.submitItem(tRevise.id, "author-a", "First draft");
+    const esc2 = kernel.autonomy.submitPeerReview(tRevise.id, "peer-b", "escalate", "Needs edge-case fix");
+
+    const dec2 = kernel.secretary.applySovereignDecision({
+      divergenceId: esc2.divergence!.id,
+      action: "adopt",
+      chosenOptionId: "opt-revise",
+      note: "请按复核意见补齐边界处理",
+      actor: "human-owner",
+    });
+    assert.equal(dec2.divergence.status, "resolved");
+    assert.ok(dec2.rerunId, "Expected automatic rerun on opt-revise");
+    await kernel.runtime.waitIdle();
+
+    const tReviseAfter = kernel.board.getItem(tRevise.id)!;
+    assert.equal(tReviseAfter.payload.rejectionCount, 0);
+    assert.ok(rerunPromptSeen.includes("请按复核意见补齐边界处理"));
+    const mailsToAuthor = kernel.board
+      .listEvents(0, 500)
+      .filter((e) => e.kind === "mail.sent" && e.refId === esc2.divergence!.id && e.payload.to === "author-a");
+    assert.equal(mailsToAuthor.length, 0, "Should not send duplicate wake mail to already-dispatched author");
+  } finally {
+    kernel.close();
+    fs.rmSync(worktreesBase, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});

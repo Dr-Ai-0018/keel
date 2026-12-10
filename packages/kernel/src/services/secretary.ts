@@ -27,12 +27,23 @@ function rowToBriefing(row: Record<string, unknown>): SecretaryBriefing {
   };
 }
 
+export type SovereignPostDecisionHandler = (
+  divergence: BoardItem<DivergencePayload>,
+  input: SovereignDecisionInput,
+) => {
+  refItem?: BoardItem | null;
+  rerunId?: string;
+  dispatchedAgentId?: string;
+  mergeConflict?: boolean;
+};
+
 export class SecretaryService {
   private readonly db: DatabaseSync;
   private readonly board: BlackboardService;
   private readonly bus: KernelEventBus;
   private readonly secretaryId: string;
   private readonly unsubscribers: Array<() => void> = [];
+  private onSovereignDecided?: SovereignPostDecisionHandler;
 
   constructor(db: DatabaseSync, board: BlackboardService, bus: KernelEventBus, secretaryId = "tianqing-secretary") {
     this.db = db;
@@ -40,6 +51,10 @@ export class SecretaryService {
     this.bus = bus;
     this.secretaryId = secretaryId;
     this.attachListeners();
+  }
+
+  setOnSovereignDecided(handler: SovereignPostDecisionHandler): void {
+    this.onSovereignDecided = handler;
   }
 
   private attachListeners(): void {
@@ -162,6 +177,9 @@ export class SecretaryService {
   applySovereignDecision(input: SovereignDecisionInput): {
     divergence: BoardItem<DivergencePayload>;
     experimentTask: BoardItem | null;
+    refItem?: BoardItem | null;
+    rerunId?: string;
+    mergeConflict?: boolean;
   } {
     const actor = input.actor ?? "human-owner";
     const existing = this.board.getItem(input.divergenceId) as BoardItem<DivergencePayload> | null;
@@ -228,10 +246,18 @@ export class SecretaryService {
 
     this.board.appendEvent(actor, "sovereign.decided", resolution, existing.id);
 
+    const followUp = this.onSovereignDecided?.(updated, input) ?? {};
+
     const participants = new Set(
       existing.payload.options
         .map((opt) => opt.proposedBy)
-        .filter((id): id is string => typeof id === "string" && id.length > 0 && id !== actor),
+        .filter(
+          (id): id is string =>
+            typeof id === "string" &&
+            id.length > 0 &&
+            id !== actor &&
+            id !== followUp.dispatchedAgentId,
+        ),
     );
     for (const memberId of participants) {
       this.board.sendMail({
@@ -244,6 +270,12 @@ export class SecretaryService {
       });
     }
 
-    return { divergence: updated, experimentTask };
+    return {
+      divergence: updated,
+      experimentTask,
+      ...(followUp.refItem !== undefined ? { refItem: followUp.refItem } : {}),
+      ...(followUp.rerunId ? { rerunId: followUp.rerunId } : {}),
+      ...(followUp.mergeConflict ? { mergeConflict: true } : {}),
+    };
   }
 }
