@@ -13,6 +13,8 @@ export interface UiActions {
   openTheater(divergenceId: string, opts?: { returnFocus?: HTMLElement | null }): void;
   /** Open the "new card" sheet. */
   openCreate(opts?: { returnFocus?: HTMLElement | null; parent?: string }): void;
+  /** Open the project's autonomy and budget settings. */
+  openSettings(opts?: { returnFocus?: HTMLElement | null }): void;
   /** Move the camera to an item without opening anything. */
   focusItem(itemId: string): void;
   /** The secretary dock element, used as the far end of attention pulses. */

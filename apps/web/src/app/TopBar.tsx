@@ -1,5 +1,7 @@
 import type { RefObject } from "react";
-import { GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, Plus, RotateCcw } from "lucide-react";
+import { AlertTriangle, Gauge, GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, Plus, RotateCcw } from "lucide-react";
+import { UNSUPPORTED_HINT } from "../lib/api";
+import { budgetHeadline, budgetLines, exhaustedText } from "../lib/autonomy";
 import { LOOP_MOCK } from "../lib/transport";
 import { useSociety, type ConnectionState } from "../store/society";
 import type { CanvasApi } from "../canvas/SocietyCanvas";
@@ -11,6 +13,52 @@ const CONNECTION: Record<ConnectionState, { dot: string; text: string }> = {
   reconnecting: { dot: "bg-attention keel-breathe", text: "重连中，稍后自动补齐" },
   offline: { dot: "bg-danger", text: "内核离线" },
 };
+
+/**
+ * Always on: "已用 / 上限" for the limit closest to running out, and the way into the autonomy settings.
+ * Out of budget it turns red and says so; on a kernel without M6a it greys out.
+ */
+function BudgetPill() {
+  const ui = useUi();
+  const support = useSociety((s) => s.autonomySupport);
+  const budget = useSociety((s) => s.budget);
+  const autonomy = useSociety((s) => s.autonomy);
+  if (support === "no") {
+    return (
+      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3" title={`${UNSUPPORTED_HINT}：自治与预算要等内核 M6a`} aria-label={`自治与预算：${UNSUPPORTED_HINT}`}>
+        <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
+        预算 · {UNSUPPORTED_HINT}
+      </button>
+    );
+  }
+  if (!budget) return null;
+  const head = budgetHeadline(budget);
+  const all = budgetLines(budget)
+    .map((l) => `${l.label} ${l.used}${l.limit ? ` / ${l.limit}` : "（不限）"}`)
+    .join("；");
+  const text = head.unlimited ? `已用 ${head.used} · 不限` : `${head.label} ${head.used} / ${head.limit}`;
+  const warn = !budget.exhausted && head.ratio !== null && head.ratio >= 0.8;
+  return (
+    <button
+      type="button"
+      onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}
+      title={`${all}。点开设置自治与预算`}
+      aria-label={budget.exhausted ? `预算已用完：${exhaustedText(budget)}。打开自治与预算` : `预算 ${text}${autonomy?.enabled ? "，自治已开" : ""}。打开自治与预算`}
+      className={`mr-1 flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-[12px] tabular-nums transition-colors ${
+        budget.exhausted
+          ? "border-danger bg-danger text-white hover:bg-danger/90"
+          : warn
+            ? "border-attention-line bg-attention-soft text-attention hover:border-attention"
+            : "border-line text-ink-2 hover:border-line-strong hover:text-ink"
+      }`}
+    >
+      {budget.exhausted ? <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" /> : <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />}
+      {budget.exhausted ? <b className="font-semibold">预算已用完</b> : <span>预算</span>}
+      <span className={budget.exhausted ? "text-white/85" : ""}>{budget.exhausted ? exhaustedText(budget) : text}</span>
+      {autonomy?.enabled && !budget.exhausted && <span className="rounded-full bg-intent-soft px-1.5 text-[11px] leading-[18px] text-intent">自治</span>}
+    </button>
+  );
+}
 
 export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
   const ui = useUi();
@@ -45,6 +93,7 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
           <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
           {status.text}
         </span>
+        <BudgetPill />
         <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
           <Plus size={15} strokeWidth={2} aria-hidden="true" />
           建卡
