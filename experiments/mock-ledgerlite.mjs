@@ -199,7 +199,8 @@ export async function mockLedgerlite(agent, packet, options) {
   }
   const key = experiment?.key;
   if (!Object.hasOwn(steps, key) && !hasExtension(key)) return "Mock 没有需要修改的实验卡";
-  const deliberateFailure = key === "record" && !packet.lastReviewComment;
+  const omitSubmission = process.argv.includes(`--mock-no-submit=${agent.id}`);
+  const deliberateFailure = key === "record" && !packet.lastReviewComment && !omitSubmission;
   if (!deliberateFailure) {
     if (hasExtension(key)) await writeExtension(key, options.cwd);
     else {
@@ -208,6 +209,7 @@ export async function mockLedgerlite(agent, packet, options) {
     }
   }
   const summary = deliberateFailure ? "Mock 提交初稿，校验接口仍待完成" : `Mock 完成 ${key}`;
+  if (omitSubmission) return `Mock 完成 ${key}，按场景跳过提交`;
   await keel("submit", summary);
   return summary;
 }

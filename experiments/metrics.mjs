@@ -170,6 +170,11 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     durationMs: Date.parse(metadata.finishedAt) - Date.parse(metadata.startedAt),
     peakTaskConcurrency: peakTaskConcurrency(events),
     ...usageTotals(events, runs),
+    unsubmittedCount: new Set([
+      ...runs.filter(({ state }) => state === "unsubmitted").map(({ runId }) => runId),
+      ...actions.filter(({ kind }) => kind === "unsubmitted").map(({ runId }) => runId),
+    ]).size,
+    transferCount: actions.filter(({ kind, source }) => kind === "assign" && source === "transfer").length,
     reworkCount: reviewEvents.filter((event) => event.payload.verdict === "changes").length
       + events.filter((event) => event.kind === "item.amended" && event.payload.reason === "peer-review:rejection-threshold").length,
     acceptancePassed: acceptance.every((result) => result.passed),
@@ -194,14 +199,14 @@ function percentage(value) {
 export function formatReport(results) {
   const report = [
     "# Keel EXP 实验报告", "",
-    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 费用（USD） | 返工 | 最终验收 | 用户出场 |",
-    "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |",
+    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 费用（USD） | 返工 | 未提交次数 | 转派次数 | 最终验收 | 用户出场 |",
+    "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
   const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? (m.mockDeclineOffers ? "（mock 全拒领）" : "（mock）") : ""}`;
   const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
   const value = (metric) => metric ?? "内核未提供";
   for (const m of results) {
-    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${value(m.costUsd)} | ${m.reworkCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
+    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${value(m.costUsd)} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
   report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 同文件跨成员改动 | 分工（实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");

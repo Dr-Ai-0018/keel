@@ -9,10 +9,12 @@ import {
 } from "./common.mjs";
 import { defaultMembers, prepareAgents, secretaryId } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
+import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 
 const conditions = ["C0", "C1", "C2", "C3"];
 const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
-  + "[--agents <ids>] --budget-usd <n> --timeout-min <n> [--stall-min <n>] [--dry-run [--mock-decline-offers]]";
+  + "[--agents <ids>] --budget-usd <n> --timeout-min <n> [--stall-min <n>] "
+  + "[--dry-run [--mock-decline-offers] [--mock-no-submit <agentId>]]";
 const pollMs = 200;
 const runsLimit = 200;
 const itemPath = (id) => `/api/items/${encodeURIComponent(id)}`;
@@ -27,6 +29,7 @@ function optionsFromArgs(args) {
       "stall-min": { type: "string", default: "2" },
       "dry-run": { type: "boolean", default: false },
       "mock-decline-offers": { type: "boolean", default: false },
+      "mock-no-submit": { type: "string" },
     },
   });
   const { project, condition } = values;
@@ -37,15 +40,17 @@ function optionsFromArgs(args) {
   const stallMs = Math.round(Number(values["stall-min"]) * 60_000);
   const dryRun = values["dry-run"];
   const mockDeclineOffers = values["mock-decline-offers"];
+  const mockNoSubmit = values["mock-no-submit"];
   if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
       || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
       || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
-      || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))) {
+      || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))
+      || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))) {
     throw new Error(usage);
   }
-  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers };
+  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers, mockNoSubmit };
 }
 
 function git(cwd, ...args) {
@@ -99,6 +104,7 @@ export function launchKernel(cwd, configPath, options) {
   const args = [];
   if (options.dryRun) args.push("--mock");
   if (options.mockDeclineOffers) args.push("--mock-decline-offers");
+  if (options.dryRun && options.mockNoSubmit) args.push(`--mock-no-submit=${options.mockNoSubmit}`);
   if (options.observeSubmit) args.push("--observe-submit");
   const child = fork(path.join(experimentsDir, "kernel-child.mjs"), args, {
     cwd, env: {
@@ -181,8 +187,10 @@ export async function readEvents(api, events) {
 
 function activeRuns(events) {
   const runs = new Map();
-  for (const { kind, actor, payload } of events) {
-    if (kind === "run.started" || kind === "run.queued") runs.set(payload.runId, actor);
+  for (const { kind, actor, payload, refId } of events) {
+    if (kind === "run.started" || kind === "run.queued") {
+      runs.set(payload.runId, { agentId: actor, itemId: refId, purpose: payload.purpose });
+    }
     if (kind === "run.finished" || kind === "run.cancelled") runs.delete(payload.runId);
   }
   return runs;
@@ -278,7 +286,7 @@ export async function dispatchReadyTasks({ tasks, agentIds, idle, cursor, recomm
   return cursor;
 }
 
-async function supervise({ api, cwd, tasks, metadata, log, events, actions, deadline }) {
+async function supervise({ api, cwd, tasks, metadata, log, events, actions, recovery, deadline }) {
   const { condition, agentIds, itemIds, stallMs } = metadata;
   const swarm = condition === "C2" || condition === "C3";
   const assigned = new Set();
@@ -288,6 +296,33 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
   let budgetReached = false;
   let lastEventAt = Date.now();
   let lastSeq;
+  async function recover(byId) {
+    trackUnsubmitted(events, recovery, actions);
+    const active = [...activeRuns(events).values()];
+    const busy = new Set(active.map(({ agentId }) => agentId));
+    const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
+    await recoverSubmissions({ recovery, byId, activeItems: new Set(active.map(({ itemId }) => itemId)), idle,
+      assign: async (item, agentId, source, feedback) => {
+        if (Date.now() >= deadline) throw new DOMException("补派时限已到", "TimeoutError");
+        const key = item.payload.exp?.key ?? item.id;
+        if (source === "transfer") {
+          if (swarm && item.payload.autonomy?.selfClaim !== false) {
+            await api("PATCH", itemPath(item.id), {
+              actor: human, payload: { autonomy: { ...item.payload.autonomy, selfClaim: false } },
+            });
+          }
+          await api("POST", `${itemPath(item.id)}/release`, { actor: human, nextState: "idle" });
+        }
+        const { runId } = await api("POST", `${itemPath(item.id)}/assign`, {
+          agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
+          prompt: `${feedback}\n\n任务 [${item.id}] ${item.title}\n${item.summary}`,
+        });
+        actions.push({ kind: "assign", itemId: item.id, agentId, runId, source, previousAgentId: item.owner, feedback });
+        await log(`${source === "retry" ? "补派" : "转派"} ${key} → ${agentId}`);
+      },
+    });
+    return idle;
+  }
   for (;;) {
     await readEvents(api, events);
     if (events.at(-1)?.seq !== lastSeq) {
@@ -297,6 +332,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
     const active = activeRuns(events);
     const { items } = await api("GET", "/api/board");
     const byId = new Map(items.map((item) => [item.id, item]));
+    trackUnsubmitted(events, recovery, actions);
     const allResolved = tasks.every((task) => byId.get(itemIds[task.key])?.status === "resolved")
       && items.filter((item) => item.zone === "tasks").every((item) => item.status === "resolved")
       && (!swarm || !items.some((item) => item.zone === "divergences" && item.status === "active"));
@@ -340,6 +376,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
       return "stalled";
     }
     if (swarm) {
+      await recover(byId);
       for (const task of tasks) {
         const id = itemIds[task.key];
         if (claimable.has(id) || !ready(task) || byId.get(id)?.status !== "active") continue;
@@ -381,8 +418,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
         }
       }
       await readEvents(api, events);
-      const busy = new Set(activeRuns(events).values());
-      const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
+      const idle = await recover(byId);
       try {
         cursor = await dispatchReadyTasks({
           tasks: tasks.filter((task) => !assigned.has(task.key) && ready(task)), agentIds, idle, cursor,
@@ -435,6 +471,7 @@ export async function runExperiment(options) {
   const metadata = { stallMs: 120_000, ...options, ...initial, startedAt: startedAt.toISOString(), itemIds: {} };
   const events = [];
   const actions = [];
+  const recovery = { offset: 0, missed: new Map(), pending: new Map() };
   const child = launchKernel(cwd, configPath, options);
   metadata.kernelPid = child.pid;
   console.log(`实验运行目录 ${cwd}`);
@@ -448,7 +485,7 @@ export async function runExperiment(options) {
     await log(`内核已启动，PID ${child.pid}，端口 ${address.port}`);
     metadata.autonomy = await configure(api, options);
     metadata.itemIds = await seed(api, tasks, options);
-    metadata.outcome = await supervise({ api, cwd, tasks, metadata, log, events, actions, deadline });
+    metadata.outcome = await supervise({ api, cwd, tasks, metadata, log, events, actions, recovery, deadline });
   } catch (error) {
     if (error.code === "BUDGET_EXHAUSTED") metadata.outcome = "budget_exhausted";
     else if (Date.now() >= deadline && error.name === "TimeoutError") metadata.outcome = "timeout";
@@ -474,6 +511,7 @@ export async function runExperiment(options) {
           await pause(pollMs);
         }
         await readEvents(api, events);
+        trackUnsubmitted(events, recovery, actions);
         await writeJson(path.join(out, "events.json"), events);
         await writeJson(path.join(out, "runs.json"), await exportRuns(api, events));
         await writeJson(path.join(out, "board.json"), (await api("GET", "/api/board")).items);

@@ -5,6 +5,7 @@ import { readJson, sortTasks } from "../common.mjs";
 import { calculateMetrics, divisionIndex } from "../metrics.mjs";
 import { dispatchReadyTasks } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
+import { recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
 
 const task = (key, dependsOn = [], keel = { tag: "storage" }) =>
   ({ key, dependsOn, acceptance: "node --test checks/task.check.mjs", payload: { keel } });
@@ -44,6 +45,39 @@ test("C1 defers a card without an idle candidate and continues to the next card"
   });
   assert.deepEqual(recommended, ["wait", "next", "last"]);
   assert.deepEqual(calls, [["next", "c", "llm"], ["last", "b", "llm"]]);
+});
+
+test("an unsubmitted task retries the same member, then transfers to an idle member", async () => {
+  const recovery = { offset: 0, missed: new Map(), pending: new Map() };
+  const actions = [];
+  const events = [];
+  const item = { id: "card", status: "active", ownerState: "editing", owner: "a" };
+  const assignments = [];
+  function finish(runId, actor = "a", purpose = "task") {
+    events.push({ kind: "run.finished", actor, refId: item.id,
+      payload: { runId, purpose, state: "unsubmitted", submitted: false } });
+    trackUnsubmitted(events, recovery, actions);
+  }
+  function recover(idle, activeItems = new Set()) {
+    return recoverSubmissions({ recovery, byId: new Map([[item.id, item]]), activeItems, idle: new Set(idle),
+      assign: async ({ id }, agentId, source, feedback) => assignments.push({ id, agentId, source, feedback }),
+    });
+  }
+  finish("original");
+  await recover(["b"]);
+  await recover(["a", "b"], new Set([item.id]));
+  assert.equal(assignments.length, 0);
+  await recover(["b", "a"]);
+  assert.deepEqual(assignments[0], { id: "card", agentId: "a", source: "retry", feedback: submissionReminder });
+  finish("review", "b", "review");
+  finish("retry");
+  await recover(["a"]);
+  assert.equal(assignments.length, 1);
+  await recover(["a", "b"]);
+  await recover(["a", "b"]);
+  assert.equal(assignments.length, 2);
+  assert.deepEqual({ ...assignments[1], feedback: undefined }, { id: "card", agentId: "b", source: "transfer", feedback: undefined });
+  assert.deepEqual(actions.map(({ runId, attempt }) => [runId, attempt]), [["original", 1], ["retry", 2]]);
 });
 
 test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {
