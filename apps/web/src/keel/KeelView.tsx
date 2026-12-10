@@ -129,18 +129,18 @@ export function KeelView() {
     const w = el.clientWidth - RAIL_W - 24;
     const h = el.clientHeight;
     const { minX, maxX, minY, maxY } = l.bounds;
-    // Shrink a little to show the whole level when that keeps text readable; otherwise frame "now".
-    // Whole level if it fits; otherwise from "now" to the pearl, so the head and its goal are in view.
-    const wide = (w - 48) / (maxX - minX) < 0.8;
-    const spanW = wide ? l.goal.x + 60 - (l.now - 60) : maxX - minX;
-    const k = Math.max(wide ? 0.56 : 0.6, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / spanW));
-    const content = (maxX - minX) * k;
+    // The whole level if it fits at a readable size; otherwise read "now" at full size
+    // and leave the rest of the dragon to a drag.
+    const whole = Math.min((h - 40) / (maxY - minY), (w - 48) / (maxX - minX));
+    let k: number;
     let x: number;
-    if (content <= w - 48) x = 24 + (w - 48 - content) / 2 - minX * k;
-    else {
-      x = Math.min(24 - minX * k, w - 24 - (l.goal.x + 60) * k);
-      // Never at the cost of the stage being worked on.
-      if (x + l.now * k < 24) x = 60 - l.now * k;
+    if (whole >= 0.8) {
+      k = Math.min(1, whole);
+      x = 24 + (w - 48 - (maxX - minX) * k) / 2 - minX * k;
+    } else {
+      k = Math.max(0.8, Math.min(1, (h - 40) / (maxY - minY)));
+      // A little of the walked body stays in view, so "now" reads as a continuation.
+      x = 40 - (l.now - 90) * k;
     }
     const y = h / 2 - ((minY + maxY) / 2) * k;
     setCam({ x, y, k });

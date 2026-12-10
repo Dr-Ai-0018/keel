@@ -101,6 +101,8 @@ export const HEAD_W = 150;
 export const TAIL_W = 64;
 /** The skull's length along the spine, from its back to the snout. */
 export const SKULL = 150;
+/** Room between a returning claw and the head, for the horn swept back under the jaw. */
+const CLAW_CLEAR = SKULL * 0.62;
 /** Belly ribs hang down from the body and sweep a little back, toward the tail. */
 const BELLY = { cos: Math.cos((74 * Math.PI) / 180), sin: Math.sin((74 * Math.PI) / 180), lean: -1 as const };
 /** How far a dorsal spine's tip sweeps back per unit of height. */
@@ -238,6 +240,42 @@ interface RibPlan {
   left: number;
   right: number;
 }
+/** What a direction occupies below the spine, as bands relative to its vertebra. */
+interface Band {
+  y0: number;
+  y1: number;
+  xl: number;
+  xr: number;
+}
+/**
+ * The bands a belly rib fills: each spur's name to its left, each finer rib and its
+ * name to its right, the rib itself. Neighbouring directions only need to keep apart
+ * where their bands share a height, so a deep finer rib does not push the next
+ * direction away when that one's names sit higher up.
+ */
+function bandsOf(p: RibPlan | null): Band[] {
+  if (!p) return [{ y0: -10, y1: 14, xl: -10, xr: 10 }];
+  const at = (s: number) => -BELLY.cos * s;
+  const bands: Band[] = [{ y0: 0, y1: p.length * BELLY.sin + 8, xl: at(p.length) - 8, xr: 8 }];
+  for (const { node, s, sub } of p.items) {
+    const x = at(s);
+    const y = s * BELLY.sin;
+    if (!sub) bands.push({ y0: y - 10, y1: y + 10, xl: x - SPUR - SPUR_DOT / 2 - 5 - spurLabelW(node), xr: x + 6 });
+    else {
+      // A finer rib runs forward and down: slice it, so only the part at a height counts there.
+      const drop = sub.length * (SUB.sin / SUB.cos);
+      const names = Math.max(0, ...sub.node.children.map((c) => spurLabelW(c) + 26));
+      for (let k = 0; k < 4; k++)
+        bands.push({
+          y0: y + (drop * k) / 4 - 14,
+          y1: y + (drop * (k + 1)) / 4 + SUB_SPUR + 18,
+          xl: x - 6,
+          xr: x + (sub.length * (k + 1)) / 4 + (k === 3 ? Math.max(names, 8 + sub.tipW) : names),
+        });
+    }
+  }
+  return bands;
+}
 
 function planSub(node: KeelNode, describe: (n: KeelNode) => string): SubPlan {
   const spurs: number[] = [];
@@ -362,16 +400,19 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
    */
   const placeBody = (nodes: KeelNode[], x0: number, planned: boolean): number => {
     let prevBx = -Infinity;
-    let prevRight = 0;
     let end = x0 + 20;
+    const placed: Band[] = [];
     const boxes: Array<{ l: number; r: number; top: number; bottom: number }> = [];
     nodes.forEach((node, i) => {
       const deep = node.children.length > 0;
       const p = deep ? planRib(node, -1, 1, opts.describe) : null;
       // Spur names reach back to the left of the belly rib; finer ribs reach forward.
-      const left = p ? p.left + p.length * BELLY.cos : 10;
-      const right = p ? p.right : 10;
-      let bx = Number.isFinite(prevBx) ? Math.max(prevBx + 40, prevBx + prevRight + left + 14) : x0 + left + 8;
+      const bands = bandsOf(p);
+      const reach = Math.max(...bands.map((b) => -b.xl));
+      let bx = Number.isFinite(prevBx) ? prevBx + 40 : x0 + reach + 8;
+      // Close up to everything already below the spine, but only where heights meet.
+      for (const b of bands)
+        for (const o of placed) if (b.y0 < o.y1 + 4 && o.y0 < b.y1 + 4) bx = Math.max(bx, o.xr - b.xl + 14);
       const tipW = textWidth(prefixOf(node) + node.title, 12.5) + textWidth(opts.describe(node), 11) + (node.isNew ? 40 : 22);
       // A spine with no tasks of its own ends in its node; its name sits just above that.
       const lift = deep ? 0 : 10;
@@ -405,8 +446,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       grow(b.r, 0);
       order++;
       prevBx = bx;
-      prevRight = right;
-      end = Math.max(end, bx + right + 10, b.r);
+      for (const o of bands) placed.push({ ...o, xl: o.xl + bx, xr: o.xr + bx });
+      end = Math.max(end, bx + Math.max(...bands.map((o) => o.xr)) + 10, b.r);
     });
     return end + 18;
   };
@@ -546,7 +587,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     // Drilled in: the focused node is a smaller dragon, its children the body.
     const all = [...spine.branches, ...collectBranches(spine)];
     let end = placeBody(spine.children, x, false);
-    end = placeBranches(all.filter((n) => !isExperiment(n)), end, false);
+    const claws = all.filter((n) => !isExperiment(n));
+    end = placeBranches(claws, end, false) + (claws.length ? CLAW_CLEAR : 0);
     x = placeHead(end, all.filter(isExperiment));
     solidTo = out.head;
     x += 10;
@@ -574,7 +616,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
         const claws = when === "current" ? branches.filter((n) => !isExperiment(n)) : branches;
         end = placeBranches(claws, end, when === "future");
         if (when !== "current") out.markers.push({ key: `se:${stage.id}`, kind: "stage-end", x: end, y: 0, tone: "main", filled: stage.state === "done" });
-        x = end + 26;
+        // A claw coming back must land clear of the horn the skull sweeps back under its jaw.
+        x = end + 26 + (when === "current" && claws.length ? CLAW_CLEAR : 0);
       }
       if (when === "current") {
         x = placeHead(x - 16, open ? branches.filter(isExperiment) : []) + 16;

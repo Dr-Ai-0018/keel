@@ -3,6 +3,7 @@ import { motion, useReducedMotion } from "motion/react";
 import type { KeelTree } from "../model";
 import {
   buildSerpentGeometry,
+  LABEL_TYPE,
   type AtlasMilestone,
   type HeadGeometry,
   type LimbPart,
@@ -238,7 +239,7 @@ function DragonPearl({ pearl, ids }: { pearl: PearlGeometry; ids: DefIds }) {
       <g transform={`translate(${pearl.labelX} ${pearl.labelY})`}>
         <text
           textAnchor={pearl.labelAlign}
-          fontSize="13.5"
+          fontSize={LABEL_TYPE.goal}
           fontWeight="600"
           fill="var(--color-ink)"
         >
@@ -246,9 +247,9 @@ function DragonPearl({ pearl, ids }: { pearl: PearlGeometry; ids: DefIds }) {
         </text>
         {pearl.caption && (
           <text
-            y="17"
+            y={LABEL_TYPE.goalCaptionY}
             textAnchor={pearl.labelAlign}
-            fontSize="11.5"
+            fontSize={LABEL_TYPE.goalCaption}
             fill="var(--color-ink-3)"
           >
             {pearl.caption}
@@ -365,8 +366,8 @@ function MilestoneNode({
         )}
         <text
           x="11"
-          y="18"
-          fontSize="12.5"
+          y={LABEL_TYPE.titleY}
+          fontSize={LABEL_TYPE.title}
           fontWeight={isCurrent ? "600" : "500"}
           fill={isCurrent ? "var(--color-intent)" : isFuture ? "var(--color-ink-2)" : "var(--color-ink)"}
         >
@@ -375,8 +376,8 @@ function MilestoneNode({
         </text>
         <text
           x="11"
-          y="33.5"
-          fontSize="10.8"
+          y={LABEL_TYPE.metaY}
+          fontSize={LABEL_TYPE.meta}
           fill={isCurrent ? "var(--color-intent)" : "var(--color-ink-3)"}
           opacity={isCurrent ? 0.88 : 1}
         >

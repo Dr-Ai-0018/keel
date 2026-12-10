@@ -119,6 +119,11 @@ export interface SerpentGeometry {
   };
 }
 
+/**
+ * Milestone labels are drawn in viewBox units and the atlas is usually shown a little
+ * smaller than 1440 wide (beside the rail), so the type is set a size up.
+ */
+export const LABEL_TYPE = { title: 14.5, meta: 12.5, height: 48, titleY: 21, metaY: 38.5, goal: 15.5, goalCaption: 13, goalCaptionY: 19 } as const;
 const VIEW_W = 1440;
 const VIEW_H = 760;
 const SEGMENT_COUNT = 10;
@@ -500,7 +505,7 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
         ? 115
         : 150;
   const pearlLabelWidth = Math.ceil(
-    Math.max(estimateTextWidth(tree.goal.title, 13.5), estimateTextWidth(tree.goal.caption, 11.5)) + 34,
+    Math.max(estimateTextWidth(tree.goal.title, LABEL_TYPE.goal), estimateTextWidth(tree.goal.caption, LABEL_TYPE.goalCaption)) + 34,
   );
   const pearlRightMargin = clamp(pearlLabelWidth + 24, 128, 195);
 
@@ -685,8 +690,8 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
             ? `未开始 · ${done} / ${total}`
             : "未开始";
 
-    const w = Math.ceil(Math.max(estimateTextWidth(titleLine, 12.5), estimateTextWidth(meta, 11)) + 22);
-    const h = 42;
+    const w = Math.ceil(Math.max(estimateTextWidth(titleLine, LABEL_TYPE.title), estimateTextWidth(meta, LABEL_TYPE.meta)) + 22);
+    const h = LABEL_TYPE.height;
     const offsetDist = item.status === "future" ? 64 : item.status === "current" ? 132 : 98;
     const side = item.preferredSide;
     // Nudge the current neck label slightly left so the antlers sweep cleanly beside it.
