@@ -24,6 +24,7 @@ export interface AdapterInvokeOptions {
   signal?: AbortSignal;
   envOverrides?: Record<string, string>;
   onSessionId?: (sessionId: string) => void;
+  onUsage?: (usage: RunUsage) => void;
   onStreamEvent?: (event: { kind: string; text?: string; raw?: unknown }) => void;
 }
 
@@ -141,6 +142,7 @@ export class RuntimeService {
   private readonly agentQueues = new Map<string, QueuedRunEntry[]>();
   private readonly runningAgents = new Set<string>();
   private readonly pendingPromises = new Set<Promise<unknown>>();
+  private readonly sessionCumulativeCost = new Map<string, number>();
 
   constructor(
     db: DatabaseSync,
@@ -279,10 +281,90 @@ export class RuntimeService {
   saveSession(agentId: string, itemId: string, sessionId: string): void {
     this.db
       .prepare(
-        `INSERT OR REPLACE INTO agent_sessions (agent_id, item_id, session_id, updated_at)
-         VALUES (?, ?, ?, ?)`,
+        `INSERT INTO agent_sessions (agent_id, item_id, session_id, updated_at)
+         VALUES (?, ?, ?, ?)
+         ON CONFLICT(agent_id, item_id) DO UPDATE SET
+           session_id = excluded.session_id,
+           last_total_cost_usd = CASE
+             WHEN agent_sessions.session_id = excluded.session_id THEN agent_sessions.last_total_cost_usd
+             ELSE NULL
+           END,
+           updated_at = excluded.updated_at`,
       )
       .run(agentId, itemId, sessionId, new Date().toISOString());
+  }
+
+  private getLastSessionCumulativeCost(sessionId: string): number | undefined {
+    const inMemory = this.sessionCumulativeCost.get(sessionId);
+    if (inMemory !== undefined) {
+      return inMemory;
+    }
+    const row = this.db
+      .prepare(
+        `SELECT last_total_cost_usd FROM agent_sessions
+         WHERE session_id = ? AND last_total_cost_usd IS NOT NULL
+         ORDER BY updated_at DESC LIMIT 1`,
+      )
+      .get(sessionId) as { last_total_cost_usd: number } | undefined;
+    if (row && typeof row.last_total_cost_usd === "number" && Number.isFinite(row.last_total_cost_usd)) {
+      this.sessionCumulativeCost.set(sessionId, row.last_total_cost_usd);
+      return row.last_total_cost_usd;
+    }
+    return undefined;
+  }
+
+  private saveSessionCumulativeCost(
+    sessionId: string,
+    cumulativeCostUsd: number,
+    agentId?: string,
+    itemId?: string,
+  ): void {
+    this.sessionCumulativeCost.set(sessionId, cumulativeCostUsd);
+    if (agentId && itemId) {
+      this.db
+        .prepare(
+          `UPDATE agent_sessions
+           SET last_total_cost_usd = ?, updated_at = ?
+           WHERE agent_id = ? AND item_id = ? AND session_id = ?`,
+        )
+        .run(cumulativeCostUsd, new Date().toISOString(), agentId, itemId, sessionId);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE agent_sessions
+           SET last_total_cost_usd = ?, updated_at = ?
+           WHERE session_id = ?`,
+        )
+        .run(cumulativeCostUsd, new Date().toISOString(), sessionId);
+    }
+  }
+
+  private normalizeRunUsage(
+    adapterKind: AgentDescriptor["adapter"],
+    rawUsage: RunUsage | undefined,
+    sessionId: string | undefined,
+    isResumed: boolean,
+    agentId: string,
+    itemId?: string,
+  ): RunUsage | undefined {
+    if (!rawUsage) {
+      return undefined;
+    }
+    // Claude CLI reports session-cumulative total_cost_usd; convert to per-run incremental cost.
+    if (adapterKind === "claude-cli" && rawUsage.totalCostUsd !== undefined && sessionId) {
+      const prevCumulative = this.getLastSessionCumulativeCost(sessionId);
+      const rawCost = rawUsage.totalCostUsd;
+      const incrementalCost =
+        isResumed && prevCumulative !== undefined && rawCost >= prevCumulative
+          ? Number((rawCost - prevCumulative).toFixed(6))
+          : rawCost;
+      this.saveSessionCumulativeCost(sessionId, rawCost, agentId, itemId);
+      return {
+        ...rawUsage,
+        totalCostUsd: incrementalCost,
+      };
+    }
+    return rawUsage;
   }
 
   clearSavedSession(agentId: string, itemId: string): void {
@@ -331,7 +413,11 @@ export class RuntimeService {
     });
 
     const allArtifacts = detail.itemId ? this.board.getArtifactsForItem(detail.itemId) : [];
-    detail.artifacts = allArtifacts.filter((a) => a.payload.runId === runId);
+    detail.artifacts = allArtifacts.filter(
+      (a) =>
+        a.payload.runId === runId ||
+        (Array.isArray(a.payload.runIds) && (a.payload.runIds as unknown[]).includes(runId)),
+    );
     return detail;
   }
 
@@ -539,6 +625,14 @@ export class RuntimeService {
     if (existing.state !== "queued" && existing.state !== "running") {
       throw new KernelError(`Run ${runId} is already ${existing.state} and cannot be cancelled.`, 409, "RUN_NOT_CANCELLABLE");
     }
+    const activeTokenCtx = this.getRunTokenContextByRunId(runId);
+    if (existing.submitted || activeTokenCtx?.submitted) {
+      throw new KernelError(
+        `Run ${runId} has already submitted and is finalizing; it cannot be cancelled.`,
+        409,
+        "RUN_NOT_CANCELLABLE",
+      );
+    }
 
     const now = new Date().toISOString();
 
@@ -592,7 +686,7 @@ export class RuntimeService {
       return null;
     }
     const item = this.board.getItem(itemId);
-    if (item && item.status !== "resolved" && item.owner === agentId) {
+    if (item && item.status !== "resolved" && item.owner === agentId && item.ownerState !== "reviewing") {
       this.db
         .prepare(`UPDATE board_items SET owner_state = 'editing', updated_at = ? WHERE id = ?`)
         .run(new Date().toISOString(), itemId);
@@ -708,6 +802,7 @@ export class RuntimeService {
     };
 
     let observedSessionId: string | undefined = effectiveResumeSessionId;
+    let observedUsage: RunUsage | undefined;
     const recordObservedSession = (sid: string): void => {
       if (!sid) return;
       observedSessionId = sid;
@@ -725,6 +820,9 @@ export class RuntimeService {
         signal: controller.signal,
         envOverrides,
         onSessionId: recordObservedSession,
+        onUsage: (usage) => {
+          observedUsage = usage;
+        },
         onStreamEvent: (streamEvent) => {
           this.board.appendEvent(
             agentId,
@@ -765,9 +863,18 @@ export class RuntimeService {
         if (cancelledSid && options.sliceId) {
           this.saveSession(agentId, options.sliceId, cancelledSid);
         }
+        const cancelledUsage = this.normalizeRunUsage(
+          agent.adapter,
+          result.usage ?? observedUsage,
+          cancelledSid ?? undefined,
+          Boolean(usedResumeId && cancelledSid === usedResumeId),
+          agentId,
+          options.sliceId,
+        );
+        const cancelledUsageJson = cancelledUsage ? JSON.stringify(cancelledUsage) : null;
         this.db
-          .prepare(`UPDATE runs SET duration_ms = ?, session_id = ? WHERE id = ?`)
-          .run(durationMs, cancelledSid, runId);
+          .prepare(`UPDATE runs SET duration_ms = ?, session_id = ?, usage_json = ?, error = 'Cancelled by user' WHERE id = ?`)
+          .run(durationMs, cancelledSid, cancelledUsageJson, runId);
         this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
         return {
           runId,
@@ -797,7 +904,15 @@ export class RuntimeService {
       const requireSub = options.requireSubmission === true && Boolean(options.sliceId);
       const isUnsubmitted = requireSub && !tokenCtx.submitted && !tokenCtx.blocked;
       const finalState: RunState = isUnsubmitted ? "unsubmitted" : "finished";
-      const usageJson = result.usage ? JSON.stringify(result.usage) : null;
+      const normalizedUsage = this.normalizeRunUsage(
+        agent.adapter,
+        result.usage ?? observedUsage,
+        resolvedSessionId,
+        Boolean(usedResumeId && resolvedSessionId === usedResumeId),
+        agentId,
+        options.sliceId,
+      );
+      const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
 
       this.db
         .prepare(
@@ -839,7 +954,7 @@ export class RuntimeService {
           durationMs,
           summary,
           submitted: tokenCtx.submitted,
-          ...(result.usage ? { usage: result.usage } : {}),
+          ...(normalizedUsage ? { usage: normalizedUsage } : {}),
         },
         options.sliceId ?? null,
       );
@@ -854,19 +969,32 @@ export class RuntimeService {
       };
     } catch (err) {
       const durationMs = Date.now() - startMs;
-      const error = err instanceof Error ? err.message : String(err);
       const wasCancelled = controller.signal.aborted;
+      const error = wasCancelled
+        ? "Cancelled by user"
+        : err instanceof Error
+          ? err.message
+          : String(err);
       const finalState: RunState = wasCancelled ? "cancelled" : "failed";
 
       if (observedSessionId && options.sliceId) {
         this.saveSession(agentId, options.sliceId, observedSessionId);
       }
+      const failedUsage = this.normalizeRunUsage(
+        agent.adapter,
+        observedUsage,
+        observedSessionId,
+        Boolean(effectiveResumeSessionId && observedSessionId === effectiveResumeSessionId),
+        agentId,
+        options.sliceId,
+      );
+      const failedUsageJson = failedUsage ? JSON.stringify(failedUsage) : null;
 
       this.db
         .prepare(
-          `UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+          `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
         )
-        .run(finalState, observedSessionId ?? null, error, durationMs, new Date().toISOString(), runId);
+        .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
       this.db.prepare(`UPDATE agents SET status = ? WHERE id = ?`).run(wasCancelled ? "idle" : "error", agentId);
       this.board.appendEvent(
         agentId,
@@ -880,6 +1008,7 @@ export class RuntimeService {
           durationMs,
           summary: error.slice(0, 400),
           submitted: tokenCtx.submitted,
+          ...(failedUsage ? { usage: failedUsage } : {}),
         },
         options.sliceId ?? null,
       );

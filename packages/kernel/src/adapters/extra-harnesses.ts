@@ -312,7 +312,7 @@ export class AgyCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
-        throw new Error("agy CLI cancelled");
+        throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
         throw new Error(`agy CLI timed out after ${options.timeoutMs}ms`);
@@ -384,7 +384,11 @@ export class GrokCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
-        throw new Error("Grok CLI cancelled");
+        const partial = parseClaudeEvents(run.events);
+        if (partial.usage) {
+          options.onUsage?.(partial.usage);
+        }
+        throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
         throw new Error(`Grok CLI timed out after ${options.timeoutMs}ms`);
@@ -468,7 +472,7 @@ export class DshCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
-        throw new Error("DSH CLI cancelled");
+        throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
         throw new Error(`DSH CLI timed out after ${options.timeoutMs}ms`);
@@ -544,7 +548,7 @@ export class PiCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
-        throw new Error("Pi CLI cancelled");
+        throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
         throw new Error(`Pi CLI timed out after ${options.timeoutMs}ms`);

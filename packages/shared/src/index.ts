@@ -64,12 +64,26 @@ export interface RunResultBlock {
   }>;
 }
 
+/**
+ * Normalized token & cost usage for a single agent run.
+ *
+ * Conventions:
+ * - `inputTokens`: non-cached input tokens only (adapters whose raw `input_tokens`
+ *   includes cached tokens, such as Codex, subtract `cachedInputTokens`).
+ * - `cachedInputTokens`: input tokens served from prompt cache.
+ * - `cacheCreationTokens`: input tokens written to prompt cache.
+ * - `outputTokens`: output tokens generated in this run.
+ * - `totalCostUsd`: incremental USD cost for this single run (session-cumulative
+ *   adapters such as Claude CLI are diffed against the previous cumulative total).
+ */
 export interface RunUsage {
   inputTokens?: number;
   outputTokens?: number;
   cachedInputTokens?: number;
   cacheCreationTokens?: number;
   totalCostUsd?: number;
+  /** False when `inputTokens` excludes `cachedInputTokens` (normalized default). */
+  inputTokensIncludesCache?: boolean;
 }
 
 export interface RunSummary {

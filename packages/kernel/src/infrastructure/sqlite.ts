@@ -99,6 +99,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       agent_id TEXT NOT NULL,
       item_id TEXT NOT NULL,
       session_id TEXT NOT NULL,
+      last_total_cost_usd REAL,
       updated_at TEXT NOT NULL,
       PRIMARY KEY (agent_id, item_id)
     );
@@ -118,6 +119,9 @@ export function openDatabase(dbPath: string): DatabaseSync {
     ["submitted", "INTEGER NOT NULL DEFAULT 0"],
     ["skip_review", "INTEGER NOT NULL DEFAULT 0"],
     ["prompt", "TEXT"],
+  ]);
+  ensureColumns(db, "agent_sessions", [
+    ["last_total_cost_usd", "REAL"],
   ]);
 
   return db;

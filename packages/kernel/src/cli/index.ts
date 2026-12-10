@@ -33,6 +33,24 @@ function requireRunId(): string {
   return runIdEnv;
 }
 
+function inferArtifactKindFromPath(filePath: string): "diff" | "doc" | "test" {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".diff") || lower.endsWith(".patch")) {
+    return "diff";
+  }
+  if (/(^|[\\/._-])(test|spec)([\\/._-]|$)/.test(lower)) {
+    return "test";
+  }
+  return "doc";
+}
+
+function looksLikeFilePath(raw: string): boolean {
+  if (!raw || /\s/.test(raw)) {
+    return false;
+  }
+  return /[\\/]/.test(raw) || /\.[a-z0-9]{1,8}$/i.test(raw);
+}
+
 function parseFlags(args: string[]): { flags: Record<string, string>; positional: string[] } {
   const flags: Record<string, string> = {};
   const positional: string[] = [];
@@ -132,12 +150,11 @@ async function main(): Promise<void> {
     const { flags, positional } = parseFlags(subArgs);
     const rawPos = positional.join(" ").trim();
     let title = flags.title ?? "";
-    let kind = flags.kind ?? "note";
     let body = flags.body;
     let filePath = flags.path;
 
     if (!title && rawPos) {
-      if (fs.existsSync(rawPos)) {
+      if (fs.existsSync(rawPos) || looksLikeFilePath(rawPos)) {
         filePath = filePath ?? rawPos;
         title = rawPos;
       } else {
@@ -145,6 +162,7 @@ async function main(): Promise<void> {
         body = body ?? rawPos;
       }
     }
+    const kind = flags.kind ?? (filePath ? inferArtifactKindFromPath(filePath) : "note");
     if (!title) {
       throw new Error("Usage: keel artifact add <pathOrText> | --title <t> --kind <diff|doc|test|note> [--body <b>] [--path <p>]");
     }

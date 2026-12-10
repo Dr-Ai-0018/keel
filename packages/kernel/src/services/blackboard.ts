@@ -18,6 +18,21 @@ import type { KernelEventBus } from "./event-bus.ts";
 const VALID_OWNER_STATES = new Set<OwnerState>(["idle", "editing", "waiting", "reviewing", "done"]);
 const VALID_ARTIFACT_KINDS = new Set<ArtifactKind>(["diff", "doc", "test", "note"]);
 
+function normalizeArtifactPath(rawPath: string): string {
+  return rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+function inferArtifactKind(filePath: string): ArtifactKind {
+  const lower = filePath.toLowerCase();
+  if (lower.endsWith(".diff") || lower.endsWith(".patch")) {
+    return "diff";
+  }
+  if (/(^|[\\/._-])(test|spec)([\\/._-]|$)/.test(lower)) {
+    return "test";
+  }
+  return "doc";
+}
+
 function assertValidOwnerState(state: string, fieldName: string): asserts state is OwnerState {
   if (!VALID_OWNER_STATES.has(state as OwnerState)) {
     throw new KernelError(`Invalid ${fieldName}: ${state}`, 400);
@@ -544,10 +559,67 @@ export class BlackboardService {
     if (!parent) {
       throw new KernelError(`Board item not found: ${input.itemId}`, 400, "ITEM_NOT_FOUND");
     }
-    const artifactKind = input.kind ?? "note";
+    const artifactKind = input.kind ?? (input.path ? inferArtifactKind(input.path) : "note");
     if (!VALID_ARTIFACT_KINDS.has(artifactKind)) {
       throw new KernelError(`Invalid artifact kind: ${String(artifactKind)}`, 400, "INVALID_ARTIFACT_KIND");
     }
+
+    const normalizedPath = input.path ? normalizeArtifactPath(input.path) : null;
+    const existingSamePath = normalizedPath
+      ? this.getArtifactsForItem(input.itemId).find(
+          (a) => a.status === "active" && a.filePath && normalizeArtifactPath(a.filePath) === normalizedPath,
+        )
+      : undefined;
+
+    if (existingSamePath) {
+      const prevRunIds = Array.isArray(existingSamePath.payload.runIds)
+        ? (existingSamePath.payload.runIds as unknown[]).filter((id): id is string => typeof id === "string")
+        : typeof existingSamePath.payload.runId === "string"
+          ? [existingSamePath.payload.runId]
+          : [];
+      const nextRunIds =
+        input.runId && !prevRunIds.includes(input.runId) ? [...prevRunIds, input.runId] : prevRunIds;
+      const nextSummary = input.body ?? (input.path ? `File: ${input.path}` : existingSamePath.summary);
+      const nextPayload: Record<string, unknown> = {
+        ...existingSamePath.payload,
+        artifactKind,
+        body: input.body ?? existingSamePath.payload.body ?? null,
+        runId: input.runId ?? existingSamePath.payload.runId ?? null,
+        runIds: nextRunIds,
+      };
+      const now = nowIso();
+      this.db
+        .prepare(
+          `UPDATE board_items
+           SET kind = ?, title = ?, summary = ?, file_path = ?, payload = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          artifactKind,
+          input.title || existingSamePath.title,
+          nextSummary,
+          input.path ?? existingSamePath.filePath,
+          JSON.stringify(nextPayload),
+          now,
+          existingSamePath.id,
+        );
+      const artifact = this.getItem(existingSamePath.id)!;
+      const event = this.appendEvent(
+        input.actor,
+        "artifact.added",
+        {
+          artifactId: artifact.id,
+          title: artifact.title,
+          kind: artifactKind,
+          path: input.path ?? null,
+          runId: input.runId ?? null,
+          updated: true,
+        },
+        input.itemId,
+      );
+      return { artifact, event };
+    }
+
     const artifact = this.createItem({
       zone: "artifacts",
       kind: artifactKind,
@@ -559,6 +631,7 @@ export class BlackboardService {
         artifactKind,
         body: input.body ?? null,
         runId: input.runId ?? null,
+        runIds: input.runId ? [input.runId] : [],
         links: { derivedFrom: [input.itemId] },
       },
     });

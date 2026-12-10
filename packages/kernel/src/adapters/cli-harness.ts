@@ -70,6 +70,66 @@ function toOptionalNum(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+function normalizeCodexUsage(u: Record<string, unknown>): RunUsage | undefined {
+  const rawInput = toOptionalNum(u.input_tokens);
+  const cachedInput = toOptionalNum(u.cached_input_tokens);
+  // Codex reports input_tokens inclusive of cached_input_tokens; normalize to non-cached input.
+  const inputTokens =
+    rawInput !== undefined && cachedInput !== undefined && rawInput >= cachedInput
+      ? rawInput - cachedInput
+      : rawInput;
+  const outputTokens = toOptionalNum(u.output_tokens);
+  const parsedUsage: RunUsage = {
+    inputTokens,
+    outputTokens,
+    cachedInputTokens: cachedInput,
+    inputTokensIncludesCache: false,
+  };
+  if (inputTokens !== undefined || outputTokens !== undefined || cachedInput !== undefined) {
+    return parsedUsage;
+  }
+  return undefined;
+}
+
+function extractClaudeAssistantUsage(msg: Record<string, unknown>): RunUsage | undefined {
+  if (typeof msg.usage !== "object" || msg.usage === null) {
+    return undefined;
+  }
+  const u = msg.usage as Record<string, unknown>;
+  const inputTokens = toOptionalNum(u.input_tokens);
+  const outputTokens = toOptionalNum(u.output_tokens);
+  const cachedInputTokens = toOptionalNum(u.cache_read_input_tokens);
+  const cacheCreationTokens = toOptionalNum(u.cache_creation_input_tokens);
+  if (
+    inputTokens === undefined &&
+    outputTokens === undefined &&
+    cachedInputTokens === undefined &&
+    cacheCreationTokens === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    inputTokens,
+    outputTokens,
+    cachedInputTokens,
+    cacheCreationTokens,
+    inputTokensIncludesCache: false,
+  };
+}
+
+function accumulateUsage(base: RunUsage | undefined, delta: RunUsage): RunUsage {
+  const add = (a?: number, b?: number): number | undefined =>
+    a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
+  return {
+    inputTokens: add(base?.inputTokens, delta.inputTokens),
+    outputTokens: add(base?.outputTokens, delta.outputTokens),
+    cachedInputTokens: add(base?.cachedInputTokens, delta.cachedInputTokens),
+    cacheCreationTokens: add(base?.cacheCreationTokens, delta.cacheCreationTokens),
+    totalCostUsd: delta.totalCostUsd ?? base?.totalCostUsd,
+    inputTokensIncludesCache: false,
+  };
+}
+
 export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
   let sessionId: string | undefined;
   let finalMessage: string | null = null;
@@ -92,14 +152,9 @@ export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcom
     } else if (type === "turn.completed") {
       done = true;
       if (typeof parsed.usage === "object" && parsed.usage !== null) {
-        const u = parsed.usage as Record<string, unknown>;
-        const parsedUsage: RunUsage = {
-          inputTokens: toOptionalNum(u.input_tokens),
-          outputTokens: toOptionalNum(u.output_tokens),
-          cachedInputTokens: toOptionalNum(u.cached_input_tokens),
-        };
-        if (Object.values(parsedUsage).some((v) => v !== undefined)) {
-          usage = parsedUsage;
+        const normalized = normalizeCodexUsage(parsed.usage as Record<string, unknown>);
+        if (normalized) {
+          usage = normalized;
         }
       }
     } else if (type === "turn.failed" || type === "error") {
@@ -123,7 +178,8 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
-  let usage: RunUsage | undefined;
+  let streamedUsage: RunUsage | undefined;
+  let resultUsage: RunUsage | undefined;
 
   for (const { parsed } of events) {
     if (!parsed) {
@@ -140,6 +196,10 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
       sessionId = parsed.session_id;
     } else if (type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
       const msg = parsed.message as Record<string, unknown>;
+      const msgUsage = extractClaudeAssistantUsage(msg);
+      if (msgUsage) {
+        streamedUsage = accumulateUsage(streamedUsage, msgUsage);
+      }
       if (Array.isArray(msg.content)) {
         const texts = msg.content
           .filter(
@@ -159,15 +219,26 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
       const u = typeof parsed.usage === "object" && parsed.usage !== null
         ? (parsed.usage as Record<string, unknown>)
         : null;
-      const parsedUsage: RunUsage = {
-        inputTokens: toOptionalNum(u?.input_tokens),
-        outputTokens: toOptionalNum(u?.output_tokens),
-        cachedInputTokens: toOptionalNum(u?.cache_read_input_tokens),
-        cacheCreationTokens: toOptionalNum(u?.cache_creation_input_tokens),
-        totalCostUsd: toOptionalNum(parsed.total_cost_usd),
-      };
-      if (Object.values(parsedUsage).some((v) => v !== undefined)) {
-        usage = parsedUsage;
+      const inputTokens = toOptionalNum(u?.input_tokens);
+      const outputTokens = toOptionalNum(u?.output_tokens);
+      const cachedInputTokens = toOptionalNum(u?.cache_read_input_tokens);
+      const cacheCreationTokens = toOptionalNum(u?.cache_creation_input_tokens);
+      const totalCostUsd = toOptionalNum(parsed.total_cost_usd);
+      if (
+        inputTokens !== undefined ||
+        outputTokens !== undefined ||
+        cachedInputTokens !== undefined ||
+        cacheCreationTokens !== undefined ||
+        totalCostUsd !== undefined
+      ) {
+        resultUsage = {
+          inputTokens,
+          outputTokens,
+          cachedInputTokens,
+          cacheCreationTokens,
+          totalCostUsd,
+          inputTokensIncludesCache: false,
+        };
       }
       if (parsed.is_error === true || (typeof parsed.subtype === "string" && parsed.subtype !== "success")) {
         reportedError =
@@ -180,7 +251,7 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
     }
   }
 
-  return { sessionId, finalMessage, done, reportedError, usage };
+  return { sessionId, finalMessage, done, reportedError, usage: resultUsage ?? streamedUsage };
 }
 
 export class CodexCliAdapter implements AgentAdapter {
@@ -238,6 +309,12 @@ export class CodexCliAdapter implements AgentAdapter {
         if (type === "thread.started" && typeof parsed.thread_id === "string" && parsed.thread_id.length > 0) {
           options.onSessionId?.(parsed.thread_id);
         }
+        if (type === "turn.completed" && typeof parsed.usage === "object" && parsed.usage !== null) {
+          const normalized = normalizeCodexUsage(parsed.usage as Record<string, unknown>);
+          if (normalized) {
+            options.onUsage?.(normalized);
+          }
+        }
         if (type === "item.completed" && typeof parsed.item === "object" && parsed.item !== null) {
           const item = parsed.item as Record<string, unknown>;
           if (item.type === "agent_message" && typeof item.text === "string") {
@@ -248,7 +325,11 @@ export class CodexCliAdapter implements AgentAdapter {
     });
 
     if (run.cancelled) {
-      throw new Error("Codex CLI cancelled");
+      const partial = parseCodexEvents(run.events);
+      if (partial.usage) {
+        options.onUsage?.(partial.usage);
+      }
+      throw new Error("Cancelled by user");
     }
     if (run.timedOut) {
       throw new Error(`Codex CLI timed out after ${options.timeoutMs}ms`);
@@ -293,6 +374,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
       args.push("--resume", options.resumeSessionId);
     }
 
+    let streamedClaudeUsage: RunUsage | undefined;
     const run = await runManagedJsonlProcess({
       command: launcher.command,
       args,
@@ -316,6 +398,11 @@ export class ClaudeCliAdapter implements AgentAdapter {
         }
         if (parsed.type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
           const msg = parsed.message as Record<string, unknown>;
+          const msgUsage = extractClaudeAssistantUsage(msg);
+          if (msgUsage) {
+            streamedClaudeUsage = accumulateUsage(streamedClaudeUsage, msgUsage);
+            options.onUsage?.(streamedClaudeUsage);
+          }
           if (Array.isArray(msg.content)) {
             for (const block of msg.content) {
               if (
@@ -337,7 +424,11 @@ export class ClaudeCliAdapter implements AgentAdapter {
     });
 
     if (run.cancelled) {
-      throw new Error("Claude CLI cancelled");
+      const partial = parseClaudeEvents(run.events);
+      if (partial.usage) {
+        options.onUsage?.(partial.usage);
+      }
+      throw new Error("Cancelled by user");
     }
     if (run.timedOut) {
       throw new Error(`Claude CLI timed out after ${options.timeoutMs}ms`);

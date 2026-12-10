@@ -411,7 +411,12 @@ test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review gu
       ),
     ),
   );
-  assert.deepEqual(codexOut.usage, { inputTokens: 120, outputTokens: 35, cachedInputTokens: 40 });
+  assert.deepEqual(codexOut.usage, {
+    inputTokens: 80,
+    outputTokens: 35,
+    cachedInputTokens: 40,
+    inputTokensIncludesCache: false,
+  });
 
   const claudeParser = new JsonlStreamParser();
   const claudeOut = parseClaudeEvents(
@@ -430,6 +435,7 @@ test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review gu
     cachedInputTokens: 80,
     cacheCreationTokens: 10,
     totalCostUsd: 0.012,
+    inputTokensIncludesCache: false,
   });
 
   // 4. Summary strips markdown links
@@ -521,6 +527,186 @@ test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review gu
     assert.equal(kernel.runtime.getSavedSession("reg-worker", t2.id), "sess_before_cancel");
   } finally {
     releaseCancelGate();
+    kernel.close();
+  }
+});
+
+test("P3b regressions: finalizing cancel guard, extended host env strip, Claude cost delta, cancelled usage, artifact dedup & kind inference", async () => {
+  // 1. Extended host session env vars stripped
+  const hostVars = {
+    CLAUDE_CODE_HOST_TOKEN: "x",
+    CLAUDE_CODE_CHILD_SESSION: "1",
+    CLAUDE_CODE_SIMPLE: "1",
+    CLAUDE_CODE_SDK_HAS_HOST_AUTH_REFRESH: "1",
+    CLAUDE_AGENT_SDK_VERSION: "1.0",
+    CLAUDE_PID: "12345",
+  };
+  for (const [k, v] of Object.entries(hostVars)) {
+    process.env[k] = v;
+  }
+  try {
+    const safeEnv = buildSafeEnv();
+    for (const k of Object.keys(hostVars)) {
+      assert.equal(safeEnv[k], undefined, `${k} should be stripped`);
+    }
+  } finally {
+    for (const k of Object.keys(hostVars)) {
+      delete process.env[k];
+    }
+  }
+
+  // 2. Finalizing cancel rejected + cancelled usage preserved + unified error + artifact dedup + Claude incremental cost
+  let releaseFinalizing!: () => void;
+  const finalizingGate = new Promise<void>((resolve) => {
+    releaseFinalizing = resolve;
+  });
+  let releaseUsageCancel!: () => void;
+  const usageCancelGate = new Promise<void>((resolve) => {
+    releaseUsageCancel = resolve;
+  });
+
+  const kernel = createKernel(
+    { dbPath: ":memory:" },
+    {
+      autoWake: false,
+      mockHandler: async (_agent, packet, options) => {
+        if (packet.slice?.title === "Finalizing task") {
+          // Simulate member calling keel submit while process is still wrapping up
+          kernel.board.submitItem(packet.slice.id, "p3b-worker", "Submitted cleanly", { runId: packet.runId });
+          kernel.runtime.markRunSubmitted(packet.runId!, "Submitted cleanly");
+          await finalizingGate;
+          return { output: "wrapped up", sessionId: "sess_fin" };
+        }
+        if (packet.slice?.title === "Cancel with usage") {
+          options.onSessionId?.("sess_usage_cancel");
+          options.onUsage?.({ inputTokens: 42, outputTokens: 11, inputTokensIncludesCache: false });
+          await new Promise<void>((resolve) => {
+            options.signal?.addEventListener("abort", () => resolve(), { once: true });
+            usageCancelGate.then(() => resolve());
+          });
+          throw new Error("Simulated adapter raw cancel text");
+        }
+        return "ok";
+      },
+    },
+  );
+
+  // Register a custom claude-cli adapter stub to verify session-cumulative totalCostUsd diffing
+  let claudeTurn = 0;
+  kernel.runtime.registerAdapter({
+    kind: "claude-cli",
+    async invoke(_agent, _packet, options) {
+      claudeTurn += 1;
+      const cumulative = claudeTurn === 1 ? 0.12 : 0.17;
+      options.onSessionId?.("claude_sess_cost_1");
+      return {
+        output: `turn ${claudeTurn}\n\`\`\`keel-result\n{"submit":"done turn ${claudeTurn}"}\n\`\`\``,
+        sessionId: "claude_sess_cost_1",
+        usage: {
+          inputTokens: 100,
+          outputTokens: 20,
+          totalCostUsd: cumulative,
+          inputTokensIncludesCache: false,
+        },
+      };
+    },
+  });
+
+  try {
+    kernel.runtime.registerAgent({
+      id: "p3b-worker",
+      name: "P3b Worker",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+    kernel.runtime.registerAgent({
+      id: "claude-cost-worker",
+      name: "Claude Cost Worker",
+      adapter: "claude-cli",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+
+    // A. Finalizing cancel guard
+    const tFin = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Finalizing task",
+      summary: "Submit then wrap up",
+      author: "human-owner",
+    });
+    const aFin = kernel.runtime.assignItem(tFin.id, "p3b-worker");
+    await new Promise((r) => setTimeout(r, 25));
+    assert.throws(
+      () => kernel.runtime.cancelRun(aFin.runId),
+      (err: unknown) => err instanceof Error && /already submitted/i.test(err.message),
+    );
+    assert.equal(kernel.board.getItem(tFin.id)?.ownerState, "reviewing");
+    releaseFinalizing();
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.board.getItem(tFin.id)?.ownerState, "reviewing");
+
+    // B. Cancelled run keeps usage & normalizes error text
+    const tCancel = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Cancel with usage",
+      summary: "Should keep usage on cancel",
+      author: "human-owner",
+    });
+    const aCancel = kernel.runtime.assignItem(tCancel.id, "p3b-worker");
+    await new Promise((r) => setTimeout(r, 25));
+    kernel.runtime.cancelRun(aCancel.runId);
+    await kernel.runtime.waitIdle();
+    const cancelledRun = kernel.runtime.getRun(aCancel.runId)!;
+    assert.equal(cancelledRun.state, "cancelled");
+    assert.equal(cancelledRun.error, "Cancelled by user");
+    assert.deepEqual(cancelledRun.usage, { inputTokens: 42, outputTokens: 11, inputTokensIncludesCache: false });
+
+    // C. Artifact dedup on same path + kind inference when kind omitted
+    const art1 = kernel.board.addArtifact({
+      itemId: tFin.id,
+      actor: "p3b-worker",
+      title: "notes/report.md",
+      path: "./notes/report.md",
+      body: "v1",
+      runId: "run_v1",
+    });
+    assert.equal(art1.artifact.kind, "doc");
+    const art2 = kernel.board.addArtifact({
+      itemId: tFin.id,
+      actor: "p3b-worker",
+      title: "notes/report.md",
+      path: "notes\\report.md",
+      body: "v2",
+      runId: "run_v2",
+    });
+    assert.equal(art2.artifact.id, art1.artifact.id);
+    assert.equal(art2.artifact.summary, "v2");
+    assert.equal(kernel.board.getArtifactsForItem(tFin.id).length, 1);
+
+    // D. Claude session-cumulative totalCostUsd -> incremental per-run cost
+    const tCost = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Claude cost delta",
+      summary: "Two turns on same session",
+      author: "human-owner",
+    });
+    const turn1 = kernel.runtime.assignItem(tCost.id, "claude-cost-worker");
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.runtime.getRun(turn1.runId)?.usage?.totalCostUsd, 0.12);
+
+    kernel.board.reviewItem(tCost.id, "changes", "Please refine");
+    const turn2 = kernel.runtime.assignItem(tCost.id, "claude-cost-worker");
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.runtime.getRun(turn2.runId)?.usage?.totalCostUsd, 0.05);
+  } finally {
+    releaseFinalizing();
+    releaseUsageCancel();
     kernel.close();
   }
 });
