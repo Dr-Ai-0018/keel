@@ -1,4 +1,4 @@
-import type { AgentDescriptor, ContextPacket } from "@keel/shared";
+import type { AgentDescriptor, ContextPacket, RunUsage } from "@keel/shared";
 import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "../services/runtime.ts";
 import { discoverCodexLauncher, discoverNativeExecutable } from "../infrastructure/executable-discovery.ts";
 import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
@@ -63,6 +63,11 @@ export interface ParsedProtocolOutcome {
   finalMessage: string | null;
   done: boolean;
   reportedError: string | null;
+  usage?: RunUsage;
+}
+
+function toOptionalNum(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
 export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
@@ -70,6 +75,7 @@ export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcom
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
+  let usage: RunUsage | undefined;
 
   for (const { parsed } of events) {
     if (!parsed) {
@@ -85,6 +91,17 @@ export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcom
       }
     } else if (type === "turn.completed") {
       done = true;
+      if (typeof parsed.usage === "object" && parsed.usage !== null) {
+        const u = parsed.usage as Record<string, unknown>;
+        const parsedUsage: RunUsage = {
+          inputTokens: toOptionalNum(u.input_tokens),
+          outputTokens: toOptionalNum(u.output_tokens),
+          cachedInputTokens: toOptionalNum(u.cached_input_tokens),
+        };
+        if (Object.values(parsedUsage).some((v) => v !== undefined)) {
+          usage = parsedUsage;
+        }
+      }
     } else if (type === "turn.failed" || type === "error") {
       const errObj = parsed.error as Record<string, unknown> | string | undefined;
       reportedError =
@@ -98,7 +115,7 @@ export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcom
     }
   }
 
-  return { sessionId, finalMessage, done, reportedError };
+  return { sessionId, finalMessage, done, reportedError, usage };
 }
 
 export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
@@ -106,6 +123,7 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
+  let usage: RunUsage | undefined;
 
   for (const { parsed } of events) {
     if (!parsed) {
@@ -138,6 +156,19 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
       }
     } else if (type === "result") {
       done = true;
+      const u = typeof parsed.usage === "object" && parsed.usage !== null
+        ? (parsed.usage as Record<string, unknown>)
+        : null;
+      const parsedUsage: RunUsage = {
+        inputTokens: toOptionalNum(u?.input_tokens),
+        outputTokens: toOptionalNum(u?.output_tokens),
+        cachedInputTokens: toOptionalNum(u?.cache_read_input_tokens),
+        cacheCreationTokens: toOptionalNum(u?.cache_creation_input_tokens),
+        totalCostUsd: toOptionalNum(parsed.total_cost_usd),
+      };
+      if (Object.values(parsedUsage).some((v) => v !== undefined)) {
+        usage = parsedUsage;
+      }
       if (parsed.is_error === true || (typeof parsed.subtype === "string" && parsed.subtype !== "success")) {
         reportedError =
           typeof parsed.result === "string" && parsed.result.length > 0
@@ -149,7 +180,7 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
     }
   }
 
-  return { sessionId, finalMessage, done, reportedError };
+  return { sessionId, finalMessage, done, reportedError, usage };
 }
 
 export class CodexCliAdapter implements AgentAdapter {
@@ -166,11 +197,21 @@ export class CodexCliAdapter implements AgentAdapter {
     }
 
     const launcher = discoverCodexLauncher(options.cwd, agent.command);
+    const codexShellEnvArgs: string[] = [];
+    if (options.envOverrides) {
+      for (const key of ["KEEL_URL", "KEEL_AGENT_ID", "KEEL_RUN_ID", "KEEL_RUN_TOKEN", "PATH"]) {
+        const val = options.envOverrides[key];
+        if (typeof val === "string" && val.length > 0) {
+          codexShellEnvArgs.push("-c", `shell_environment_policy.set.${key}=${JSON.stringify(val)}`);
+        }
+      }
+    }
     const args: string[] = [
       ...launcher.prefixArgs,
       "exec",
       "--json",
       "--skip-git-repo-check",
+      ...codexShellEnvArgs,
       ...(agent.extraArgs ?? []),
       "-C",
       options.cwd,
@@ -194,6 +235,9 @@ export class CodexCliAdapter implements AgentAdapter {
           return;
         }
         const type = String(parsed.type ?? "");
+        if (type === "thread.started" && typeof parsed.thread_id === "string" && parsed.thread_id.length > 0) {
+          options.onSessionId?.(parsed.thread_id);
+        }
         if (type === "item.completed" && typeof parsed.item === "object" && parsed.item !== null) {
           const item = parsed.item as Record<string, unknown>;
           if (item.type === "agent_message" && typeof item.text === "string") {
@@ -220,6 +264,7 @@ export class CodexCliAdapter implements AgentAdapter {
     return {
       output: outcome.finalMessage,
       sessionId: outcome.sessionId,
+      usage: outcome.usage,
     };
   }
 }
@@ -261,6 +306,14 @@ export class ClaudeCliAdapter implements AgentAdapter {
         if (!parsed) {
           return;
         }
+        if (
+          parsed.type === "system" &&
+          parsed.subtype === "init" &&
+          typeof parsed.session_id === "string" &&
+          parsed.session_id.length > 0
+        ) {
+          options.onSessionId?.(parsed.session_id);
+        }
         if (parsed.type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
           const msg = parsed.message as Record<string, unknown>;
           if (Array.isArray(msg.content)) {
@@ -300,6 +353,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
     return {
       output: outcome.finalMessage,
       sessionId: outcome.sessionId,
+      usage: outcome.usage,
     };
   }
 }

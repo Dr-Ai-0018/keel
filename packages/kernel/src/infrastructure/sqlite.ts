@@ -68,7 +68,9 @@ export function openDatabase(dbPath: string): DatabaseSync {
       status TEXT NOT NULL DEFAULT 'idle',
       command TEXT,
       extra_args TEXT,
-      default_timeout_ms INTEGER
+      default_timeout_ms INTEGER,
+      env_json TEXT,
+      cwd TEXT
     );
 
     CREATE TABLE IF NOT EXISTS runs (
@@ -80,6 +82,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
       output TEXT,
       summary TEXT,
       result_block TEXT,
+      usage_json TEXT,
       error TEXT,
       duration_ms INTEGER,
       submitted INTEGER NOT NULL DEFAULT 0,
@@ -104,10 +107,13 @@ export function openDatabase(dbPath: string): DatabaseSync {
   ensureColumns(db, "agents", [
     ["extra_args", "TEXT"],
     ["default_timeout_ms", "INTEGER"],
+    ["env_json", "TEXT"],
+    ["cwd", "TEXT"],
   ]);
   ensureColumns(db, "runs", [
     ["summary", "TEXT"],
     ["result_block", "TEXT"],
+    ["usage_json", "TEXT"],
     ["duration_ms", "INTEGER"],
     ["submitted", "INTEGER NOT NULL DEFAULT 0"],
     ["skip_review", "INTEGER NOT NULL DEFAULT 0"],

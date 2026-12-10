@@ -10,8 +10,10 @@ import type {
   RunResultBlock,
   RunState,
   RunSummary,
+  RunUsage,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
+import { ensureKeelCliBinDir, prependDirToPath } from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 
@@ -21,12 +23,14 @@ export interface AdapterInvokeOptions {
   resumeSessionId?: string;
   signal?: AbortSignal;
   envOverrides?: Record<string, string>;
+  onSessionId?: (sessionId: string) => void;
   onStreamEvent?: (event: { kind: string; text?: string; raw?: unknown }) => void;
 }
 
 export interface AdapterInvokeResult {
   output: string;
   sessionId?: string;
+  usage?: RunUsage;
 }
 
 export interface AgentAdapter {
@@ -42,6 +46,7 @@ export interface RunTokenContext {
   skipReview: boolean;
   submitted: boolean;
   blocked: boolean;
+  submitSummary?: string;
 }
 
 export interface EnqueueRunOptions {
@@ -81,6 +86,14 @@ function mapLegacyStatus(raw: string): RunState {
 }
 
 function rowToRunSummary(row: Record<string, unknown>): RunSummary {
+  let usage: RunUsage | null = null;
+  if (row.usage_json) {
+    try {
+      usage = JSON.parse(String(row.usage_json)) as RunUsage;
+    } catch {
+      usage = null;
+    }
+  }
   return {
     runId: String(row.id),
     agentId: String(row.agent_id),
@@ -93,6 +106,7 @@ function rowToRunSummary(row: Record<string, unknown>): RunSummary {
     sessionId: row.session_id ? String(row.session_id) : null,
     error: row.error ? String(row.error) : null,
     submitted: Number(row.submitted ?? 0) === 1,
+    usage,
   };
 }
 
@@ -154,8 +168,8 @@ export class RuntimeService {
     this.db
       .prepare(
         `INSERT OR REPLACE INTO agents
-         (id, name, adapter, role, capabilities, status, command, extra_args, default_timeout_ms)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, adapter, role, capabilities, status, command, extra_args, default_timeout_ms, env_json, cwd)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         agent.id,
@@ -167,6 +181,8 @@ export class RuntimeService {
         agent.command ?? null,
         agent.extraArgs ? JSON.stringify(agent.extraArgs) : null,
         agent.defaultTimeoutMs ?? null,
+        agent.env ? JSON.stringify(agent.env) : null,
+        agent.cwd ?? null,
       );
     return agent;
   }
@@ -189,6 +205,8 @@ export class RuntimeService {
           row.default_timeout_ms !== null && row.default_timeout_ms !== undefined
             ? Number(row.default_timeout_ms)
             : undefined,
+        env: row.env_json ? (JSON.parse(String(row.env_json)) as Record<string, string>) : undefined,
+        cwd: row.cwd ? String(row.cwd) : undefined,
         queueLength: queue ? queue.filter((e) => !e.cancelled).length : 0,
       };
     });
@@ -233,10 +251,13 @@ export class RuntimeService {
     return token ? (this.activeTokens.get(token) ?? null) : null;
   }
 
-  markRunSubmitted(runId: string): void {
+  markRunSubmitted(runId: string, summary?: string): void {
     const ctx = this.getRunTokenContextByRunId(runId);
     if (ctx) {
       ctx.submitted = true;
+      if (summary && summary.trim().length > 0) {
+        ctx.submitSummary = summary.trim();
+      }
     }
     this.db.prepare(`UPDATE runs SET submitted = 1 WHERE id = ?`).run(runId);
   }
@@ -510,7 +531,7 @@ export class RuntimeService {
     return done;
   }
 
-  cancelRun(runId: string): { run: RunDetail; item: BoardItem | null } {
+  cancelRun(runId: string, actor = "human-owner"): { run: RunDetail; item: BoardItem | null } {
     const existing = this.getRun(runId);
     if (!existing) {
       throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
@@ -530,7 +551,12 @@ export class RuntimeService {
       this.db
         .prepare(`UPDATE runs SET status = 'cancelled', error = 'Cancelled by user', finished_at = ?, duration_ms = 0 WHERE id = ?`)
         .run(now, runId);
-      this.board.appendEvent(existing.agentId, "run.cancelled", { runId, wasQueued: true }, existing.itemId);
+      this.board.appendEvent(
+        actor,
+        "run.cancelled",
+        { runId, agentId: existing.agentId, wasQueued: true },
+        existing.itemId,
+      );
       const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId);
       entry.resolve({
         runId,
@@ -551,7 +577,12 @@ export class RuntimeService {
     this.db
       .prepare(`UPDATE runs SET status = 'cancelled', error = 'Cancelled by user', finished_at = ? WHERE id = ?`)
       .run(now, runId);
-    this.board.appendEvent(existing.agentId, "run.cancelled", { runId, wasQueued: false }, existing.itemId);
+    this.board.appendEvent(
+      actor,
+      "run.cancelled",
+      { runId, agentId: existing.agentId, wasQueued: false },
+      existing.itemId,
+    );
     const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId);
     return { run: this.getRun(runId)!, item };
   }
@@ -665,7 +696,10 @@ export class RuntimeService {
       options.sliceId ?? null,
     );
 
+    const keelBinDir = ensureKeelCliBinDir();
     const envOverrides: Record<string, string> = {
+      ...(agent.env ?? {}),
+      PATH: prependDirToPath(keelBinDir),
       KEEL_URL: this.keelUrl,
       KEEL_AGENT_ID: agentId,
       KEEL_RUN_ID: runId,
@@ -673,13 +707,24 @@ export class RuntimeService {
       ...options.envOverrides,
     };
 
+    let observedSessionId: string | undefined = effectiveResumeSessionId;
+    const recordObservedSession = (sid: string): void => {
+      if (!sid) return;
+      observedSessionId = sid;
+      this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sid, runId);
+      if (options.sliceId) {
+        this.saveSession(agentId, options.sliceId, sid);
+      }
+    };
+
     const invokeWithSession = async (resumeId?: string): Promise<AdapterInvokeResult> =>
       adapter.invoke(agent, packet, {
-        cwd: options.cwd ?? this.workspaceDir,
+        cwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
         timeoutMs,
         resumeSessionId: resumeId,
         signal: controller.signal,
         envOverrides,
+        onSessionId: recordObservedSession,
         onStreamEvent: (streamEvent) => {
           this.board.appendEvent(
             agentId,
@@ -716,12 +761,26 @@ export class RuntimeService {
 
       if (controller.signal.aborted) {
         const durationMs = Date.now() - startMs;
-        this.db.prepare(`UPDATE runs SET duration_ms = ? WHERE id = ?`).run(durationMs, runId);
+        const cancelledSid = observedSessionId ?? result.sessionId ?? null;
+        if (cancelledSid && options.sliceId) {
+          this.saveSession(agentId, options.sliceId, cancelledSid);
+        }
+        this.db
+          .prepare(`UPDATE runs SET duration_ms = ?, session_id = ? WHERE id = ?`)
+          .run(durationMs, cancelledSid, runId);
         this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
-        return { runId, agentId, ok: false, output: result.output, error: "Cancelled by user", durationMs };
+        return {
+          runId,
+          agentId,
+          ok: false,
+          output: result.output,
+          sessionId: cancelledSid ?? undefined,
+          error: "Cancelled by user",
+          durationMs,
+        };
       }
 
-      const resolvedSessionId = result.sessionId ?? usedResumeId;
+      const resolvedSessionId = result.sessionId ?? observedSessionId ?? usedResumeId;
       if (resolvedSessionId && options.sliceId) {
         this.saveSession(agentId, options.sliceId, resolvedSessionId);
       }
@@ -732,15 +791,18 @@ export class RuntimeService {
       }
 
       const durationMs = Date.now() - startMs;
-      const summary = truncateSummary(result.output, 400);
+      const summary = tokenCtx.submitSummary
+        ? truncateSummary(tokenCtx.submitSummary, 400)
+        : truncateSummary(result.output, 400);
       const requireSub = options.requireSubmission === true && Boolean(options.sliceId);
       const isUnsubmitted = requireSub && !tokenCtx.submitted && !tokenCtx.blocked;
       const finalState: RunState = isUnsubmitted ? "unsubmitted" : "finished";
+      const usageJson = result.usage ? JSON.stringify(result.usage) : null;
 
       this.db
         .prepare(
           `UPDATE runs
-           SET status = ?, session_id = ?, output = ?, summary = ?, result_block = ?, duration_ms = ?, submitted = ?, finished_at = ?
+           SET status = ?, session_id = ?, output = ?, summary = ?, result_block = ?, usage_json = ?, duration_ms = ?, submitted = ?, finished_at = ?
            WHERE id = ?`,
         )
         .run(
@@ -749,6 +811,7 @@ export class RuntimeService {
           result.output,
           summary,
           resultBlock ? JSON.stringify(resultBlock) : null,
+          usageJson,
           durationMs,
           tokenCtx.submitted ? 1 : 0,
           new Date().toISOString(),
@@ -776,6 +839,7 @@ export class RuntimeService {
           durationMs,
           summary,
           submitted: tokenCtx.submitted,
+          ...(result.usage ? { usage: result.usage } : {}),
         },
         options.sliceId ?? null,
       );
@@ -794,11 +858,15 @@ export class RuntimeService {
       const wasCancelled = controller.signal.aborted;
       const finalState: RunState = wasCancelled ? "cancelled" : "failed";
 
+      if (observedSessionId && options.sliceId) {
+        this.saveSession(agentId, options.sliceId, observedSessionId);
+      }
+
       this.db
         .prepare(
-          `UPDATE runs SET status = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+          `UPDATE runs SET status = ?, session_id = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
         )
-        .run(finalState, error, durationMs, new Date().toISOString(), runId);
+        .run(finalState, observedSessionId ?? null, error, durationMs, new Date().toISOString(), runId);
       this.db.prepare(`UPDATE agents SET status = ? WHERE id = ?`).run(wasCancelled ? "idle" : "error", agentId);
       this.board.appendEvent(
         agentId,
@@ -807,6 +875,7 @@ export class RuntimeService {
           runId,
           ok: false,
           state: finalState,
+          sessionId: observedSessionId ?? null,
           error,
           durationMs,
           summary: error.slice(0, 400),
@@ -814,7 +883,7 @@ export class RuntimeService {
         },
         options.sliceId ?? null,
       );
-      return { runId, agentId, ok: false, output: "", error, durationMs };
+      return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
     } finally {
       this.activeTokens.delete(token);
       this.runIdToToken.delete(runId);
@@ -870,6 +939,7 @@ export class RuntimeService {
     }
     if (ctx.itemId && block.submit && !ctx.submitted) {
       ctx.submitted = true;
+      ctx.submitSummary = block.submit;
       this.board.submitItem(ctx.itemId, ctx.agentId, block.submit, {
         skipReview: ctx.skipReview,
         runId: ctx.runId,

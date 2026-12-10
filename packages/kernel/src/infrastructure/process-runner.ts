@@ -25,69 +25,33 @@ export interface ManagedRunResult {
 
 const MAX_STDERR_CHARS = 64_000;
 
-const ALLOWED_ENV_EXACT = new Set([
-  "PATH",
-  "PATHEXT",
-  "COMSPEC",
-  "SYSTEMROOT",
-  "WINDIR",
-  "OS",
-  "TEMP",
-  "TMP",
-  "TMPDIR",
-  "HOME",
-  "USERPROFILE",
-  "HOMEDRIVE",
-  "HOMEPATH",
-  "APPDATA",
-  "LOCALAPPDATA",
-  "PROGRAMDATA",
-  "PROGRAMFILES",
-  "PROGRAMFILES(X86)",
-  "COMMONPROGRAMFILES",
-  "NUMBER_OF_PROCESSORS",
-  "PROCESSOR_ARCHITECTURE",
-  "USER",
-  "USERNAME",
-  "LOGNAME",
-  "SHELL",
-  "TERM",
-  "LANG",
-  "LC_ALL",
-  "LC_CTYPE",
-  "TZ",
-  "HTTP_PROXY",
-  "HTTPS_PROXY",
-  "ALL_PROXY",
-  "NO_PROXY",
-  "SSL_CERT_FILE",
-  "SSL_CERT_DIR",
-  "NODE_EXTRA_CA_CERTS",
-  "XAI_API_KEY",
-  "DSH_API_KEY",
-  "DEEPSEEK_API_KEY",
-  "OPENAI_API_KEY",
-  "ANTHROPIC_API_KEY",
-  "GEMINI_API_KEY",
-  "GOOGLE_API_KEY",
+const HOST_SESSION_ENV_EXACT = new Set([
+  "CLAUDECODE",
+  "CLAUDE_CODE_SESSION_ID",
+  "CLAUDE_CODE_ENTRYPOINT",
+  "CLAUDE_CODE_SSE_PORT",
+  "CODEX_THREAD_ID",
 ]);
 
-const ALLOWED_ENV_PREFIXES = [
-  "XDG_",
-  "CLAUDE_",
-  "CODEX_",
-  "GROK_",
-  "DSH_",
-  "PI_",
-  "AGY_",
-  "GEMINI_",
-  "ANTHROPIC_",
-  "OPENAI_",
-  "NPM_CONFIG_",
-  "PNPM_",
-  "GIT_",
+const HOST_SESSION_ENV_PREFIXES = [
+  "CLAUDE_CODE_MESSAGING_",
+  "CLAUDE_CODE_TASK_",
+  "CODEX_INTERNAL_",
+  "AGY_CONVERSATION_",
 ];
 
+export function isHostSessionEnvKey(key: string): boolean {
+  const upper = key.toUpperCase();
+  return (
+    HOST_SESSION_ENV_EXACT.has(upper) ||
+    HOST_SESSION_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix))
+  );
+}
+
+/**
+ * Inherit the parent shell's full environment (so user-configured harnesses and custom providers
+ * work out of the box), while stripping only Keel's own .env secrets and host-session variables.
+ */
 export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   const dotEnvKeys = getDotEnvLoadedKeys();
   const env: NodeJS.ProcessEnv = {};
@@ -96,19 +60,13 @@ export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.Pro
     if (value === undefined) {
       continue;
     }
-    if (dotEnvKeys.has(key)) {
+    if (dotEnvKeys.has(key) || isHostSessionEnvKey(key)) {
       continue;
     }
-    const upper = key.toUpperCase();
-    const allowed =
-      ALLOWED_ENV_EXACT.has(upper) ||
-      ALLOWED_ENV_PREFIXES.some((prefix) => upper.startsWith(prefix));
-    if (allowed) {
-      env[key] = value;
-    }
+    env[key] = value;
   }
 
-  return {
+  const merged: NodeJS.ProcessEnv = {
     ...env,
     PYTHONUTF8: "1",
     PYTHONIOENCODING: "utf-8",
@@ -118,6 +76,14 @@ export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.Pro
     NPM_CONFIG_UPDATE_NOTIFIER: "false",
     ...overrides,
   };
+
+  // On Windows, normalize Path/PATH so an explicit PATH override is never shadowed by Path.
+  if (process.platform === "win32" && overrides.PATH) {
+    delete merged.Path;
+    merged.PATH = overrides.PATH;
+  }
+
+  return merged;
 }
 
 export function terminateProcessTree(pid: number | undefined): void {

@@ -91,7 +91,10 @@ export function parseKeelResultBlock(output: string): RunResultBlock | null {
 }
 
 export function truncateSummary(output: string, maxChars = 400): string {
-  const cleaned = output.replace(FENCE_RE, "").trim();
+  const cleaned = output
+    .replace(FENCE_RE, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .trim();
   if (cleaned.length <= maxChars) {
     return cleaned;
   }

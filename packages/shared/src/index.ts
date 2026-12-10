@@ -64,6 +64,14 @@ export interface RunResultBlock {
   }>;
 }
 
+export interface RunUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cachedInputTokens?: number;
+  cacheCreationTokens?: number;
+  totalCostUsd?: number;
+}
+
 export interface RunSummary {
   runId: string;
   agentId: string;
@@ -76,6 +84,7 @@ export interface RunSummary {
   sessionId: string | null;
   error: string | null;
   submitted: boolean;
+  usage?: RunUsage | null;
 }
 
 export interface RunProgressEntry {
@@ -257,6 +266,8 @@ export interface AgentDescriptor {
   command?: string;
   extraArgs?: string[];
   defaultTimeoutMs?: number;
+  env?: Record<string, string>;
+  cwd?: string;
   queueLength?: number;
 }
 

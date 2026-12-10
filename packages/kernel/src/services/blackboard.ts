@@ -252,10 +252,19 @@ export class BlackboardService {
         existing.id,
       );
 
+    const changes: Record<string, unknown> = {};
+    if (input.title !== undefined) changes.title = input.title;
+    if (input.summary !== undefined) changes.summary = input.summary;
+    if (input.status !== undefined) changes.status = input.status;
+    if (input.filePath !== undefined) changes.filePath = input.filePath;
+    if (input.payloadPatch && Object.keys(input.payloadPatch).length > 0) {
+      changes.payload = input.payloadPatch;
+    }
+
     this.appendEvent(
       input.actor,
       "item.amended",
-      { reason: input.reason ?? "amend", changes: { title: input.title, status: input.status } },
+      { reason: input.reason ?? "amend", changes },
       existing.id,
     );
     return this.getItem(existing.id)!;
@@ -319,10 +328,14 @@ export class BlackboardService {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
     this.assertClaimableLeaf(existing);
+    if (existing.owner === owner && existing.ownerState === state) {
+      return existing;
+    }
     if (existing.owner && existing.owner !== owner && existing.ownerState !== "done") {
       throw new KernelError(
         `Slice ${itemId} is already owned by ${existing.owner} (${existing.ownerState}). Hand off before claiming.`,
         409,
+        "SLICE_ALREADY_OWNED",
       );
     }
     this.db
@@ -446,6 +459,20 @@ export class BlackboardService {
     }
     if (existing.status === "resolved") {
       throw new KernelError(`Slice ${itemId} is already resolved.`, 409, "ITEM_ALREADY_RESOLVED");
+    }
+    if (existing.ownerState !== "reviewing") {
+      throw new KernelError(
+        `Slice ${itemId} is not awaiting review (current ownerState=${existing.ownerState}).`,
+        409,
+        "ITEM_NOT_REVIEWING",
+      );
+    }
+    if (verdict === "changes" && !existing.owner) {
+      throw new KernelError(
+        `Slice ${itemId} has no owner to request changes from.`,
+        409,
+        "ITEM_NO_OWNER",
+      );
     }
 
     const previousOwner = existing.owner;

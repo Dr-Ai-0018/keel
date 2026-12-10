@@ -298,6 +298,11 @@ export class AgyCliAdapter implements AgentAdapter {
         envOverrides: options.envOverrides,
         onJsonlEvent: (evt) => {
           if (evt.parsed) {
+            const initObj = (evt.parsed.init as Record<string, unknown> | undefined) ?? evt.parsed;
+            const maybeSid = initObj.conversation_id ?? initObj.session_id;
+            if (typeof maybeSid === "string" && maybeSid.length > 0) {
+              options.onSessionId?.(maybeSid);
+            }
             options.onStreamEvent?.({
               kind: "agy.event",
               text: extractAgyStreamText(evt.parsed),
@@ -362,6 +367,14 @@ export class GrokCliAdapter implements AgentAdapter {
         envOverrides: { GROK_DISABLE_AUTOUPDATER: "1", ...options.envOverrides },
         onJsonlEvent: (evt) => {
           if (evt.parsed) {
+            if (
+              evt.parsed.type === "system" &&
+              evt.parsed.subtype === "init" &&
+              typeof evt.parsed.session_id === "string" &&
+              evt.parsed.session_id.length > 0
+            ) {
+              options.onSessionId?.(evt.parsed.session_id);
+            }
             options.onStreamEvent?.({
               kind: "grok.event",
               text: extractClaudeStyleStreamText(evt.parsed),
@@ -391,7 +404,7 @@ export class GrokCliAdapter implements AgentAdapter {
           `Grok CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "empty output")}`,
         );
       }
-      return { output: fallbackPlain, sessionId: outcome.sessionId };
+      return { output: fallbackPlain, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
       cleanup();
     }
@@ -440,6 +453,10 @@ export class DshCliAdapter implements AgentAdapter {
         envOverrides: options.envOverrides,
         onJsonlEvent: (evt) => {
           if (evt.parsed) {
+            const maybeSid = evt.parsed.sessionId ?? evt.parsed.session_id;
+            if (typeof maybeSid === "string" && maybeSid.length > 0) {
+              options.onSessionId?.(maybeSid);
+            }
             options.onStreamEvent?.({
               kind: "dsh.event",
               text: extractDshStreamText(evt.parsed),
@@ -515,6 +532,9 @@ export class PiCliAdapter implements AgentAdapter {
         envOverrides: options.envOverrides,
         onJsonlEvent: (evt) => {
           if (evt.parsed) {
+            if (evt.parsed.type === "session" && typeof evt.parsed.id === "string" && evt.parsed.id.length > 0) {
+              options.onSessionId?.(evt.parsed.id);
+            }
             options.onStreamEvent?.({
               kind: "pi.event",
               text: extractPiStreamText(evt.parsed),

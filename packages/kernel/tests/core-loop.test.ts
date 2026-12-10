@@ -3,7 +3,11 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { createKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
-import { parseKeelResultBlock } from "../src/services/result-block.ts";
+import { parseKeelResultBlock, truncateSummary } from "../src/services/result-block.ts";
+import { buildSafeEnv } from "../src/infrastructure/process-runner.ts";
+import { ensureKeelCliBinDir } from "../src/infrastructure/keel-bin.ts";
+import { parseClaudeEvents, parseCodexEvents } from "../src/adapters/cli-harness.ts";
+import { JsonlStreamParser } from "../src/infrastructure/jsonl-stream.ts";
 
 test("P1 core loop: assign -> token writeback -> review changes (session resume) -> approve resolved", async () => {
   const seenSessions: Array<string | undefined> = [];
@@ -370,6 +374,153 @@ test("queueing, cancellation, leaf/lock rules, and localhost CORS", async () => 
   } finally {
     releaseFirst();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+  }
+});
+
+test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review guard, cancel actor & sessionId", async () => {
+  // 1. Env policy inherits custom provider keys and strips host session vars
+  process.env.CUSTOM_PROVIDER_API_KEY = "keep-me";
+  process.env.CLAUDE_CODE_SESSION_ID = "strip-host-session";
+  process.env.CLAUDE_CODE_MESSAGING_PORT = "strip-host-msg";
+  try {
+    const env = buildSafeEnv();
+    assert.equal(env.CUSTOM_PROVIDER_API_KEY, "keep-me");
+    assert.equal(env.CLAUDE_CODE_SESSION_ID, undefined);
+    assert.equal(env.CLAUDE_CODE_MESSAGING_PORT, undefined);
+  } finally {
+    delete process.env.CUSTOM_PROVIDER_API_KEY;
+    delete process.env.CLAUDE_CODE_SESSION_ID;
+    delete process.env.CLAUDE_CODE_MESSAGING_PORT;
+  }
+
+  // 2. Keel CLI shim dir exists
+  const binDir = ensureKeelCliBinDir();
+  assert.ok(binDir.includes("keel-cli-bin"));
+
+  // 3. Usage parsing for Codex and Claude
+  const codexParser = new JsonlStreamParser();
+  const codexOut = parseCodexEvents(
+    codexParser.push(
+      Buffer.from(
+        [
+          '{"type":"thread.started","thread_id":"thr_1"}',
+          '{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}',
+          '{"type":"turn.completed","usage":{"input_tokens":120,"cached_input_tokens":40,"output_tokens":35}}',
+        ].join("\n") + "\n",
+      ),
+    ),
+  );
+  assert.deepEqual(codexOut.usage, { inputTokens: 120, outputTokens: 35, cachedInputTokens: 40 });
+
+  const claudeParser = new JsonlStreamParser();
+  const claudeOut = parseClaudeEvents(
+    claudeParser.push(
+      Buffer.from(
+        [
+          '{"type":"system","subtype":"init","session_id":"cl_1"}',
+          '{"type":"result","subtype":"success","result":"ok","total_cost_usd":0.012,"usage":{"input_tokens":200,"output_tokens":50,"cache_read_input_tokens":80,"cache_creation_input_tokens":10}}',
+        ].join("\n") + "\n",
+      ),
+    ),
+  );
+  assert.deepEqual(claudeOut.usage, {
+    inputTokens: 200,
+    outputTokens: 50,
+    cachedInputTokens: 80,
+    cacheCreationTokens: 10,
+    totalCostUsd: 0.012,
+  });
+
+  // 4. Summary strips markdown links
+  assert.equal(truncateSummary("See [report.md](file:///tmp/report.md) for details"), "See report.md for details");
+
+  // 5. Review guard, cancel actor & sessionId persistence, no duplicate claim, non-empty amend changes
+  let releaseCancelGate!: () => void;
+  const cancelGate = new Promise<void>((resolve) => {
+    releaseCancelGate = resolve;
+  });
+
+  const kernel = createKernel(
+    { dbPath: ":memory:" },
+    {
+      autoWake: false,
+      mockHandler: async (_agent, packet, options) => {
+        if (packet.slice?.title === "Cancelable task") {
+          options.onSessionId?.("sess_before_cancel");
+          await new Promise<void>((resolve) => {
+            options.signal?.addEventListener("abort", () => resolve(), { once: true });
+            cancelGate.then(() => resolve());
+          });
+          return "cancelled";
+        }
+        return {
+          output: 'Long preamble with [link](http://example.com)\n```keel-result\n{"submit":"Clean submit summary"}\n```',
+          sessionId: "sess_done",
+          usage: { inputTokens: 10, outputTokens: 5 },
+        };
+      },
+    },
+  );
+  try {
+    kernel.runtime.registerAgent({
+      id: "reg-worker",
+      name: "Reg Worker",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+      env: { AGENT_CUSTOM_VAR: "1" },
+    });
+
+    const t1 = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Submit summary test",
+      summary: "Check summary & usage",
+      author: "human-owner",
+    });
+
+    // Review on idle/editing task must be rejected (not reviewing)
+    assert.throws(() => kernel.board.reviewItem(t1.id, "approve"), /not awaiting review/);
+
+    const { runId } = kernel.runtime.assignItem(t1.id, "reg-worker", { timeoutMs: 90_000 });
+    await kernel.runtime.waitIdle();
+
+    const runDetail = kernel.runtime.getRun(runId)!;
+    assert.equal(runDetail.summary, "Clean submit summary");
+    assert.deepEqual(runDetail.usage, { inputTokens: 10, outputTokens: 5 });
+
+    // No duplicate owner.claimed when claiming same owner+state
+    const claimEventsBefore = kernel.board.listEvents(0, 200).filter((e) => e.kind === "owner.claimed" && e.refId === t1.id).length;
+    kernel.board.claimOwner(t1.id, "reg-worker", "reviewing");
+    const claimEventsAfter = kernel.board.listEvents(0, 200).filter((e) => e.kind === "owner.claimed" && e.refId === t1.id).length;
+    assert.equal(claimEventsAfter, claimEventsBefore);
+
+    // item.amended carries non-empty changes.payload
+    const amendEvent = kernel.board.listEvents(0, 200).find((e) => e.kind === "item.amended" && e.refId === t1.id);
+    assert.ok(amendEvent);
+    const changes = amendEvent.payload.changes as Record<string, unknown>;
+    assert.ok(changes && Object.keys(changes).length > 0);
+
+    // Cancel running task -> actor is human-owner and sessionId is saved
+    const t2 = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Cancelable task",
+      summary: "Will cancel",
+      author: "human-owner",
+    });
+    const a2 = kernel.runtime.assignItem(t2.id, "reg-worker");
+    await new Promise((r) => setTimeout(r, 20));
+    kernel.runtime.cancelRun(a2.runId);
+    await kernel.runtime.waitIdle();
+
+    const cancelEvt = kernel.board.listEvents(0, 300).find((e) => e.kind === "run.cancelled" && e.refId === t2.id);
+    assert.equal(cancelEvt?.actor, "human-owner");
+    assert.equal(kernel.runtime.getSavedSession("reg-worker", t2.id), "sess_before_cancel");
+  } finally {
+    releaseCancelGate();
     kernel.close();
   }
 });

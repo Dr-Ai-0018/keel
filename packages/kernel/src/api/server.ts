@@ -355,7 +355,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
 
         if (action === "cancel") {
           requireHuman(tokenCtx, "cancel runs");
-          const cancelled = kernel.runtime.cancelRun(runId);
+          const cancelled = kernel.runtime.cancelRun(runId, String(body.actor ?? "human-owner"));
           sendJson(req, res, 200, cancelled);
           return;
         }
@@ -430,7 +430,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           if (!summary) {
             throw new KernelError("summary is required", 400);
           }
-          kernel.runtime.markRunSubmitted(runId);
+          kernel.runtime.markRunSubmitted(runId, summary);
           const submitted = kernel.board.submitItem(auth.itemId, auth.agentId, summary, {
             skipReview: auth.skipReview,
             runId,
