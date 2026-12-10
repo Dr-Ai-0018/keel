@@ -111,7 +111,8 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
   const title = itemTitle(items, event.refId) || String(p.title ?? "");
   switch (event.kind as string) {
     case "run.queued":
-      return `${who}排队等着做「${title}」`;
+      // The kernel files every run through the queue; `queued: false` means it starts right away.
+      return p.queued === false ? `${who}接到「${title}」` : `${who}排队等着做「${title}」`;
     case "run.progress":
       return `${who}：${String(p.text ?? "")}`;
     case "run.cancelled":
@@ -121,6 +122,8 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "item.submitted":
       return p.skipReview ? `${who}提交了「${title}」，免复核直接完成` : `${who}提交了「${title}」，等你复核`;
     case "item.reviewed":
+      // `auto`: nobody reviewed it. Skip-review approves on submit; the one-off migration marks old done cards.
+      if (p.auto === true) return p.migrated === true ? `「${title}」按旧流程记为完成` : `「${title}」免复核，自动记为完成`;
       return p.verdict === "approve" ? `${who}复核通过「${title}」` : `${who}打回了「${title}」${p.comment ? `：${String(p.comment)}` : ""}`;
   }
   switch (event.kind) {
@@ -131,12 +134,18 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "proposal.submitted":
       return `${who}提交了提案「${String(p.title ?? title)}」`;
     case "item.amended":
+      if (p.reason === "assign:options") return `${who}给「${title}」定了派活选项`;
+      if (p.reason === "approve-subtask") return `${who}确认了子卡「${title}」`;
       return `${who}修订了「${title}」`;
     case "item.superseded":
       return `「${title}」被新版本替代`;
     case "owner.claimed":
       return `${who}认领了「${title}」`;
     case "owner.released":
+      // Since the core loop, approval (or skip-review) releases the claim on the member's behalf.
+      if (p.nextState === "done" && typeof p.previousOwner === "string" && p.previousOwner !== event.actor) {
+        return `「${title}」完成，${actorName(p.previousOwner, agents)}的认领已释放`;
+      }
       return `${who}放下了「${title}」`;
     case "divergence.opened":
       return `${who}发起分歧「${String(p.topic ?? title)}」`;
@@ -156,10 +165,16 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       return `${who}行使主权：${SOVEREIGN_LABEL[String(p.action) as keyof typeof SOVEREIGN_LABEL] ?? String(p.action)}`;
     case "run.started":
       return `${who}开始运行${title ? `，处理「${title}」` : ""}`;
-    case "run.output":
-      return `${who}输出了一段内容`;
+    case "run.output": {
+      const text = typeof p.text === "string" ? p.text.replace(/\s+/g, " ").trim() : "";
+      return text ? `${who}：${text.length > 60 ? `${text.slice(0, 60)}…` : text}` : `${who}输出了一段内容`;
+    }
     case "run.finished":
+      // P1 kernels say the final state; older ones only ok / submitted.
+      // Follows run.cancelled: this one says the member's process has actually stopped.
+      if (p.state === "cancelled") return `${who}的进程已停下（取消生效）`;
       if (p.ok === false) return `${who}运行失败：${String(p.error ?? "")}`;
+      if (p.state === "finished" && p.submitted === false) return `${who}运行结束，卡片受阻待处理`;
       return p.submitted === false ? `${who}运行结束但没有提交${title ? `「${title}」` : ""}` : `${who}完成一次运行`;
     default:
       return `${who} · ${event.kind}`;

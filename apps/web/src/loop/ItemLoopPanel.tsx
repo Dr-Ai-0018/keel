@@ -48,10 +48,15 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const review = lastReview(item);
   const submission = item.payload.lastSubmission as { summary?: string; by?: string } | undefined;
   const blockedBy = useMemo(() => [...events].reverse().find((e) => e.kind === "task.blocked" && e.refId === item.id), [events, item.id]);
-  const progress = useMemo(
-    () => (live ? [...events].reverse().find((e) => (e.kind as string) === "run.progress" && e.payload.runId === live.runId) : undefined),
-    [events, live],
-  );
+  // The member's own progress line; failing that (it never called `keel progress`), its latest message.
+  const progress = useMemo(() => {
+    if (!live) return undefined;
+    const mine = [...events].reverse().filter((e) => e.payload.runId === live.runId);
+    const line = mine.find((e) => (e.kind as string) === "run.progress") ?? mine.find((e) => e.kind === "run.output" && typeof e.payload.text === "string" && e.payload.text.trim());
+    if (!line) return undefined;
+    const text = String(line.payload.text ?? "").replace(/\s+/g, " ").trim();
+    return { text: text.length > 140 ? `${text.slice(0, 140)}…` : text, fromOutput: (line.kind as string) !== "run.progress" };
+  }, [events, live]);
 
   const reviewing = item.status === "active" && item.ownerState === "reviewing";
 
@@ -97,7 +102,12 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
             </span>
             <CancelButton runId={live.runId} disabled={unsupported} />
           </div>
-          {progress && <p className="mt-1 text-[12.5px] text-ink-2">› {String(progress.payload.text ?? "")}</p>}
+          {progress && (
+            <p className="mt-1 text-[12.5px] text-ink-2" title={progress.fromOutput ? "成员没有写进度，这是它最近的一段输出" : undefined}>
+              {progress.fromOutput ? "… " : "› "}
+              {progress.text}
+            </p>
+          )}
         </div>
       )}
 
