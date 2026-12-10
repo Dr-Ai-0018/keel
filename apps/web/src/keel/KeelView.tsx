@@ -10,23 +10,25 @@ import { api } from "../lib/api";
 import { findPath, type KeelNode, type KeelTree } from "./model";
 import { deriveFromBoard, snapshotAt } from "./source";
 import { sampleKeel } from "./sample";
-import { layoutKeel, type KeelLayout, type LVertebra, type Tone } from "./layout";
+import { layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra, type Tone } from "./layout";
 import { KeelRail } from "./KeelRail";
 import { ReplayBar } from "./ReplayBar";
 
 const RAIL_W = 296;
 
-const STROKE: Record<Tone, { stroke: string; width: number; dash?: string; opacity?: number }> = {
-  spine: { stroke: "var(--color-ink)", width: 3 },
-  "spine-future": { stroke: "var(--color-ink-3)", width: 2, dash: "6 6" },
-  rib: { stroke: "var(--color-ink)", width: 2.2 },
-  "rib-future": { stroke: "var(--color-ink-3)", width: 1.6, dash: "4 4" },
-  "rib-past": { stroke: "var(--color-ink-3)", width: 1.6 },
-  side: { stroke: "var(--color-side)", width: 2.2 },
-  "side-plan": { stroke: "var(--color-side)", width: 1.6, dash: "4 4" },
-  experiment: { stroke: "var(--color-experiment)", width: 1.8, dash: "5 4" },
-  twig: { stroke: "var(--color-side)", width: 1.3, opacity: 0.6 },
+/** Lines thin out with depth: the main keel is a bone, each level below is finer. */
+const LANE_WIDTH = [3, 2.4, 1.6, 1.1, 1];
+const TONE: Record<Tone, { stroke: string; dash?: string; opacity?: number }> = {
+  "spine-future": { stroke: "var(--color-ink-3)", dash: "6 6" },
+  rib: { stroke: "var(--color-ink)" },
+  "rib-done": { stroke: "var(--color-ink)", opacity: 0.45 },
+  "rib-plan": { stroke: "var(--color-ink-3)", dash: "5 5" },
+  side: { stroke: "var(--color-side)" },
+  "side-plan": { stroke: "var(--color-side)", dash: "5 5" },
+  experiment: { stroke: "var(--color-experiment)", dash: "5 4" },
 };
+const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
+const NODE_SIZE = [22, 18, 15, 12, 11];
 
 function useSampleMode(): boolean {
   return useMemo(() => new URLSearchParams(window.location.search).get("keel") === "sample", []);
@@ -90,53 +92,47 @@ export function KeelView() {
   const path = useMemo(() => findPath(tree.root, focusId) ?? [tree.root], [tree, focusId]);
   const focus = path[path.length - 1]!;
   const [toggled, setToggled] = useState<Set<string>>(() => new Set());
-  const [selected, setSelected] = useState<string | null>(null);
   const [highlight, setHighlight] = useState<Set<string>>(() => new Set());
 
-  const layout = useMemo(
-    () => layoutKeel(focus, { toggled, selected, describe: describeNode }),
-    [focus, toggled, selected],
-  );
+  const layout = useMemo(() => layoutKeel(focus, { toggled, describe: describeNode }), [focus, toggled]);
 
-  const drill = useCallback((node: KeelNode) => {
-    if (node.children.length === 0 && node.branches.length === 0) return;
-    setFocusId(node.id);
-    setSelected(null);
+  const goTo = useCallback((id: string) => {
+    setFocusId(id);
     setToggled(new Set());
   }, []);
+  const drill = useCallback(
+    (node: KeelNode) => {
+      if (node.children.length > 0 || node.branches.length > 0) goTo(node.id);
+    },
+    [goTo],
+  );
   const climb = useCallback(() => {
     if (path.length < 2) return false;
-    setFocusId(path[path.length - 2]!.id);
-    setSelected(null);
-    setToggled(new Set());
+    goTo(path[path.length - 2]!.id);
     return true;
-  }, [path]);
+  }, [path, goTo]);
 
   /* ───── camera ───── */
   const stageRef = useRef<HTMLDivElement>(null);
   const [cam, setCam] = useState<Camera>({ x: 40, y: 300, k: 1 });
-  const fit = useCallback(
-    (l: KeelLayout, anchorX?: number) => {
-      const el = stageRef.current;
-      if (!el) return;
-      const w = el.clientWidth - RAIL_W - 24;
-      const h = el.clientHeight;
-      const { minX, maxX, minY, maxY } = l.bounds;
-      // Shrink a little to show the whole level when that keeps text readable; otherwise frame "now".
-      const k = Math.max(0.6, Math.min(1, (h - 40) / (maxY - minY), Math.max(0.8, (w - 48) / (maxX - minX))));
-      const content = (maxX - minX) * k;
-      let x: number;
-      if (content <= w - 48) x = 24 + (w - 48 - content) / 2 - minX * k;
-      else {
-        const focusX = anchorX ?? l.now?.x ?? 0;
-        x = Math.min(24 - minX * k, w * 0.38 - focusX * k);
-        x = Math.max(x, w - 24 - maxX * k);
-      }
-      const y = h / 2 - ((minY + maxY) / 2) * k;
-      setCam({ x, y, k });
-    },
-    [],
-  );
+  const fit = useCallback((l: KeelLayout) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const w = el.clientWidth - RAIL_W - 24;
+    const h = el.clientHeight;
+    const { minX, maxX, minY, maxY } = l.bounds;
+    // Shrink a little to show the whole level when that keeps text readable; otherwise frame "now".
+    const k = Math.max(0.6, Math.min(1, (h - 40) / (maxY - minY), Math.max(0.8, (w - 48) / (maxX - minX))));
+    const content = (maxX - minX) * k;
+    let x: number;
+    if (content <= w - 48) x = 24 + (w - 48 - content) / 2 - minX * k;
+    else {
+      x = Math.min(24 - minX * k, 100 - l.now * k);
+      x = Math.max(x, w - 24 - maxX * k);
+    }
+    const y = h / 2 - ((minY + maxY) / 2) * k;
+    setCam({ x, y, k });
+  }, []);
   // Re-frame when the level changes, not on every live update.
   const framedFor = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -184,18 +180,18 @@ export function KeelView() {
 
   const locate = useCallback(
     (id: string) => {
-      const inView = layout.vertebrae.find((v) => v.node.id === id);
+      const inView = layout.vertebrae.find((v) => v.node.id === id) ?? layout.lanes.find((l) => l.node.id === id);
       if (inView) {
         const el = stageRef.current;
         if (el) setCam((c) => ({ ...c, x: (el.clientWidth - RAIL_W) / 2 - inView.x * c.k, y: el.clientHeight / 2 - inView.y * c.k }));
       } else {
-        // Deeper than the two open levels: drill to its parent first.
+        // Deeper than what is open here: drill to its parent first.
         const p = findPath(tree.root, id);
-        if (p && p.length >= 2) setFocusId(p[p.length - 2]!.id);
+        if (p && p.length >= 2) goTo(p[p.length - 2]!.id);
       }
       setHighlight(new Set([id]));
     },
-    [layout, tree],
+    [layout, tree, goTo],
   );
 
   useEffect(() => {
@@ -208,36 +204,33 @@ export function KeelView() {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       if (document.querySelector('[role="dialog"]')) return;
-      if (selected) setSelected(null);
-      else climb();
+      climb();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [selected, climb]);
+  }, [climb]);
 
-  const onVertebra = (v: LVertebra, el: HTMLElement) => {
-    const node = v.node;
-    const isRib = focus.children.includes(node);
-    if (isRib && node.children.length > 0) {
+  /** A node or lane: open what has depth, read what is a card. */
+  const press = (node: KeelNode, el: HTMLElement) => {
+    if (node.children.length > 0 || node.branches.length > 0) drill(node);
+    else if (node.itemId) ui.openItem(node.itemId, { returnFocus: el });
+    else setHighlight(new Set([node.id]));
+  };
+  const onStage = (s: LStage) => {
+    if (s.folded && s.node.children.length > 0) {
       setToggled((prev) => {
         const next = new Set(prev);
-        if (next.has(node.id)) next.delete(node.id);
-        else next.add(node.id);
+        if (next.has(s.node.id)) next.delete(s.node.id);
+        else next.add(s.node.id);
         return next;
       });
-      return;
-    }
-    if (node.children.length > 0) {
-      setSelected((s) => (s === node.id ? null : node.id));
-      return;
-    }
-    if (node.itemId) ui.openItem(node.itemId, { returnFocus: el });
-    else setSelected((s) => (s === node.id ? null : node.id));
+    } else drill(s.node);
   };
 
   const t = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 170, damping: 26 };
   const { minX, minY, maxX, maxY } = layout.bounds;
   const live = replaySeq === null;
+  const isRoot = path.length === 1;
 
   return (
     <div className="flex h-full flex-col">
@@ -252,7 +245,7 @@ export function KeelView() {
         role="region"
         aria-label="龙骨视图：主线清单"
       >
-        <Breadcrumb path={path} onPick={(id) => { setFocusId(id); setSelected(null); setToggled(new Set()); }} />
+        <Breadcrumb path={path} onPick={goTo} />
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
             key={focus.id}
@@ -262,153 +255,97 @@ export function KeelView() {
             exit={reduce ? undefined : { opacity: 0, transition: { duration: 0.15 } }}
             transition={reduce ? { duration: 0 } : { duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
           >
-          <div
-            className="keel-world pointer-events-auto absolute top-0 left-0 origin-top-left"
-            style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})` }}
-          >
-            <svg
-              aria-hidden="true"
-              className="pointer-events-none absolute overflow-visible"
-              style={{ left: minX, top: minY, width: maxX - minX, height: maxY - minY }}
-              viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
+            <div
+              className="keel-world pointer-events-auto absolute top-0 left-0 origin-top-left"
+              style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})` }}
             >
-              {layout.paths.map((p) => {
-                const s = STROKE[p.tone];
-                return (
-                  <motion.path
-                    key={p.key}
-                    initial={false}
-                    animate={{ d: p.d }}
-                    transition={t}
-                    fill="none"
-                    stroke={s.stroke}
-                    strokeWidth={s.width}
-                    strokeDasharray={s.dash}
-                    strokeLinecap="round"
-                    opacity={s.opacity}
-                  />
-                );
-              })}
-              {layout.markers.map((m) => {
-                const color = m.lane === "side" ? "var(--color-side)" : "var(--color-experiment)";
-                if (m.kind === "cross")
-                  return <path key={m.key} d={`M${m.x - 4} ${m.y - 4}l8 8M${m.x + 4} ${m.y - 4}l-8 8`} stroke={color} strokeWidth={1.6} />;
-                return (
-                  <circle
-                    key={m.key}
-                    cx={m.x}
-                    cy={m.y}
-                    r={m.kind === "fork" ? 4 : 4.5}
-                    fill={m.filled ? color : "var(--color-surface)"}
-                    stroke={color}
-                    strokeWidth={1.6}
-                  />
-                );
-              })}
-            </svg>
-
-            <HeadCard focus={focus} isRoot={path.length === 1} onOpen={(el) => focus.itemId && ui.openItem(focus.itemId, { returnFocus: el })} />
-
-            {layout.collapsed.map((c) => (
-              <div
-                key={c.key}
-                className="pointer-events-none absolute text-center text-[10.5px] leading-[1.35] font-semibold text-ink-3"
-                style={{ left: c.x - c.label.width / 2, top: c.y, width: c.label.width }}
+              <svg
+                aria-hidden="true"
+                className="pointer-events-none absolute overflow-visible"
+                style={{ left: minX, top: minY, width: maxX - minX, height: maxY - minY }}
+                viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
               >
-                {c.label.line1}
-                {c.label.line2 && <div className="font-normal">{c.label.line2}</div>}
+                <Spine from={layout.spine.from} solidTo={layout.spine.solidTo} to={layout.spine.to} />
+                {layout.paths.map((p) => {
+                  const s = TONE[p.tone];
+                  if (p.bone)
+                    return (
+                      <motion.path
+                        key={p.key}
+                        initial={false}
+                        animate={{ d: p.d }}
+                        transition={t}
+                        fill={s.dash ? "var(--color-ink-3)" : s.stroke}
+                        opacity={s.dash ? 0.42 : (s.opacity ?? 0.92)}
+                      />
+                    );
+                  return (
+                    <motion.path
+                      key={p.key}
+                      initial={false}
+                      animate={{ d: p.d }}
+                      transition={t}
+                      fill="none"
+                      stroke={s.stroke}
+                      strokeWidth={LANE_WIDTH[Math.min(p.depth, LANE_WIDTH.length - 1)]}
+                      strokeDasharray={s.dash}
+                      strokeLinecap="round"
+                      opacity={s.opacity ?? (p.depth >= 3 ? 0.8 : 1)}
+                    />
+                  );
+                })}
+                {layout.markers.map((m) => {
+                  const color = MARK[m.tone];
+                  if (m.kind === "cross")
+                    return <path key={m.key} d={`M${m.x - 4} ${m.y - 4}l8 8M${m.x + 4} ${m.y - 4}l-8 8`} stroke={color} strokeWidth={1.6} />;
+                  if (m.kind === "joint")
+                    return (
+                      <g key={m.key}>
+                        <ellipse cx={m.x} cy={m.y} rx={(m.r ?? 3) * 1.25} ry={m.r ?? 3} fill="var(--color-ink)" />
+                        <ellipse cx={m.x - (m.r ?? 3) * 0.3} cy={m.y - (m.r ?? 3) * 0.35} rx={(m.r ?? 3) * 0.45} ry={(m.r ?? 3) * 0.3} fill="var(--color-canvas)" opacity={0.35} />
+                      </g>
+                    );
+                  if (m.kind === "stage-end")
+                    return <path key={m.key} d={`M${m.x} -11 V11`} stroke="var(--color-ink-3)" strokeWidth={1.4} strokeLinecap="round" opacity={0.7} />;
+                  return <circle key={m.key} cx={m.x} cy={m.y} r={3.2} fill={m.filled ? color : "var(--color-surface)"} stroke={color} strokeWidth={1.4} />;
+                })}
+              </svg>
+
+              <HeadCard focus={focus} isRoot={isRoot} onOpen={(el) => focus.itemId && ui.openItem(focus.itemId, { returnFocus: el })} />
+
+              {layout.stages.map((s) => (
+                <StageBone key={s.key} s={s} live={live} transition={t} onPress={() => onStage(s)} />
+              ))}
+
+              {layout.lanes.map((l) => (
+                <LaneLabel key={l.key} l={l} transition={t} highlighted={highlight.has(l.node.id)} onPress={(el) => press(l.node, el)} />
+              ))}
+
+              {layout.vertebrae.map((v) => (
+                <Vertebra key={v.key} v={v} transition={t} highlighted={highlight.has(v.node.id)} onPress={(el) => press(v.node, el)} />
+              ))}
+
+              <div className="pointer-events-none absolute" style={{ left: layout.goal.x - 9, top: -9 }}>
+                <div className="size-[18px] rotate-45 rounded-[3px] border-[1.5px] border-dashed border-ink-3 bg-surface" />
               </div>
-            ))}
-
-            {layout.ribHeads.map((h) => (
-              <motion.button
-                key={h.key}
-                type="button"
-                initial={false}
-                animate={{ x: h.x, y: h.y }}
-                transition={t}
-                onClick={() => drill(h.node)}
-                className="absolute top-0 left-0 flex items-center gap-2 rounded-[8px] px-1.5 py-1 whitespace-nowrap hover:bg-ink/[0.04]"
-                title="钻进去，以它为主龙骨"
-              >
-                <span
-                  className={`rounded-[5px] px-1.5 py-px text-[10.5px] font-bold ${h.future ? "border border-dashed border-ink-3/60 bg-surface text-ink-2" : "bg-ink text-white"}`}
-                >
-                  {h.node.tag ?? "·"}
-                </span>
-                <b className="text-[13.5px] font-semibold">{h.node.title}</b>
-                <span className="text-[11px] text-ink-3 tabular-nums">
-                  {h.done} / {h.total}
-                </span>
-              </motion.button>
-            ))}
-
-            {layout.branchHeads.map((b) => (
-              <motion.button
-                key={b.key}
-                type="button"
-                initial={false}
-                animate={{ x: b.x, y: b.y }}
-                transition={t}
-                onClick={() => drill(b.node)}
-                className="absolute top-0 left-0 rounded-[8px] px-1.5 py-0.5 text-left whitespace-nowrap hover:bg-ink/[0.04]"
-                title="钻进这条小龙骨"
-              >
-                <span className={`block text-[12.5px] font-semibold ${b.node.lane === "side" ? "text-side" : "text-experiment"}`}>
-                  {b.node.lane === "side" ? "支线" : "试验"} · {b.node.title}
-                </span>
-                {b.node.caption && <span className="block text-[11px] text-ink-3">{b.node.caption}</span>}
-              </motion.button>
-            ))}
-
-            {layout.vertebrae.map((v) => (
-              <Vertebra
-                key={v.key}
-                v={v}
-                transition={t}
-                selected={selected === v.node.id}
-                highlighted={highlight.has(v.node.id)}
-                onPress={(el) => onVertebra(v, el)}
-                onDrill={() => drill(v.node)}
-              />
-            ))}
-
-            {layout.now && (
-              <div
-                className="pointer-events-none absolute flex items-center gap-1.5 rounded-full bg-intent px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap text-white"
-                style={{ left: layout.now.x - 12, top: layout.now.y }}
-              >
-                <span className="size-1.5 rounded-full bg-white" />
-                {live ? "现在" : "回放中"}
+              <div className="pointer-events-none absolute w-[120px] text-center text-[11px] text-ink-3" style={{ left: layout.goal.x - 60, top: 18 }}>
+                {isRoot ? (
+                  <>
+                    <b className="block text-[12px] text-ink">{tree.goal.title}</b>
+                    {tree.goal.caption}
+                  </>
+                ) : (
+                  <>
+                    <b className="block text-[12px] text-ink">收束</b>
+                    {focus.lane === "main" ? "完成后回到上一层" : focus.lane === "side" ? "汇回主线" : "不汇回即放弃"}
+                  </>
+                )}
               </div>
-            )}
-
-            <div className="pointer-events-none absolute" style={{ left: layout.goal.x - 9, top: -9 }}>
-              <div className="size-[18px] rotate-45 rounded-[3px] border-[1.5px] border-dashed border-ink-3 bg-surface" />
             </div>
-            <div className="pointer-events-none absolute w-[110px] text-center text-[11px] text-ink-3" style={{ left: layout.goal.x - 55, top: 16 }}>
-              {path.length === 1 ? (
-                <>
-                  <b className="block text-[12px] text-ink">{tree.goal.title}</b>
-                  {tree.goal.caption}
-                </>
-              ) : (
-                <>
-                  <b className="block text-[12px] text-ink">收束</b>
-                  {focus.lane === "main" ? "完成后回到上一层" : focus.lane === "side" ? "汇回主线" : "不汇回即放弃"}
-                </>
-              )}
-            </div>
-          </div>
           </motion.div>
         </AnimatePresence>
 
-        <button
-          type="button"
-          className="btn absolute bottom-3 left-3 z-10 shadow-[var(--shadow-float)]"
-          onClick={() => fit(layout)}
-          title="把镜头带回现在"
-        >
+        <button type="button" className="btn absolute bottom-3 left-3 z-10 shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="把镜头带回现在">
           <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
           定位现在
         </button>
@@ -416,16 +353,99 @@ export function KeelView() {
         <KeelRail tree={tree} focus={focus} onLocate={locate} width={RAIL_W} />
       </div>
 
-      <ReplayBar
-        disabled={sample}
-        history={ledger}
-        loading={loadingHistory}
-        lastSeq={lastSeq}
-        value={replaySeq}
-        onActivate={loadHistory}
-        onSeek={setReplaySeq}
-      />
+      <ReplayBar disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
     </div>
+  );
+}
+
+/**
+ * The main keel: a straight, strong bone that tapers toward the goal, ringed by
+ * vertebrae. What is still ahead is a row of faint beads, not yet bone.
+ */
+function Spine({ from, solidTo, to }: { from: number; solidTo: number; to: number }) {
+  const span = Math.max(1, to - from);
+  const half = (x: number) => 5.2 - 3 * ((x - from) / span);
+  const rings: number[] = [];
+  for (let x = from + 20; x < solidTo - 12; x += 30) rings.push(x);
+  const ahead: number[] = [];
+  for (let x = solidTo + 14; x < to - 4; x += 12) ahead.push(x);
+  return (
+    <g>
+      {ahead.map((x) => (
+        <circle key={x} cx={x} cy={0} r={1.6} fill="var(--color-ink-3)" opacity={0.55} />
+      ))}
+      {solidTo > from + 2 && (
+        <>
+          <path
+            d={`M${from} ${-half(from)} Q${(from + solidTo) / 2} ${-half(from) - 0.6} ${solidTo} ${-half(solidTo)} A${half(solidTo)} ${half(solidTo)} 0 0 1 ${solidTo} ${half(solidTo)} Q${(from + solidTo) / 2} ${half(from) + 0.6} ${from} ${half(from)} Z`}
+            fill="var(--color-ink)"
+          />
+          {/* a thin highlight along the top gives the bone some body */}
+          <path d={`M${from + 6} ${-half(from) + 1.3} L${solidTo - 6} ${-half(solidTo) + 1.1}`} stroke="var(--color-canvas)" strokeWidth={0.8} opacity={0.28} strokeLinecap="round" />
+          {rings.map((x) => (
+            <path key={x} d={`M${x} ${-half(x) - 1.2} q1.6 ${half(x) + 1.2} 0 ${2 * half(x) + 2.4}`} stroke="var(--color-canvas)" strokeWidth={1.1} fill="none" opacity={0.38} />
+          ))}
+        </>
+      )}
+    </g>
+  );
+}
+
+function StageBone({ s, live, transition, onPress }: { s: LStage; live: boolean; transition: object; onPress(): void }) {
+  const look =
+    s.when === "current"
+      ? "bg-intent text-white shadow-[0_0_0_4px_rgb(67_56_202/0.12)]"
+      : s.when === "past"
+        ? "border border-write/45 bg-surface text-ink-2"
+        : "border border-dashed border-ink-3/60 bg-surface text-ink-2";
+  const hint = s.folded ? "展开这一段" : "钻进这一段";
+  return (
+    <motion.button
+      type="button"
+      initial={false}
+      animate={{ x: s.x, y: -12 }}
+      transition={transition}
+      onClick={onPress}
+      title={hint}
+      aria-label={`${s.node.tag ?? ""} ${s.node.title}，${s.done}/${s.total}，${hint}`}
+      className={`absolute top-0 left-0 flex h-6 items-center justify-center gap-1.5 rounded-[7px] px-2.5 text-[12px] whitespace-nowrap ${look}`}
+      style={{ width: s.width }}
+    >
+      {s.when === "past" && <Check size={12} strokeWidth={2.6} className="text-write" aria-hidden="true" />}
+      {s.when === "current" && <span className="text-[10.5px] font-semibold opacity-85">{live ? "现在" : "回放"}</span>}
+      <b className="font-semibold">{s.node.tag}</b>
+      <span>{s.node.title}</span>
+      <span className={`text-[10.5px] tabular-nums ${s.when === "current" ? "opacity-75" : "text-ink-3"}`}>
+        {s.done}/{s.total}
+      </span>
+    </motion.button>
+  );
+}
+
+function LaneLabel({ l, transition, highlighted, onPress }: { l: LLane; transition: object; highlighted: boolean; onPress(el: HTMLElement): void }) {
+  const node = l.node;
+  const color = node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : node.state === "todo" ? "text-ink-2" : "text-ink";
+  const prefix = node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : "";
+  const deep = node.children.length > 0 || node.branches.length > 0;
+  return (
+    <motion.button
+      type="button"
+      initial={false}
+      animate={{ x: l.x, y: l.y }}
+      transition={transition}
+      onClick={(e) => onPress(e.currentTarget)}
+      aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
+      title={node.caption ?? (deep ? "钻进这条龙骨" : undefined)}
+      className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
+      style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
+    >
+      <span className={`${l.depth === 1 ? "text-[13px] font-semibold" : "text-[11.5px] font-medium"} ${color}`}>
+        {prefix}
+        {node.title}
+      </span>
+      {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-[9.5px] leading-[15px] font-bold text-white">新</span>}
+      <span className="text-[11px] text-ink-3">{describeNode(node)}</span>
+    </motion.button>
   );
 }
 
@@ -476,59 +496,47 @@ function HeadCard({ focus, isRoot, onOpen }: { focus: KeelNode; isRoot: boolean;
   );
 }
 
-function Vertebra({
-  v,
-  transition,
-  selected,
-  highlighted,
-  onPress,
-  onDrill,
-}: {
-  v: LVertebra;
-  transition: object;
-  selected: boolean;
-  highlighted: boolean;
-  onPress(el: HTMLElement): void;
-  onDrill(): void;
-}) {
+function Vertebra({ v, transition, highlighted, onPress }: { v: LVertebra; transition: object; highlighted: boolean; onPress(el: HTMLElement): void }) {
   const node = v.node;
-  const r = v.size === "sm" ? 7 : 11;
+  const size = NODE_SIZE[Math.min(v.depth, NODE_SIZE.length - 1)]!;
   const label = v.label;
-  const aria = `${node.title}：${describeNode(node)}${node.children.length ? `，含 ${node.children.length} 项，双击钻进去` : ""}`;
+  const deep = node.children.length > 0 || node.branches.length > 0;
+  const place =
+    label?.side === "left"
+      ? { right: size + 5, top: "50%", translate: "0 -50%", textAlign: "right" as const }
+      : label?.side === "right"
+        ? { left: size + 5, top: "50%", translate: "0 -50%" }
+        : { left: "50%", top: size + 4, translate: "-50% 0", textAlign: "center" as const };
   return (
     <motion.button
       type="button"
       initial={false}
-      animate={{ x: v.x - r, y: v.y - r }}
+      animate={{ x: v.x - size / 2, y: v.y - size / 2 }}
       transition={transition}
       onClick={(e) => onPress(e.currentTarget)}
-      onDoubleClick={(e) => {
-        e.preventDefault();
-        onDrill();
-      }}
-      aria-label={aria}
-      aria-pressed={node.children.length > 0 ? selected : undefined}
-      title={label ? undefined : `${node.title} · ${describeNode(node)}`}
-      className={`group absolute top-0 left-0 flex items-center gap-[7px] rounded-full whitespace-nowrap ${
-        label && selected ? "rounded-[7px] bg-surface pr-2 shadow-[0_0_0_1px_var(--color-intent),0_0_0_4px_rgb(67_56_202/0.1)]" : ""
-      }`}
+      aria-label={`${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
+      aria-hidden={v.self || undefined}
+      tabIndex={v.self ? -1 : undefined}
+      title={`${node.title} · ${describeNode(node)}${deep ? " · 点击钻进去" : ""}`}
+      className="group absolute top-0 left-0"
+      style={{ width: size, height: size }}
     >
-      <Dot node={node} size={r * 2} lane={v.lane} highlighted={highlighted} />
+      <Bone node={node} size={size} highlighted={highlighted} />
       {label && (
         <span
-          className={`flex items-center gap-[7px] ${v.size === "sm" ? "text-[11.5px] text-ink-2" : "text-[12.5px]"} ${label.muted ? "text-ink-3" : "text-ink"} group-hover:underline group-hover:decoration-line-strong group-hover:underline-offset-2`}
-          style={{ height: r * 2 }}
+          className={`absolute truncate text-[11px] leading-[14px] whitespace-nowrap ${label.muted ? "text-ink-3" : "text-ink-2"} group-hover:text-ink`}
+          style={{ ...place, maxWidth: label.width }}
         >
           {label.text}
-          {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-[9.5px] leading-[15px] font-bold text-white">新</span>}
-          {label.meta && <span className="text-[11px] text-ink-3">{label.meta}</span>}
+          {deep && <span className="ml-0.5 text-intent">›</span>}
         </span>
       )}
     </motion.button>
   );
 }
 
-function Dot({ node, size, lane, highlighted }: { node: KeelNode; size: number; lane: KeelNode["lane"]; highlighted: boolean }) {
+/** A vertebra: a rounded bone, not a dot. Who holds it rides on it in their colour. */
+function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highlighted: boolean }) {
   const ring = highlighted ? "outline-2 outline-offset-2 outline-intent" : "";
   const base = `relative grid shrink-0 place-items-center rounded-full ${ring}`;
   const style = { width: size, height: size };
@@ -548,10 +556,15 @@ function Dot({ node, size, lane, highlighted }: { node: KeelNode; size: number; 
     const color = agentColor(node.owner);
     return (
       <span
-        className={`${base} border-2 text-[9px] font-bold text-white ${node.ownerLabel ? "border-dashed border-side" : "border-surface"}`}
-        style={{ ...style, background: color, boxShadow: `0 0 0 1px var(--color-line)${node.state === "running" ? `, 0 0 0 3px color-mix(in srgb, ${color} 25%, transparent)` : ""}` }}
+        className={`${base} border-2 font-bold text-white ${node.ownerLabel ? "border-dashed border-side" : "border-surface"}`}
+        style={{
+          ...style,
+          fontSize: size >= 18 ? 9 : 0,
+          background: color,
+          boxShadow: `0 0 0 1px var(--color-line)${node.state === "running" ? `, 0 0 0 3px color-mix(in srgb, ${color} 25%, transparent)` : ""}`,
+        }}
       >
-        {size >= 20 ? (node.ownerLabel ?? initialsOf(node.owner)) : null}
+        {size >= 18 ? (node.ownerLabel ?? initialsOf(node.owner)) : null}
         {node.state === "running" && (
           <span aria-hidden="true" className="keel-breathe absolute -inset-[5px] rounded-full border-2" style={{ borderColor: `color-mix(in srgb, ${color} 35%, transparent)` }} />
         )}
@@ -559,11 +572,10 @@ function Dot({ node, size, lane, highlighted }: { node: KeelNode; size: number; 
     );
   }
   const todo =
-    lane === "experiment"
+    node.lane === "experiment"
       ? "border-[1.5px] border-dashed border-experiment bg-attention-soft"
-      : lane === "side"
-        ? "border-[1.5px] border-dashed border-side bg-surface/80"
-        : "border-[1.5px] border-dashed border-ink-3/70 bg-surface/80";
+      : node.lane === "side"
+        ? "border-[1.5px] border-dashed border-side bg-surface"
+        : "border-[1.5px] border-dashed border-ink-3/70 bg-surface";
   return <span className={`${base} ${todo}`} style={style} />;
 }
-

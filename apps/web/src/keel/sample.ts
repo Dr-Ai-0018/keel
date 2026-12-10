@@ -37,7 +37,13 @@ export function sampleKeel(): KeelTree {
     children: [
       n("step", "身份色", "done", { owner: "codex-member" }),
       n("step", "就座头像", "done", { owner: "codex-member" }),
-      n("step", "运行光圈", "running", { owner: "codex-member" }),
+      n("step", "运行光圈", "running", {
+        owner: "codex-member",
+        children: [
+          n("step", "光圈样式", "done", { owner: "codex-member" }),
+          n("step", "读写描边区分", "running", { owner: "codex-member" }),
+        ],
+      }),
       n("step", "休息区入画", "todo"),
     ],
   });
@@ -57,9 +63,18 @@ export function sampleKeel(): KeelTree {
     [
       done("构想居中", "claude-member"),
       done("分区有结构", "claude-member"),
-      n("task", "连线降噪", "running", { owner: "claude-member" }),
+      n("task", "连线降噪", "running", {
+        owner: "claude-member",
+        children: [
+          n("step", "去掉辐射线", "done", { owner: "claude-member" }),
+          n("step", "选中点亮关系", "running", { owner: "claude-member" }),
+        ],
+      }),
       identity,
-      n("task", "人的侧栏", "claimed", { owner: "grok-member" }),
+      n("task", "人的侧栏", "claimed", {
+        owner: "grok-member",
+        children: [n("step", "秘书胶囊", "claimed", { owner: "grok-member" }), n("step", "小地图", "todo")],
+      }),
       n("task", "状态可视化", "todo"),
       n("task", "龙骨视图", "todo", { isNew: true }),
     ],

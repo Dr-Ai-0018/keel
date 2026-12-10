@@ -47,7 +47,7 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, el.min);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
-  await expect(page.getByText("回放中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "回到现在", exact: true })).toBeEnabled();
   await expect(vertebra).toHaveCount(0);
 
   await page.getByRole("button", { name: "回到现在", exact: true }).click();

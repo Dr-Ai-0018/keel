@@ -78,7 +78,7 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
     order.set(item.id, h.order ?? Date.parse(item.createdAt));
   }
 
-  const current: KeelNode = { id: CURRENT_ID, kind: "milestone", title: "当前任务", tag: "当前", state: "todo", lane: "main", children: [], branches: [] };
+  const current: KeelNode = { id: CURRENT_ID, kind: "milestone", title: "当前任务", state: "todo", lane: "main", children: [], branches: [] };
   const milestones: KeelNode[] = [];
   const byOrder = (a: KeelNode, b: KeelNode) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
 
