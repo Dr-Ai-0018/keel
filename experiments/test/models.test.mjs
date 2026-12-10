@@ -130,3 +130,84 @@ test("runtime evidence takes precedence and mismatch warnings use only verified 
   assert.match(modelWarning(rows), /模型警告.*claude-sonnet-5/);
   assert.equal(modelWarning(rows.slice(1)), null);
 });
+
+test("agy prefers per-session transcript.jsonl, lists multiple models, preserves tier text, and falls back to cli.log", async () => {
+  const home = "home";
+  const sid1 = "3de23675-018b-44ad-b8f7-cf81a31373c8";
+  const sid2 = "4ef34786-129c-55be-c908-d092b42484d9";
+  const transcriptPath = (sid) =>
+    path.join(home, ".gemini", "antigravity-cli", "brain", sid, ".system_generated", "logs", "transcript.jsonl");
+  const cliLogPath = path.join(home, ".gemini", "antigravity-cli", "cli.log");
+
+  const files = new Map([
+    [transcriptPath(sid1), [
+      '{"step_index":0,"type":"USER_INPUT","content":"secret prompt should be ignored"}',
+      '{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":100}',
+      "not-valid-json",
+      '{"step_index":2,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high"}',
+      '{"step_index":3,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-low"}',
+      '{"step_index":4,"type":"PLANNER_RESPONSE","model":"https://example.invalid/bad"}',
+    ].join("\n")],
+    [transcriptPath(sid2), '{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-medium"}\n'],
+    [cliLogPath, 'I1210 10:00:00.000000 1 model_config_manager.go:1] Propagating selected model override to backend: label="Fallback Model (High)"'],
+  ]);
+  const read = async (file) => {
+    if (!files.has(file)) throw new Error(`ENOENT: ${file}`);
+    return files.get(file);
+  };
+
+  // 1. readRunModelEvidence reads transcripts by sessionId from runs/events and skips cli.log
+  const metadata = {
+    agentIds: ["agy-member"],
+    modelConfigs: { "agy-member": null },
+    startedAt: "2026-12-10T12:00:00Z",
+    finishedAt: "2026-12-10T13:00:00Z",
+  };
+  const evidence = await readRunModelEvidence(metadata, {
+    home,
+    read,
+    runs: [{ agentId: "agy-member", sessionId: sid1 }, { agentId: "agy-member", sessionId: "../escape" }],
+    events: [{ actor: "agy-member", kind: "run.finished", payload: { sessionId: sid2 } }],
+  });
+  assert.deepEqual(evidence, {
+    "agy-member": {
+      model: "gemini-4-neon-high",
+      models: ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-neon-medium"],
+      source: "agy 会话日志",
+    },
+  });
+  const rows = modelRows(["agy-member"], evidence);
+  assert.equal(rows[0].mismatch, false);
+  assert.equal(actualModelLabel(rows[0]), "gemini-4-neon-high、gemini-4-neon-low、gemini-4-neon-medium（agy 会话日志）");
+  assert.equal(modelWarning(rows), null);
+
+  // 2. Falls back to cli.log when transcript is missing for the session
+  const fallbackEvidence = await readRunModelEvidence(metadata, {
+    home,
+    read,
+    runs: [{ agentId: "agy-member", sessionId: "00000000-0000-0000-0000-000000000000" }],
+  });
+  assert.deepEqual(fallbackEvidence, {
+    "agy-member": { model: "Fallback Model (High)", source: "agy 运行日志（最近一次）" },
+  });
+  assert.equal(modelRows(["agy-member"], fallbackEvidence)[0].mismatch, true);
+
+  // 3. observeAdapterModels reads transcript.jsonl using sessionId on invoke completion
+  const liveEvents = [];
+  const board = { appendEvent: (actor, kind, payload, refId) => liveEvents.push({ actor, kind, payload, refId }) };
+  board.appendEvent("agy-member", "run.started", { runId: "r-agy" });
+  const wrapped = observeAdapterModels({
+    kind: "agy-cli",
+    invoke: async (_agent, _packet, opts) => {
+      opts.onSessionId?.(sid1);
+      opts.onStreamEvent?.({ raw: { event: "init", conversation_id: sid1, init: { cwd: "." } } });
+      return { output: "ok", sessionId: sid1 };
+    },
+  }, board, { home, read });
+  await wrapped.invoke({ id: "agy-member" }, { runId: "r-agy" }, {});
+  const liveRows = modelRows(["agy-member"], {}, liveEvents);
+  assert.deepEqual(liveRows[0].actual, ["gemini-4-neon-high", "gemini-4-neon-low"]);
+  assert.equal(liveRows[0].source, "运行事件");
+  assert.equal(liveRows[0].mismatch, false);
+  assert.equal(actualModelLabel(liveRows[0]), "gemini-4-neon-high、gemini-4-neon-low（运行事件）");
+});

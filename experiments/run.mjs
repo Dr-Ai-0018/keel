@@ -548,6 +548,7 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
   console.log(`实验运行目录 ${cwd}`);
   let api;
   let failure;
+  let exportedRuns = [];
   try {
     const address = await child.ready();
     api = address.api;
@@ -585,7 +586,8 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
         await readEvents(api, events);
         trackUnsubmitted(events, recovery, actions);
         await writeJson(path.join(out, "events.json"), events);
-        await writeJson(path.join(out, "runs.json"), await exportRuns(api, events));
+        exportedRuns = await exportRuns(api, events);
+        await writeJson(path.join(out, "runs.json"), exportedRuns);
         await writeJson(path.join(out, "board.json"), (await api("GET", "/api/board")).items);
       }
     } catch (error) {
@@ -598,7 +600,7 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
       }
       if (failure) metadata.outcome = "error";
       metadata.finishedAt = new Date().toISOString();
-      if (!options.dryRun) metadata.runModelEvidence = await readRunModelEvidence(metadata);
+      if (!options.dryRun) metadata.runModelEvidence = await readRunModelEvidence(metadata, { events, runs: exportedRuns });
       await writeJson(path.join(out, "actions.json"), actions);
       await writeJson(path.join(out, "run.json"), metadata);
       await log(`结束状态 ${metadata.outcome}，内核退出已确认 ${Boolean(metadata.shutdown)}`);

@@ -269,7 +269,7 @@ export async function analyze(dir) {
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
     ["run", "tasks", "events", "runs", "board", "actions"].map((name) => readJson(path.join(out, `${name}.json`))),
   );
-  metadata.runModelEvidence = await readRunModelEvidence(metadata);
+  metadata.runModelEvidence = await readRunModelEvidence(metadata, { events, runs });
   const prices = metadata.pricingEnabled ? await loadPrices(path.join(out, "prices.json")) : undefined;
   const acceptance = [];
   for (const task of tasks) {

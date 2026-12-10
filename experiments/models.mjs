@@ -12,15 +12,17 @@ const modelIds = {
   "pi-member": "qwen4-35b-a3b",
 };
 const modelMember = (id) => id === secretaryId ? "pi-member" : id;
-const tierSuffix = / \([a-z][a-z -]*\)$/i;
+const tierSuffix = /(?: \([a-z][a-z -]*\)|-(?:none|low|medium|high|xhigh|max))$/i;
 const compare = (model, member) => {
   const name = member === "dsh-member" ? model.replace(/^workbuddy\//i, "") : model;
   return name.replace(tierSuffix, "").toLowerCase().replace(/[\s._-]+/g, "");
 };
 const streamKind = "experiment.model";
+const agyTranscript = "agy 会话日志";
 const agyLog = "agy 运行日志";
 const recentAgyLog = `${agyLog}（最近一次）`;
 const localAdapters = { "agy-member": "agy-cli", "dsh-member": "dsh-cli" };
+const safeSessionId = /^[a-z0-9][a-z0-9._-]{0,127}$/i;
 
 function modelName(value) {
   if (typeof value !== "string") return null;
@@ -37,6 +39,83 @@ function argModel(args = []) {
     if (match) return modelName(match[1]);
   }
   return null;
+}
+
+function agyTranscriptPath(home, sessionId) {
+  if (typeof sessionId !== "string" || !safeSessionId.test(sessionId)) return null;
+  return path.join(home, ".gemini", "antigravity-cli", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl");
+}
+
+function agyTranscriptModels(text) {
+  const models = [];
+  const seen = new Set();
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    let entry;
+    try {
+      entry = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const model = modelName(entry?.model);
+    if (model && !seen.has(model)) {
+      seen.add(model);
+      models.push(model);
+    }
+  }
+  return models;
+}
+
+async function readAgyTranscriptModels(sessionIds, { home = homedir(), read = readFile } = {}) {
+  const models = [];
+  const seen = new Set();
+  for (const sessionId of sessionIds) {
+    const file = agyTranscriptPath(home, sessionId);
+    if (!file) continue;
+    let text;
+    try {
+      text = await read(file, "utf8");
+    } catch {
+      continue;
+    }
+    for (const model of agyTranscriptModels(text)) {
+      if (!seen.has(model)) {
+        seen.add(model);
+        models.push(model);
+      }
+    }
+  }
+  return models;
+}
+
+function collectAgentSessionIds(agentId, { sessionIds, runs, events } = {}) {
+  const ids = [];
+  const seen = new Set();
+  const add = (value) => {
+    if (typeof value === "string" && safeSessionId.test(value) && !seen.has(value)) {
+      seen.add(value);
+      ids.push(value);
+    }
+  };
+  if (Array.isArray(sessionIds)) {
+    for (const sid of sessionIds) add(sid);
+  } else if (sessionIds && typeof sessionIds === "object" && Array.isArray(sessionIds[agentId])) {
+    for (const sid of sessionIds[agentId]) add(sid);
+  }
+  if (Array.isArray(runs)) {
+    for (const run of runs) {
+      if (run?.agentId === agentId) add(run.sessionId);
+    }
+  }
+  if (Array.isArray(events)) {
+    for (const event of events) {
+      if (event?.actor !== agentId) continue;
+      add(event.payload?.sessionId);
+      add(event.payload?.resumeSessionId);
+    }
+  }
+  return ids;
 }
 
 function agyLogInWindow(line, start, end) {
@@ -86,13 +165,20 @@ function dshConfigModel(text) {
   return null;
 }
 
-async function configModel(agent, { home, env, read, window }) {
+async function configModel(agent, { home, env, read, window, sessionIds, runs, events }) {
   const flags = ["codex-cli", "claude-cli", "grok-cli", "pi-cli"];
   const flag = flags.includes(agent.adapter) ? argModel(agent.extraArgs) : null;
   if (flag) return { model: flag, source: "CLI 参数" };
   const setting = (key) => agent.env?.[key] ?? env[key];
   try {
     if (agent.adapter === "agy-cli") {
+      const sids = collectAgentSessionIds(agent.id, { sessionIds, runs, events });
+      if (sids.length > 0) {
+        const models = await readAgyTranscriptModels(sids, { home, read });
+        if (models.length > 0) {
+          return { model: models[0], models, source: agyTranscript };
+        }
+      }
       return agyLogModel(await read(path.join(home, ".gemini", "antigravity-cli", "cli.log"), "utf8"), window);
     }
     if (agent.adapter === "dsh-cli") {
@@ -126,9 +212,12 @@ async function configModel(agent, { home, env, read, window }) {
   return null;
 }
 
-export async function readModelConfigs(agents, { home = homedir(), env = process.env, read = readFile, window } = {}) {
+export async function readModelConfigs(
+  agents,
+  { home = homedir(), env = process.env, read = readFile, window, sessionIds, runs, events } = {},
+) {
   return Object.fromEntries(await Promise.all(agents.map(async (agent) =>
-    [agent.id, await configModel(agent, { home, env, read, window })])));
+    [agent.id, await configModel(agent, { home, env, read, window, sessionIds, runs, events })])));
 }
 
 export async function readRunModelEvidence(metadata, options) {
@@ -162,23 +251,58 @@ function streamModel(kind, raw) {
   return null;
 }
 
-export function observeAdapterModels(adapter, board) {
+function agyRawSessionId(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const candidate =
+    raw.conversation_id ??
+    raw.session_id ??
+    raw.init?.conversation_id ??
+    raw.init?.session_id ??
+    raw.step_update?.conversation_id ??
+    raw.result?.conversation_id;
+  return typeof candidate === "string" && safeSessionId.test(candidate) ? candidate : null;
+}
+
+export function observeAdapterModels(adapter, board, { home = homedir(), read = readFile } = {}) {
   return {
     kind: adapter.kind,
-    invoke(agent, packet, options) {
+    async invoke(agent, packet, options = {}) {
       const seen = new Set();
-      return adapter.invoke(agent, packet, {
-        ...options,
-        onStreamEvent(event) {
-          const model = streamModel(adapter.kind, event.raw);
-          if (packet.runId && model && !seen.has(model)) {
-            seen.add(model);
-            board.appendEvent(agent.id, "run.output", { runId: packet.runId, streamKind, model },
-              packet.slice?.id ?? null);
-          }
-          options.onStreamEvent?.(event);
-        },
-      });
+      let observedSessionId = typeof options.resumeSessionId === "string" ? options.resumeSessionId : null;
+      const recordModel = (model) => {
+        if (packet.runId && model && !seen.has(model)) {
+          seen.add(model);
+          board.appendEvent(agent.id, "run.output", { runId: packet.runId, streamKind, model },
+            packet.slice?.id ?? null);
+        }
+      };
+      let result;
+      try {
+        result = await adapter.invoke(agent, packet, {
+          ...options,
+          onSessionId(sid) {
+            if (typeof sid === "string" && sid.length > 0) observedSessionId = sid;
+            options.onSessionId?.(sid);
+          },
+          onStreamEvent(event) {
+            if (adapter.kind === "agy-cli") {
+              const sid = agyRawSessionId(event?.raw);
+              if (sid) observedSessionId = sid;
+            }
+            recordModel(streamModel(adapter.kind, event?.raw));
+            options.onStreamEvent?.(event);
+          },
+        });
+        if (typeof result?.sessionId === "string" && result.sessionId.length > 0) {
+          observedSessionId = result.sessionId;
+        }
+        return result;
+      } finally {
+        if (adapter.kind === "agy-cli" && packet.runId && seen.size === 0 && observedSessionId) {
+          const models = await readAgyTranscriptModels([observedSessionId], { home, read });
+          for (const model of models) recordModel(model);
+        }
+      }
     },
   };
 }
@@ -195,12 +319,16 @@ export function modelRows(ids, configs = {}, events = []) {
   return ids.map((id) => {
     const member = modelMember(id);
     const expected = memberModels[member];
-    const configured = modelName(configs[id]?.model);
+    const configuredList = Array.isArray(configs[id]?.models)
+      ? [...new Set(configs[id].models.map(modelName).filter(Boolean))]
+      : [];
+    const configuredSingle = modelName(configs[id]?.model);
+    const configured = configuredList.length ? configuredList : configuredSingle ? [configuredSingle] : [];
     const models = [...observed.get(id)];
-    const actual = models.length ? models : configured ? [configured] : [];
+    const actual = models.length ? models : configured;
     const accepted = [expected, modelIds[member]].filter(Boolean).map((model) => compare(model, member));
     const mismatch = actual.some((model) => !accepted.includes(compare(model, member)));
-    return { id, expected, actual, source: models.length ? "运行事件" : configured ? configs[id].source : null, mismatch };
+    return { id, expected, actual, source: models.length ? "运行事件" : configured.length ? configs[id].source : null, mismatch };
   });
 }
 
