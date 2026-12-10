@@ -137,7 +137,12 @@ export class SocietyStore {
     const source = openStream("/api/events/stream");
     this.source = source;
 
-    source.addEventListener("ready", () => {
+    // The kernel has sent a named `ready` frame; a kernel that only opens the stream (or sends a
+    // comment) must work too. Whichever comes first starts us, once per connection.
+    let started = false;
+    const onReady = () => {
+      if (started || this.source !== source) return;
+      started = true;
       this.retryDelay = 1000;
       if (!this.bootstrapped) {
         void this.bootstrap();
@@ -145,7 +150,9 @@ export class SocietyStore {
         // Reconnected: anything emitted while we were away is fetched from the ledger.
         void this.catchUp(true);
       }
-    });
+    };
+    source.addEventListener("ready", onReady);
+    source.addEventListener("open", onReady);
     for (const kind of [...LEDGER_KINDS, ...LOOP_EVENT_KINDS]) {
       source.addEventListener(kind, (message) => {
         try {
