@@ -86,6 +86,10 @@ const DARK_VARS: Record<string, string> = {
   "--color-line": "#35312b",
   "--color-line-strong": "#4c463d",
   "--color-intent": "#818cf8",
+  "--color-bone": "#e8e4da",
+  "--color-bone-shade": "#bab4a6",
+  "--color-bone-deep": "#7d776b",
+  "--color-bone-line": "#2a2723",
 };
 
 function AtlasPreviewApp() {

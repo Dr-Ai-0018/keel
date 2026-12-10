@@ -1,11 +1,11 @@
 import { useId, useMemo, type KeyboardEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { KeelTree } from "../model";
+import { CangguHead } from "./CangguHead";
 import {
   buildSerpentGeometry,
   LABEL_TYPE,
   type AtlasMilestone,
-  type HeadGeometry,
   type LimbPart,
   type PearlGeometry,
   type RibPart,
@@ -30,9 +30,6 @@ interface DefIds {
   rib: string;
   farBone: string;
   joint: string;
-  horn: string;
-  skull: string;
-  jaw: string;
   pearl: string;
   shadow: string;
   glow: string;
@@ -134,85 +131,6 @@ function VertebraShape({ v, ids }: { v: VertebraPart; ids: DefIds }) {
       <path d="M-4-6 Q0-9 4-6 L3 4 Q0 7-3 4Z" fill="#716858" opacity="0.65" />
       <path d="M-5-6 L-3-9 L1-10" fill="none" stroke="#fffdf7" strokeWidth="1.2" />
       <path d="M4-3 Q5 0 4 4" fill="none" stroke="#efe9db" strokeWidth="1.1" />
-    </g>
-  );
-}
-
-function DragonHead({
-  head,
-  ids,
-  hasCurrent,
-}: {
-  head: HeadGeometry;
-  ids: DefIds;
-  hasCurrent: boolean;
-}) {
-  return (
-    <g transform={`translate(${head.x} ${head.y}) rotate(${head.angle}) scale(${head.scale} ${head.scale})`}>
-      {/* Horns */}
-      <g fill={`url(#${ids.horn})`} stroke="#69604e" strokeWidth="1">
-        <path d="M-5-22 C-35-53-61-79-87-88 C-112-97-129-103-139-122 C-112-111-89-117-70-105 C-49-93-32-60 8-39Z" />
-        <path d="M-66-93 C-70-112-71-124-62-143 C-62-126-53-113-43-107Z" />
-        <path d="M-103-108 C-116-120-123-134-119-151 C-111-134-103-130-92-122Z" />
-        <path d="M-15 25 C-44 52-67 54-89 49 C-110 45-124 47-138 57 C-133 36-117 29-92 33 C-69 38-47 26-19 10Z" />
-        <path d="M-91 38 C-105 22-109 8-101-8 C-101 13-86 20-76 27Z" />
-      </g>
-      {/* Back crest plates */}
-      <path d="M-11-31 C-35-43-45-43-65-38 Q-42-29-28-12Z" fill="#9a8c72" stroke="#655b4a" />
-      <path d="M-15 21 Q-45 18-62 33 Q-33 34-21 42Z" fill="#bdb098" stroke="#655b4a" />
-      {/* Cranium & snout */}
-      <path
-        d="M-24-19 C-22-38 2-46 26-41 L44-29 L64-27 L84-18 L106-17 L128-13 L143 0 L148 15 L144 30 L130 35 L104 29 L83 22 L65 28 L40 32 L24 42 L2 34 L-18 19Z"
-        fill={`url(#${ids.skull})`}
-        stroke="#625947"
-        strokeWidth="1.7"
-      />
-      <path
-        d="M-22-15 L1-28 L24-29 L45-17 L61-13 L81-15 L110-11 L130-4 L136 6 L111 8 L88 7 L58 4 L37-3 L20-11 L-1-7Z"
-        fill="#f9f6ee"
-        opacity="0.92"
-      />
-      {/* Orbit socket */}
-      <path d="M-13 3 L9-14 L28-14 L42-3 L36 15 L13 21 L-1 15Z" fill="#514d44" stroke="#c7baa0" strokeWidth="1.5" />
-      <path d="M2 4 L13-4 L26-3 L25 7 L11 12Z" fill="#bbb2a0" opacity="0.4" />
-      {/* Subtle intent ember in the dragon's eye when a current milestone is active */}
-      {hasCurrent && (
-        <g>
-          <circle cx="16" cy="3" r="9" fill="var(--color-intent)" opacity="0.34" filter={`url(#${ids.glow})`} />
-          <circle cx="16" cy="3" r="4.2" fill="var(--color-intent)" />
-          <circle cx="17.3" cy="1.8" r="1.4" fill="#ffffff" opacity="0.92" />
-        </g>
-      )}
-      {/* Brow ridge & cheek */}
-      <path d="M-8-17 L3-31 L24-33 L44-21 L50-10 L28-18 L8-13Z" fill="#a9946e" stroke="#625947" strokeWidth="0.9" />
-      <path d="M42 3 L58 4 L65 15 L53 25 L40 21Z" fill="#696154" />
-      <path d="M56 7 L62 13 L54 19" fill="none" stroke="#e5dbc7" strokeWidth="1.8" />
-      {/* Nostril */}
-      <path d="M120-3 L131 0 L135 9 L124 11 L117 6Z" fill="#4d493e" />
-      {/* Lower jaw */}
-      <path
-        d="M-8 23 C6 44 24 61 48 62 L83 56 L117 48 L139 35 L128 38 L97 39 L66 41 L43 47 L25 32Z"
-        fill={`url(#${ids.jaw})`}
-        stroke="#625947"
-        strokeWidth="1.5"
-      />
-      <path d="M32 49 L61 49 L90 44 L119 41" fill="none" stroke="#fffcf3" strokeWidth="2" />
-      {/* Fangs */}
-      <g fill="#fffdf4" stroke="#71644d" strokeWidth="0.6">
-        <path d="M73 23 L82 24 Q83 35 75 41 L78 30Z" />
-        <path d="M98 29 L105 30 L101 40Z" />
-        <path d="M119 34 L126 35 L122 41Z" />
-        <path d="M49 46 L55 34 L60 44Z" />
-      </g>
-      <path d="M-21 10 L-31 0 L-35-14 L-27-27" fill="none" stroke="#e8dfca" strokeWidth="2" />
-      <path d="M5 26 L14 35 L24 31" fill="none" stroke="#716852" strokeWidth="1" />
-      {/* Whiskers */}
-      <g fill="none" stroke="#8b744f" strokeLinecap="round">
-        <path d="M114-1 C145-28 134-61 157-80 C174-94 193-89 200-77" strokeWidth="1.7" />
-        <path d="M121 24 C155 33 176 61 197 64 C219 67 231 47 224 35" strokeWidth="1.5" />
-        <path d="M17 43 C13 65 30 84 55 87 C78 90 91 76 92 65" strokeWidth="1.2" opacity="0.75" />
-      </g>
-      <path d="M-8-38 Q-3-54 9-60 Q3-46 7-38Z" fill="#9b8a69" />
     </g>
   );
 }
@@ -399,9 +317,6 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
       rib: `${uid}-rib`,
       farBone: `${uid}-far-bone`,
       joint: `${uid}-joint`,
-      horn: `${uid}-horn`,
-      skull: `${uid}-skull`,
-      jaw: `${uid}-jaw`,
       pearl: `${uid}-pearl`,
       shadow: `${uid}-shadow`,
       glow: `${uid}-glow`,
@@ -437,8 +352,9 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
           ? `relative w-full h-full overflow-hidden ${className}`
           : "relative w-full h-full overflow-hidden"
       }
-      style={{ backgroundColor: "var(--color-canvas)" }}
+      style={{ backgroundColor: "var(--color-canvas)", containerType: "inline-size" }}
     >
+      <style>{`@container (max-width: 820px) { .detail-micro { display: none; } }`}</style>
       <svg
         xmlns="http://www.w3.org/2000/svg"
         viewBox={`0 0 ${geom.viewBox.width} ${geom.viewBox.height}`}
@@ -470,22 +386,6 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
             <stop offset="0.4" stopColor="#e5ddcc" />
             <stop offset="0.7" stopColor="#ad9f84" />
             <stop offset="1" stopColor="#dbd2bf" />
-          </linearGradient>
-          <linearGradient id={ids.horn} x1="0" y1="0" x2="1" y2="1">
-            <stop stopColor="#f8f3e5" />
-            <stop offset="0.45" stopColor="#a28c63" />
-            <stop offset="0.7" stopColor="#d7c6a5" />
-            <stop offset="1" stopColor="#6f624c" />
-          </linearGradient>
-          <linearGradient id={ids.skull} x1="0" y1="0" x2="0.5" y2="1">
-            <stop stopColor="#fcf8ed" />
-            <stop offset="0.5" stopColor="#ded3bc" />
-            <stop offset="1" stopColor="#a38e68" />
-          </linearGradient>
-          <linearGradient id={ids.jaw} x1="0" y1="0" x2="1" y2="1">
-            <stop stopColor="#ddd2ba" />
-            <stop offset="0.55" stopColor="#fcf7e9" />
-            <stop offset="1" stopColor="#a79470" />
           </linearGradient>
           <radialGradient id={ids.pearl}>
             <stop stopColor="#fffef7" />
@@ -567,13 +467,13 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
           transition={reduceMotion ? { duration: 0 } : { duration: 0.48, delay: futureDelay, ease: EASE_OUT }}
         />
 
-        {/* Dragon head at "now" */}
+        {/* Dragon head at "now" (Canggu skull) */}
         <motion.g
           initial={reduceMotion ? false : { opacity: 0 }}
           animate={{ opacity: 1 }}
           transition={reduceMotion ? { duration: 0 } : { duration: 0.42, delay: headDelay, ease: EASE_OUT }}
         >
-          <DragonHead head={geom.head} ids={ids} hasCurrent={hasCurrent} />
+          <CangguHead head={geom.head} hasCurrent={hasCurrent} />
         </motion.g>
 
         {/* Dragon pearl (goal) */}

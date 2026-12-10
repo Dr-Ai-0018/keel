@@ -497,7 +497,7 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
   const lengthFactor = clamp(complexity * 0.62 + mFactor * 0.38, 0, 1);
 
   // Reserve space on the right for the head, future dotted trail, and pearl + right-side goal label.
-  const headReach = 128;
+  const headReach = 142;
   const futureTrailLen =
     futureCount > 0
       ? clamp(135 + futureCount * 42, 175, 290)
@@ -553,9 +553,9 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
     scale: headScale,
   };
 
-  // Compute nose tip in world coordinates to start the future dotted trail cleanly ahead of the jaws.
+  // Compute nose tip in world coordinates to start the future dotted trail cleanly ahead of the Canggu snout.
   const rad = (head.angle * Math.PI) / 180;
-  const noseOffset = 148 * head.scale;
+  const noseOffset = 166 * head.scale;
   const noseX = head.x + Math.cos(rad) * noseOffset;
   const noseY = head.y + Math.sin(rad) * noseOffset;
 
