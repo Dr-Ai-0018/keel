@@ -12,42 +12,41 @@ export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled
 /** A run that is still going (or waiting to). */
 export const LIVE_RUN_STATES: readonly RunState[] = ["queued", "running"];
 
+/** Field names follow the kernel draft (P1, in progress); optional ones may be missing on older builds. */
 export interface RunSummary {
   runId: string;
   agentId: string;
   itemId: string | null;
   state: RunState;
   startedAt: string | null;
+  finishedAt?: string | null;
   durationMs: number | null;
   /** Truncated output, or the member's submit summary. */
-  summary: string;
+  summary: string | null;
+  error?: string | null;
+  submitted?: boolean;
 }
 
 export type ArtifactKind = "diff" | "doc" | "test" | "note";
 
-export interface RunArtifact {
-  title: string;
-  kind: ArtifactKind;
-  body?: string;
-  path?: string;
-  at?: string;
-}
-
-export interface RunProgress {
-  text: string;
-  at: string;
-}
-
 /** The ```keel-result {...}``` block the kernel parses off the end of the output (§4.3). */
-export type ResultBlock = Record<string, unknown>;
+export interface ResultBlock {
+  submit?: string;
+  progress?: string;
+  artifacts?: Array<{ title: string; kind?: ArtifactKind; body?: string; path?: string }>;
+  block?: string;
+  subtasks?: Array<{ title: string; body?: string }>;
+  mail?: Array<{ to: string; subject: string; body: string }>;
+  [key: string]: unknown;
+}
 
+/**
+ * §12 promises the full output and the result block. Progress lines and artifacts are not in it:
+ * the web rebuilds them from `run.progress` events and from artifact cards carrying `payload.runId`.
+ */
 export interface RunDetail extends RunSummary {
   output: string;
   resultBlock: ResultBlock | null;
-  /** Not promised by §12; shown when present, otherwise rebuilt from the ledger. */
-  progress?: RunProgress[];
-  artifacts?: RunArtifact[];
-  error?: string;
 }
 
 export interface AssignInput {
@@ -91,13 +90,28 @@ export type LoopEventKind = (typeof LOOP_EVENT_KINDS)[number];
 
 export const DEFAULT_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 
-/**
- * §12 says a member's subtask carries `needsApproval: true` but not where.
- * Read it from the payload root or from `payload.keel`, whichever the kernel chooses.
- */
+/** A member's subtask waits for the human before anyone may claim it (Q2). Approval sets it to false. */
 export function needsApproval(item: Pick<BoardItem, "payload">): boolean {
-  const keel = item.payload.keel;
-  return item.payload.needsApproval === true || (Boolean(keel) && typeof keel === "object" && (keel as Record<string, unknown>).needsApproval === true);
+  return item.payload.needsApproval === true;
+}
+
+export interface ReviewNote {
+  verdict: ReviewVerdict;
+  comment: string;
+  by?: string;
+  at?: string;
+}
+
+/** The kernel keeps the last review on the card (`payload.lastReview`). */
+export function lastReview(item: Pick<BoardItem, "payload">): ReviewNote | null {
+  const raw = item.payload.lastReview as Partial<ReviewNote> | undefined;
+  if (!raw || typeof raw !== "object" || (raw.verdict !== "approve" && raw.verdict !== "changes")) return null;
+  return { verdict: raw.verdict, comment: typeof raw.comment === "string" ? raw.comment : "", by: raw.by, at: raw.at };
+}
+
+/** Artifact cards point at their run through `payload.runId`. */
+export function artifactRunId(item: Pick<BoardItem, "payload">): string | null {
+  return typeof item.payload.runId === "string" ? item.payload.runId : null;
 }
 
 /** Submitted and waiting for the human. Legacy "done but not resolved" counts too: nobody approved it. */

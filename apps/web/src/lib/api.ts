@@ -26,9 +26,13 @@ export class ApiError extends Error {
     super(message);
   }
 
-  /** The kernel does not have this route yet (core loop still landing): degrade, don't crash. */
+  /**
+   * The kernel does not have this route yet (core loop still landing): degrade, don't crash.
+   * A 404 alone is not enough, the kernel also answers 404 for a missing card; only its router's
+   * fallback ("Not found: METHOD /path") means the route itself is missing.
+   */
   get unsupported(): boolean {
-    return this.status === 404 || this.status === 405 || this.status === 501;
+    return (this.status === 404 && /^Not found: [A-Z]+ \//.test(this.message)) || this.status === 405 || this.status === 501;
   }
 }
 

@@ -14,11 +14,22 @@
  * `&tick=<ms>` sets the pace (default 1200 ms per step).
  */
 import type { AgentDescriptor, BoardItem, LedgerEvent, SecretaryBriefing } from "@keel/shared";
-import type { RunArtifact, RunDetail, RunProgress, RunState, RunSummary } from "../lib/loop-types";
+import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
 import { DEFAULT_TIMEOUT_MS } from "../lib/loop-types";
 
 const HUMAN = "human-owner";
 const SECRETARY = "tianqing-secretary";
+
+interface RunArtifact {
+  title: string;
+  kind: ArtifactKind;
+  body?: string;
+}
+
+interface RunProgress {
+  text: string;
+  at: string;
+}
 
 interface MockRun {
   runId: string;
@@ -31,8 +42,9 @@ interface MockRun {
   output: string[];
   progress: RunProgress[];
   artifacts: RunArtifact[];
-  resultBlock: Record<string, unknown> | null;
+  resultBlock: ResultBlock | null;
   summary: string;
+  submitted: boolean;
   error?: string;
   timers: Array<ReturnType<typeof setTimeout>>;
   /** Review comment this run is answering, if it is a re-run. */
@@ -180,6 +192,7 @@ export class MockKernel {
       artifacts: [],
       resultBlock: null,
       summary: "",
+      submitted: false,
       timers: [],
       answering,
     };
@@ -209,7 +222,7 @@ export class MockKernel {
 
   private script(run: MockRun): void {
     const item = this.items.get(run.itemId)!;
-    const settings = this.settings.get(run.itemId) ?? { skipReview: false, timeoutMs: DEFAULT_TIMEOUT_MS };
+    const settings = this.settings.get(run.itemId) ?? { skipReview: item.payload.skipReview === true, timeoutMs: DEFAULT_TIMEOUT_MS };
     const at = (steps: number, fn: () => void) => run.timers.push(setTimeout(() => run.state === "running" && fn(), steps * this.tick));
     const title = item.title;
 
@@ -232,7 +245,13 @@ export class MockKernel {
     }
     if (title.includes("子卡")) {
       at(1.5, () => {
-        const sub = this.card({ title: `${title} · 补测试`, summary: "成员拆出来的子卡。", author: run.agentId, payload: { keel: { parent: run.itemId }, needsApproval: true } });
+        // Same shape as the kernel draft's createSubtask (note keel.kind "subtask", see source.ts).
+        const sub = this.card({
+          title: `${title} · 补测试`,
+          summary: "成员拆出来的子卡。",
+          author: run.agentId,
+          payload: { needsApproval: true, keel: { parent: run.itemId, kind: "subtask" }, links: { derivedFrom: [run.itemId] } },
+        });
         this.output(run, `建了子卡「${sub.title}」，等你确认`);
       });
     }
@@ -250,7 +269,7 @@ export class MockKernel {
     at(3, () => {
       this.artifact(run, { title: "测试结果", kind: "test", body: "12 passed, 0 failed" });
       const summary = run.answering ? `已按意见改好：${run.answering}` : `「${title}」做完了，测试通过。`;
-      run.resultBlock = { summary, artifacts: run.artifacts.map((a) => a.title), tests: "12 passed" };
+      run.resultBlock = { submit: summary, artifacts: run.artifacts.map(({ title, kind }) => ({ title, kind })) };
       this.output(run, "```keel-result\n" + JSON.stringify(run.resultBlock, null, 2) + "\n```");
       this.submit(run, summary, settings.skipReview);
     });
@@ -267,21 +286,35 @@ export class MockKernel {
     this.append(run.agentId, "run.progress", { runId: run.runId, text }, run.itemId);
   }
 
+  /** Like the kernel draft: an artifact is a card in the artifacts zone, linked back to the task and the run. */
   private artifact(run: MockRun, artifact: RunArtifact): void {
-    run.artifacts.push({ ...artifact, at: now() });
+    run.artifacts.push(artifact);
     this.output(run, `交产物：${artifact.title}`);
-    this.append(run.agentId, "artifact.added", { runId: run.runId, title: artifact.title, kind: artifact.kind }, run.itemId);
+    const card = this.card({
+      zone: "artifacts",
+      kind: artifact.kind,
+      title: artifact.title,
+      summary: artifact.body ?? "",
+      author: run.agentId,
+      payload: { artifactKind: artifact.kind, body: artifact.body ?? null, runId: run.runId, links: { derivedFrom: [run.itemId] } },
+    });
+    this.append(run.agentId, "artifact.added", { artifactId: card.id, title: artifact.title, kind: artifact.kind, path: null, runId: run.runId }, run.itemId);
   }
 
   private submit(run: MockRun, summary: string, skipReview: boolean): void {
     run.summary = summary;
+    run.submitted = true;
+    const item = this.items.get(run.itemId)!;
+    const at = now();
+    const payload: Record<string, unknown> = { ...item.payload, lastSubmission: { by: run.agentId, summary, runId: run.runId, at } };
     if (skipReview) {
-      this.update(run.itemId, { status: "resolved", owner: null, ownerState: "done" });
+      payload.lastReview = { verdict: "approve", comment: "skipReview enabled", by: "auto", at };
+      this.update(run.itemId, { status: "resolved", owner: null, ownerState: "done", payload });
       this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: true }, run.itemId);
-      this.append(run.agentId, "owner.released", { previousOwner: run.agentId, nextState: "done" }, run.itemId);
+      this.append(HUMAN, "item.reviewed", { verdict: "approve", comment: "skipReview enabled", auto: true }, run.itemId);
     } else {
-      this.update(run.itemId, { ownerState: "reviewing" });
-      this.append(run.agentId, "item.submitted", { runId: run.runId, summary, reviewer: HUMAN }, run.itemId);
+      this.update(run.itemId, { ownerState: "reviewing", payload });
+      this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: false }, run.itemId);
     }
     this.finish(run, { ok: true, submitted: true });
   }
@@ -328,15 +361,26 @@ export class MockKernel {
   }
 
   private summaryOf(run: MockRun): RunSummary {
-    return { runId: run.runId, agentId: run.agentId, itemId: run.itemId, state: run.state, startedAt: run.startedAt ?? run.queuedAt, durationMs: this.duration(run), summary: run.summary };
+    return {
+      runId: run.runId,
+      agentId: run.agentId,
+      itemId: run.itemId,
+      state: run.state,
+      startedAt: run.startedAt ?? run.queuedAt,
+      finishedAt: run.endedAt,
+      durationMs: this.duration(run),
+      summary: run.summary || null,
+      error: run.error ?? null,
+      submitted: run.submitted,
+    };
   }
 
   /* ───────── routes ───────── */
 
   private mustItem(itemId: string): BoardItem {
     const item = this.items.get(itemId);
-    // The real kernel answers 400 for a missing item; 404 is reserved for "no such route" here.
-    if (!item) throw new HttpError(400, `Item not found: ${itemId}`);
+    // Same as the kernel draft: a missing card is a 404 too, but not with the router's "Not found: METHOD /path".
+    if (!item) throw new HttpError(404, `Board item not found: ${itemId}`);
     return item;
   }
 
@@ -351,7 +395,10 @@ export class MockKernel {
     if (item.ownerState === "reviewing") throw new HttpError(409, "这张卡在等你复核");
     if (this.liveRunOf(itemId)) throw new HttpError(409, "这张卡已经在运行或排队");
     const timeoutMs = typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? body.timeoutMs : DEFAULT_TIMEOUT_MS;
-    this.settings.set(itemId, { skipReview: body.skipReview === true, timeoutMs });
+    const skipReview = body.skipReview === true;
+    this.settings.set(itemId, { skipReview, timeoutMs });
+    // The kernel draft reads skipReview off the card at submit time.
+    this.update(itemId, { payload: { ...item.payload, skipReview } });
     if (item.owner !== agentId) {
       this.update(itemId, { owner: agentId, ownerState: "editing" });
       this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", assignedBy: HUMAN }, itemId);
@@ -364,7 +411,7 @@ export class MockKernel {
 
   private cancel(runId: string) {
     const run = this.runs.get(runId);
-    if (!run) throw new HttpError(400, `Run not found: ${runId}`);
+    if (!run) throw new HttpError(404, `Run not found: ${runId}`);
     if (run.state !== "queued" && run.state !== "running") throw new HttpError(409, "这次运行已经结束");
     for (const t of run.timers) clearTimeout(t);
     run.timers = [];
@@ -386,18 +433,18 @@ export class MockKernel {
     const comment = typeof body.comment === "string" ? body.comment.trim() : "";
     if (verdict !== "approve" && verdict !== "changes") throw new HttpError(400, "verdict 只能是 approve 或 changes");
     if (item.ownerState !== "reviewing" || item.status !== "active") throw new HttpError(409, "这张卡不在待复核");
+    const previousOwner = item.owner;
+    const lastReview = { verdict, comment, by: HUMAN, at: now() };
     if (verdict === "approve") {
-      const owner = item.owner;
-      this.update(itemId, { status: "resolved", owner: null, ownerState: "done" });
-      const event = this.append(HUMAN, "item.reviewed", { verdict, comment }, itemId);
-      this.append(HUMAN, "owner.released", { previousOwner: owner, nextState: "done" }, itemId);
+      this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload: { ...item.payload, lastReview } });
+      const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
       return { status: 200, body: { item: this.items.get(itemId), event } };
     }
     if (!comment) throw new HttpError(400, "打回要附上意见");
-    const agentId = item.owner;
+    const agentId = previousOwner;
     if (!agentId) throw new HttpError(409, "这张卡没有持有人，无法打回重跑");
-    this.update(itemId, { ownerState: "editing" });
-    const event = this.append(HUMAN, "item.reviewed", { verdict, comment }, itemId);
+    this.update(itemId, { ownerState: "editing", payload: { ...item.payload, lastReview } });
+    const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
     const run = this.launch(itemId, agentId, comment);
     // Patch the new runId onto the event, like the kernel's response does.
     event.payload.runId = run.runId;
@@ -407,8 +454,7 @@ export class MockKernel {
   private approveSubtask(itemId: string) {
     const item = this.mustItem(itemId);
     if (item.payload.needsApproval !== true) throw new HttpError(409, "这张卡不需要确认");
-    const { needsApproval: _, ...payload } = item.payload;
-    this.update(itemId, { payload });
+    this.update(itemId, { payload: { ...item.payload, needsApproval: false } });
     this.append(HUMAN, "item.amended", { reason: "approve-subtask", changes: { needsApproval: false } }, itemId);
     return { status: 200, body: { item: this.items.get(itemId) } };
   }
@@ -472,8 +518,8 @@ export class MockKernel {
     }
     if ((m = path.match(/^\/api\/runs\/([^/]+)$/)) && method === "GET") {
       const run = this.runs.get(decodeURIComponent(m[1]!));
-      if (!run) throw new HttpError(400, "Run not found");
-      const detail: RunDetail = { ...this.summaryOf(run), output: run.output.join("\n"), resultBlock: run.resultBlock, progress: run.progress, artifacts: run.artifacts, error: run.error };
+      if (!run) throw new HttpError(404, "Run not found");
+      const detail: RunDetail = { ...this.summaryOf(run), output: run.output.join("\n"), resultBlock: run.resultBlock };
       return { status: 200, body: { run: detail } };
     }
     if ((m = path.match(/^\/api\/briefings\/([^/]+)\/ack$/)) && method === "POST") {
