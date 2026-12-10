@@ -1,6 +1,7 @@
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
+import { memberModels, secretaryId } from "./members.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
 const itemRef = (event) => event.payload.itemId ?? event.refId;
@@ -146,6 +147,11 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   const seeded = [...categories.keys()].filter((id) => resolved.has(id)).length;
   return {
     condition: metadata.condition, rep: metadata.rep, dryRun: metadata.dryRun, outcome: metadata.outcome,
+    agentIds: metadata.agentIds, stall: metadata.stall ?? null, mockDeclineOffers: metadata.mockDeclineOffers,
+    offers: events.filter(({ kind }) => kind === "swarm.offered").length,
+    peerRuns: runs.filter(({ purpose }) => purpose === "review").length,
+    recommendations: Object.fromEntries(["llm", "rule"].map((source) => [source,
+      events.filter((event) => event.kind === "secretary.recommended" && event.payload.source === source).length])),
     completedCards: resolved.size, completedSeedCards: seeded, seedCards: tasks.length,
     durationMs: Date.parse(metadata.finishedAt) - Date.parse(metadata.startedAt),
     ...usageTotals(events, runs),
@@ -176,8 +182,8 @@ export function formatReport(results) {
     "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 费用（USD） | 返工 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
-  const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? "（mock）" : ""}`;
-  const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", error: "异常" };
+  const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? (m.mockDeclineOffers ? "（mock 全拒领）" : "（mock）") : ""}`;
+  const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
   const value = (metric) => metric ?? "内核未提供";
   for (const m of results) {
     report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${value(m.costUsd)} | ${m.reworkCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
@@ -193,17 +199,28 @@ export function formatReport(results) {
     report.push(`| ${label(m)} | ${value(m.claimContested)} | ${value(m.worktreeConflicts)} | ${value(m.crossMemberFileEdits)} | ${percentage(d.observed)} ／ ${percentage(d.randomExpected)} | ${m.spontaneousSubtasks} | ${m.spontaneousMail} | ${mail} | ${divergence} |`);
   }
   report.push("");
+  const ids = [...new Set(results.flatMap((result) => result.agentIds))];
+  report.push(`成员（配置默认模型${results.some(({ dryRun }) => dryRun) ? "，mock 不调用模型" : ""}）：${ids.map((id) => `${id}（${memberModels[id]}）`).join("、")}。`);
+  if (results.some(({ condition }) => condition === "C1")) {
+    report.push(`C1 秘书大脑：${secretaryId}（${memberModels["pi-member"]}，仅推荐）。`);
+  }
   for (const m of results) {
     const { assignments, reviews, decisions, budget } = m.interventions;
     const { runs, tokens, costUsd } = m.coverage;
     const checks = m.acceptance.filter((entry) => entry.passed).length;
     report.push(`- ${label(m)} · 最终验收 ${checks}/${m.acceptance.length}。用户点名 ${assignments}、复核 ${reviews}、拍板 ${decisions}、预算提醒 ${budget} 次。Token 与费用覆盖分别为 ${tokens}/${runs}、${costUsd}/${runs} 次运行。`);
+    report.push(`- ${label(m)} · 自领邀请 ${m.offers} 次，互审运行 ${m.peerRuns} 次，秘书推荐 LLM ${m.recommendations.llm} 次、规则 ${m.recommendations.rule} 次。`);
+    if (m.stall) {
+      const { lastEvent, idleMs, activeRuns, claimable, pending, divergences = [] } = m.stall;
+      report.push(`- ${label(m)} · 静默 ${(idleMs / 1000).toFixed(1)} 秒，最后事件 #${lastEvent?.seq ?? "—"} ${lastEvent?.kind ?? "—"}；活跃运行：${activeRuns.join("、") || "无"}；可领未领：${claimable.join("、") || "无"}；未完成：${Object.entries(pending).map(([key, state]) => `${key}=${state}`).join("、") || "无"}。`);
+      if (divergences.length) report.push(`- ${label(m)} · 待处理分歧：${divergences.map(({ id, reason, key }) => `${key ?? id}（${reason ?? "未标注原因"}）`).join("、")}。`);
+    }
   }
   if (results.some((m) => m.dryRun)) report.push("", "Mock 轮用于验证实验流程，分工数值由派活表或测试桩产生。");
   return report.join("\n") + "\n";
 }
 
-async function analyze(dir) {
+export async function analyze(dir) {
   const out = path.join(dir, "out");
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
     ["run", "tasks", "events", "runs", "board", "actions"].map((name) => readJson(path.join(out, `${name}.json`))),

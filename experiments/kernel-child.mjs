@@ -6,7 +6,29 @@ import { mockLedgerlite } from "./mock-ledgerlite.mjs";
 
 async function main() {
   const kernel = createKernel({}, process.argv.includes("--mock") ? { mockHandler: mockLedgerlite } : {});
+  const recommendations = new Set();
+  const invoke = kernel.runtime.invokeDirectForSecretary.bind(kernel.runtime);
+  kernel.runtime.invokeDirectForSecretary = async (...args) => {
+    const pending = invoke(...args);
+    recommendations.add(pending);
+    try {
+      return await pending;
+    } finally {
+      recommendations.delete(pending);
+    }
+  };
   const server = createHttpServer(kernel);
+  if (process.argv.includes("--observe-submit")) {
+    server.prependListener("request", (req, res) => {
+      const match = req.method === "POST" && /^\/api\/runs\/(run_[a-f0-9]+)\/submit$/.exec(req.url ?? "");
+      if (!match) return;
+      res.once("finish", () => {
+        if (res.statusCode >= 200 && res.statusCode < 300 && process.connected) {
+          process.send({ callbackSubmit: match[1] });
+        }
+      });
+    });
+  }
   server.listen(kernel.config.port, kernel.config.host);
   await once(server, "listening");
   process.send({ port: server.address().port });
@@ -25,9 +47,14 @@ async function main() {
     server.close();
     server.closeAllConnections();
     for (const run of kernel.runtime.listRuns({ limit: 200 }).filter(isActiveRun)) {
-      kernel.runtime.cancelRun(run.runId, "experiment-cleanup");
+      if (run.purpose === "recommend" || run.submitted) continue;
+      try {
+        kernel.runtime.cancelRun(run.runId, "experiment-cleanup");
+      } catch (error) {
+        if (error.code !== "RUN_NOT_CANCELLABLE") throw error;
+      }
     }
-    await kernel.runtime.waitIdle();
+    await Promise.all([kernel.runtime.waitIdle(), Promise.allSettled(recommendations)]);
     await closed;
     kernel.close();
     if (process.connected) process.disconnect();

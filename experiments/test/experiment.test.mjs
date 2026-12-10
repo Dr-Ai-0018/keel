@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { access } from "node:fs/promises";
 import { test } from "node:test";
-import { sortTasks } from "../common.mjs";
+import { readJson, sortTasks } from "../common.mjs";
 import { calculateMetrics, divisionIndex } from "../metrics.mjs";
+import { diagnostic, submissionKind } from "../smoke.mjs";
 
 const task = (key, dependsOn = [], keel = { tag: "storage" }) =>
   ({ key, dependsOn, acceptance: "node --test checks/task.check.mjs", payload: { keel } });
@@ -15,6 +17,26 @@ test("orders tasks by prerequisites and Dragon Spine parents", () => {
   assert.throws(() => sortTasks([task("a"), task("a")]), /重复/);
 });
 
+test("LedgerLite exposes six opening cards, a chain and independent conflict tasks", async () => {
+  const project = new URL("../projects/ledgerlite/", import.meta.url);
+  const tasks = sortTasks(await readJson(new URL("tasks.json", project)));
+  const byKey = new Map(tasks.map((entry) => [entry.key, entry]));
+  function depth(key) {
+    const { dependsOn } = byKey.get(key);
+    return dependsOn.length ? 1 + Math.max(...dependsOn.map(depth)) : 1;
+  }
+  assert.equal(tasks.length, 20);
+  assert.equal(tasks.filter(({ key }) => depth(key) === 1).length, 6);
+  assert.ok(depth("docs") >= 6);
+  const guides = tasks.filter(({ key }) => key.startsWith("guide-"));
+  assert.equal(guides.length, 3);
+  for (const guide of guides) {
+    assert.deepEqual(guide.dependsOn, ["help", "cli"]);
+    assert.match(guide.body, /usage\.txt/);
+  }
+  await Promise.all(tasks.map((entry) => access(new URL(entry.acceptance.split(" ").at(-1), project))));
+});
+
 test("division index compares adjacent same-category claims with shuffled member labels", () => {
   const result = divisionIndex([
     { agentId: "a", category: "storage" }, { agentId: "a", category: "storage" },
@@ -23,6 +45,16 @@ test("division index compares adjacent same-category claims with shuffled member
   ]);
   assert.deepEqual(result, { sameMemberPairs: 1, sameCategoryPairs: 2, observed: 0.5, randomExpected: 0.6 });
   assert.equal(divisionIndex([{ agentId: "a", category: "storage" }]).observed, null);
+});
+
+test("smoke distinguishes callback from result fallback without reporting raw errors", () => {
+  const run = { runId: "run_ab", resultBlock: { submit: "ok" } };
+  const events = [{ kind: "item.submitted", payload: { runId: run.runId } }];
+  assert.equal(submissionKind(run, events, new Set([run.runId])), "keel 回调");
+  assert.equal(submissionKind(run, events, new Set()), "keel-result 兜底");
+  assert.equal(submissionKind(run, [], new Set()), "未写回");
+  assert.equal(diagnostic("401 denied, arbitrary sensitive text"), "认证/权限失败");
+  assert.equal(diagnostic("arbitrary sensitive text"), "运行失败，未安全识别错误类别");
 });
 
 test("aggregates event and run usage once and counts reviews, overlaps and explicit mail attribution", () => {

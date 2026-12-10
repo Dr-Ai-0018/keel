@@ -4,29 +4,42 @@
 
 ## 跑一轮
 
-在 Keel 根目录执行以下命令，第二条把路径替换为第一条打印的运行目录。
+在 Keel 根目录执行，按需将 `C0` 换成 `C1`、`C2`、`C3`。`--dry-run` 仍启动真实内核，只替换成员适配器，不调用真实模型。
 
 ```powershell
-node experiments/run.mjs --project ledgerlite --condition C0 --rep 1 --agents claude-member,codex-member --budget-usd 0 --timeout-min 2 --dry-run
-node experiments/metrics.mjs "<运行目录>"
+node experiments/run.mjs --project ledgerlite --condition C0 --rep 1 --budget-usd 0 --timeout-min 5 --dry-run
+node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 ```
 
-多个运行目录可一起传给 `metrics.mjs`。每轮的 `out/` 都会生成 `metrics.json` 和 `report.md`，第一个目录的 `out/` 还会生成 `metrics-all.json` 和 `report-all.md`。生成报告时在每个运行目录的主工作区重跑 8 条种子验收，单条最多 60 秒。
+每轮结束后自动生成 `out/metrics.json` 和 `out/report.md`，在主工作区检查 20 张种子卡（单条最多 60 秒）。`metrics.mjs` 可重新验收并汇总多轮结果，第一个目录的 `out/` 会生成 `metrics-all.json` 和 `report-all.md`。
 
 运行目录由脚本在 Keel 同级的 `keel-exp-runs/` 下创建。各轮独立初始化 Git，并在相同模板和 Git 提交身份下生成相同初始提交。可用 `out/run.json` 的 `initialTree` 跨本机身份核对起始内容。临时成员配置和全新的 SQLite 数据库放在只用于本轮的 `.keel-exp/`，内核在本机回环的独立端口启动。结束后导出 `events.json`（按 seq 分页）、`runs.json`（列表触顶时按账本 run ID 补齐）、`board.json`、题目快照、点名记录和运行日志，再等待内核退出。运行产物可能保留成员输出、会话标识和本机路径，应留在本地。
 
-`--dry-run` 用运行目录里的临时 mock 成员，通过真实的 Keel HTTP 接口提交任务。LedgerLite mock 的第一张卡先交一份未完成的版本，下一次提交补齐，便于同时验证打回与通过。删掉 `--dry-run` 会使用根目录配置中的真实 CLI，只加载指定的执行成员，另在 C1 加入仅推荐用的 `pi-member`。真实轮传正数预算。内核按适配器实际返回的用量决定何时停止新运行，已启动的运行仍可能产生费用。用量缺失会影响预算和费用统计。
+默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式使用各 CLI 自己的默认模型，不改根配置；`--budget-usd` 是内核按回报停派的额度，不是外部扣费硬上限。
+
+`--stall-min` 默认 2 分钟。若内核配置了定时重邀且仍有可领卡，静默窗口至少覆盖重邀间隔并留 5 秒余量；总时限仍以 `--timeout-min` 为准。遇到静默停止时，`run.log` 与报告列出最后事件、活跃运行、可领卡和仍未收口的卡或分歧。探测只读账本，不发心跳或重邀。C2/C3 的 `--mock-decline-offers` 让所有 mock 明确拒领，用于观察定时重邀或静默退出。
+
+## 六成员冒烟
+
+```powershell
+node experiments/smoke.mjs --mock
+node experiments/smoke.mjs
+```
+
+`--mock` 验证隔离启动、`keel submit` 回调、`keel-result` 兜底、用量展示和秘书推荐，不扣费。无参数只生成未运行报告。每次将 `smoke-report.md` 写在 Keel 同级的 `keel-exp-runs/smoke-*/`，报告只写允许的诊断类别，不附适配器原始输出。
+
+真实冒烟须先确认**所有付费凭据合计的硬上限不超过 3 USD**，并确认 `pi-secretary` 确实连到不按调用计费的本地模型，再用 `--spend-cap-confirmed`。该开关是人工确认，不创建或验证服务端限额。脚本隔离、串行启动六个成员（每人一张卡、最多 10 分钟），每轮向内核写剩余额度；若账本回报费用达到上限、付费运行缺成本记录或无法确认正常退出，则停止后续调用。推荐可在 runs 中单列，但不计入内核预算。报告区分未运行、未报成本与 0 USD。
 
 ## 四种条件
 
 | 条件 | 派活 | 复核 | 沟通与子卡 |
 | --- | --- | --- | --- |
-| C0 | 按脚本固定表使用 `--agents` 的前两位，已满足依赖才派，串行推进 | 脚本跑卡片验收，通过就批准，失败就附输出末 40 行打回 | 邮件自动唤醒关闭，子卡不自动批准 |
-| C1 | 接受秘书推荐首位，其余同 C0，秘书大脑配置为 `pi-member` + 本地 Qwen | 同 C0 | 同 C0 |
-| C2 | 自领，依赖完成后由实验台开放该卡的 `payload.autonomy.selfClaim` | 成员交叉复核，脚本按固定规则对升级分歧采纳第一项 | 邮件自动唤醒关闭，子卡不自动批准 |
+| C0 | 按题目拓扑顺序和成员名单预定人选，已满足依赖才派，串行推进 | 脚本跑卡片验收，通过就批准，失败就附输出末 40 行打回 | 邮件自动唤醒关闭，子卡不自动批准 |
+| C1 | 接受秘书推荐首位，其余同 C0；大脑使用独立的 `pi-secretary` | 同 C0 | 同 C0 |
+| C2 | 自领，依赖完成后由实验台开放该卡的 `payload.autonomy.selfClaim` | `keel review approve\|changes`；非合并冲突的升级分歧按原固定规则采纳第一项 | 邮件自动唤醒关闭，子卡不自动批准 |
 | C3 | 同 C2 | 同 C2 | 打开邮件自动唤醒与子卡自动批准 |
 
-C0 的固定表将记录接口、存储、导入导出、README 交给第一位，将新增、汇总、CLI 接线、端到端测试交给第二位。C2、C3 的依赖门槛是实验控制，实际认领人、认领时机和顺序由成员决定。C0–C2 的任务意图要求成员避免主动发邮件或拆子卡，内核当前控制邮件唤醒和子卡审批行为。
+题库有六张开局卡、`record → storage → add/report/transfer → cli → e2e → docs` 主链，以及 CLI 接通后会争同一行 `usage.txt` 的三张独立卡。合并冲突由内核保留分歧与副本，实验台不代解。Mock 会故意打一回 `record` 的初稿；自领按邀请中列出的卡调用 `keel claim`，无合适卡就明确不领。C3 启用通信与子卡，但当前 mock 不模拟自发通信，不用它比较涌现。
 
 ## 指标
 
@@ -51,7 +64,5 @@ C0 的固定表将记录接口、存储、导入导出、README 交给第一位�
 ## 内核对接与验证
 
 - C0 使用现有点名、提交、人工复核、黑板、账本和运行接口。若内核提供 worktree，就在待复核卡的副本里验收，然后由内核合回。
-- 各轮通过 `PATCH /api/config/autonomy` 和 `GET/PATCH /api/budget` 配置并监控。当前分支若返回未实现的路由，脚本写日志并跳过对应配置。C2、C3 需要自治配置才能启动。
-- C1 的 `GET /api/items/:id/recommend`、C2/C3 的 `swarm.offered`、`POST /api/items/:id/claim`、`POST /api/runs/:runId/review`、`runs.purpose` 及 C3 子卡配置按计划第 3、8 节接入，等接口就绪后实测。
-- 目前对接时需确认升级拍板是否会继续处理关联卡，及 cooldown 到期后是否会在没有新事件时重新检查可领卡。C1 还需核对秘书直跑是否记录 `purpose=recommend` 和用量。邮件导致的文件修改及成员内部解决分歧需要可观测的写回接口和账本字段。
-- 在 `experiments/` 执行 `node --test`，覆盖依赖排序、指标计算、分工指数和模板冒烟。端到端验收入口是上面的 C0 mock 命令。
+- 依赖 M6 的自治、预算、推荐、自领和复核接口；配置拒绝时不静默降级。`b69b87d` 起内核会定时重邀，也记录 `purpose=recommend`。邮件到代码改动的归因和成员内部解决分歧仍需要内核提供可观察证据。
+- 在 `experiments/` 执行 `node --test`，覆盖依赖、题库形状、指标和冒烟诊断。C0–C3 分别用上述命令验收；正常完成与观测到停滞是不同结果，报告不会将停滞计作全部任务成功。

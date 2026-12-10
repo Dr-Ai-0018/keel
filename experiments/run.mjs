@@ -7,14 +7,14 @@ import {
   acceptanceWorkspace, experimentsDir, human, isMain, localProcessEnv, readJson, repoDir, runAcceptance,
   sortTasks, tailFeedback, terminateTree, writeJson,
 } from "./common.mjs";
+import { defaultMembers, prepareAgents, secretaryId } from "./members.mjs";
+import { analyze } from "./metrics.mjs";
 
-const fixedSlots = { record: 0, storage: 0, add: 1, report: 1, transfer: 0, cli: 1, e2e: 1, docs: 0 };
 const conditions = ["C0", "C1", "C2", "C3"];
 const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
-  + "--agents claude-member,codex-member --budget-usd <n> --timeout-min <n> [--dry-run]";
+  + "[--agents <ids>] --budget-usd <n> --timeout-min <n> [--stall-min <n>] [--dry-run [--mock-decline-offers]]";
 const pollMs = 200;
 const runsLimit = 200;
-const unsupportedRoute = (error) => error.status === 404 && error.code === "ROUTE_NOT_FOUND";
 const itemPath = (id) => `/api/items/${encodeURIComponent(id)}`;
 const runPath = (id) => `/api/runs/${encodeURIComponent(id)}`;
 
@@ -24,23 +24,28 @@ function optionsFromArgs(args) {
     options: {
       project: { type: "string" }, condition: { type: "string" }, rep: { type: "string" },
       agents: { type: "string" }, "budget-usd": { type: "string" }, "timeout-min": { type: "string" },
+      "stall-min": { type: "string", default: "2" },
       "dry-run": { type: "boolean", default: false },
+      "mock-decline-offers": { type: "boolean", default: false },
     },
   });
   const { project, condition } = values;
   const rep = Number(values.rep);
-  const agentIds = (values.agents ?? "").split(",").map((id) => id.trim());
+  const agentIds = values.agents === undefined ? defaultMembers : values.agents.split(",").map((id) => id.trim());
   const budgetUsd = values["budget-usd"]?.trim() ? Number(values["budget-usd"]) : NaN;
   const timeoutMs = Math.round(Number(values["timeout-min"]) * 60_000);
+  const stallMs = Math.round(Number(values["stall-min"]) * 60_000);
   const dryRun = values["dry-run"];
+  const mockDeclineOffers = values["mock-decline-offers"];
   if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
-      || agentIds.length < 2 || agentIds.some((id) => !/^[a-z0-9_-]+$/i.test(id) || id === "pi-member")
+      || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
-      || timeoutMs > 2_147_483_647) {
+      || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
+      || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))) {
     throw new Error(usage);
   }
-  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, dryRun };
+  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers };
 }
 
 function git(cwd, ...args) {
@@ -71,27 +76,6 @@ async function prepareWorkspace(projectDir, cwd) {
   };
 }
 
-async function prepareAgents(configPath, { dryRun, agentIds, condition }) {
-  const ids = condition === "C1" ? [...agentIds, "pi-member"] : agentIds;
-  let descriptors;
-  if (dryRun) {
-    descriptors = ids.map((id) => ({ id, name: id, adapter: "mock", capabilities: [] }));
-  } else {
-    const config = await readJson(path.join(repoDir, "keel.agents.json")).catch(() => {
-      throw new Error("无法读取项目成员配置");
-    });
-    descriptors = ids.map((id) => {
-      const agent = config.agents.find((entry) => entry.id === id);
-      if (!agent) throw new Error(`项目配置缺少成员 ${id}`);
-      const { cwd: _cwd, ...descriptor } = agent;
-      return descriptor;
-    });
-  }
-  await writeFile(configPath, JSON.stringify({
-    agents: descriptors.map((agent) => ({ ...agent, role: agent.id === "pi-member" ? "secretary" : "member" })),
-  }, null, 2) + "\n", { mode: 0o600 });
-}
-
 async function request(baseUrl, method, route, body, timeoutMs = 5_000) {
   const response = await fetch(baseUrl + route, {
     method, signal: AbortSignal.timeout(timeoutMs),
@@ -107,12 +91,16 @@ async function request(baseUrl, method, route, body, timeoutMs = 5_000) {
   return data;
 }
 
-function launchKernel(cwd, configPath, options) {
+export function launchKernel(cwd, configPath, options) {
   const env = options.dryRun ? localProcessEnv() : { ...process.env };
   for (const key of Object.keys(env)) {
     if (/^(NODE_OPTIONS|KEEL_(URL|RUN_ID|RUN_TOKEN|AGENT_ID)|GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY))$/i.test(key)) delete env[key];
   }
-  const child = fork(path.join(experimentsDir, "kernel-child.mjs"), options.dryRun ? ["--mock"] : [], {
+  const args = [];
+  if (options.dryRun) args.push("--mock");
+  if (options.mockDeclineOffers) args.push("--mock-decline-offers");
+  if (options.observeSubmit) args.push("--observe-submit");
+  const child = fork(path.join(experimentsDir, "kernel-child.mjs"), args, {
     cwd, env: {
       ...env,
       KEEL_HOST: "127.0.0.1", KEEL_PORT: "0",
@@ -127,6 +115,10 @@ function launchKernel(cwd, configPath, options) {
   const exited = new Promise((resolve) => {
     child.once("error", () => resolve({ error: true }));
     child.once("exit", (code, signal) => resolve({ code, signal }));
+  });
+  const callbackSubmits = new Set();
+  child.on("message", (message) => {
+    if (typeof message?.callbackSubmit === "string") callbackSubmits.add(message.callbackSubmit);
   });
   async function ready() {
     const address = await new Promise((resolve) => {
@@ -173,10 +165,10 @@ function launchKernel(cwd, configPath, options) {
       child.send("quiesce", (error) => { if (error) finish(error); });
     });
   }
-  return { pid: child.pid, ready, quiesce, stop };
+  return { pid: child.pid, ready, quiesce, stop, callbackSubmits };
 }
 
-async function readEvents(api, events) {
+export async function readEvents(api, events) {
   let cursor = events.at(-1)?.seq ?? 0;
   for (;;) {
     const { events: page } = await api("GET", `/api/events?afterSeq=${cursor}&limit=100`);
@@ -210,30 +202,20 @@ async function exportRuns(api, events) {
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-async function configure(api, options, log, metadata) {
+async function configure(api, options) {
   const swarm = options.condition === "C2" || options.condition === "C3";
-  async function patchOptional(route, patch) {
-    try {
-      await api("PATCH", route, patch);
-      return true;
-    } catch (error) {
-      if (!unsupportedRoute(error)) throw error;
-      await log(`${route} 尚未提供，跳过配置`);
-      return false;
-    }
-  }
-  metadata.interfaces.budget = await patchOptional("/api/budget", {
+  await api("PATCH", "/api/budget", {
     maxCostUsd: options.dryRun ? null : options.budgetUsd,
     maxWallMs: options.timeoutMs,
   });
-  metadata.interfaces.autonomy = await patchOptional("/api/config/autonomy", {
+  const { autonomy } = await api("PATCH", "/api/config/autonomy", {
     enabled: swarm,
     defaultSelfClaim: swarm,
     defaultReview: swarm ? "peer" : "human",
     autoApproveSubtasks: options.condition === "C3",
-    secretaryBrainAgentId: options.condition === "C1" ? "pi-member" : null,
+    secretaryBrainAgentId: options.condition === "C1" ? secretaryId : null,
   });
-  if (swarm && !metadata.interfaces.autonomy) throw new Error("自治配置接口未就绪，无法运行此条件");
+  return autonomy;
 }
 
 async function seed(api, tasks, options) {
@@ -268,13 +250,16 @@ async function seed(api, tasks, options) {
 }
 
 async function supervise({ api, cwd, tasks, metadata, log, events, actions, deadline }) {
-  const { condition, agentIds, itemIds } = metadata;
+  const { condition, agentIds, itemIds, stallMs } = metadata;
   const swarm = condition === "C2" || condition === "C3";
   const assigned = new Set();
   const claimable = new Set();
   let budgetReached = false;
+  let lastEventAt = Date.now();
   for (;;) {
+    const previousSeq = events.at(-1)?.seq;
     await readEvents(api, events);
+    if (events.at(-1)?.seq !== previousSeq) lastEventAt = Date.now();
     const active = activeRunIds(events);
     const { items } = await api("GET", "/api/board");
     const byId = new Map(items.map((item) => [item.id, item]));
@@ -283,7 +268,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
       && (!swarm || !items.some((item) => item.zone === "divergences" && item.status === "active"));
     if (allResolved && active.size === 0) return "resolved";
     if (Date.now() >= deadline) return budgetReached ? "budget_exhausted" : "timeout";
-    if (metadata.interfaces.budget && !budgetReached) {
+    if (!budgetReached) {
       const budget = await api("GET", "/api/budget");
       budgetReached = budget.exhausted === true
         || events.some((event) => event.kind === "budget.exhausted");
@@ -295,6 +280,31 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
       continue;
     }
     const ready = (task) => task.dependsOn.every((key) => byId.get(itemIds[key])?.status === "resolved");
+    const pending = tasks.filter((task) => byId.get(itemIds[task.key])?.status !== "resolved");
+    const claimableKeys = pending.filter((task) => {
+      const item = byId.get(itemIds[task.key]);
+      return !item?.owner && item?.status === "active" && item.payload.autonomy?.selfClaim;
+    }).map(({ key }) => key);
+    const reofferGrace = swarm && claimableKeys.length && Number.isFinite(metadata.autonomy?.swarmReofferMs)
+      ? Math.max(metadata.autonomy.swarmReofferMs, metadata.autonomy.swarmCooldownMs ?? 0) + 5_000 : 0;
+    if (Date.now() - lastEventAt >= Math.max(stallMs, reofferGrace)) {
+      const last = events.at(-1);
+      metadata.stall = {
+        idleMs: Date.now() - lastEventAt,
+        lastEvent: last ? { seq: last.seq, kind: last.kind } : null,
+        activeRuns: [...active],
+        claimable: claimableKeys,
+        divergences: items.filter((item) => item.zone === "divergences" && item.status === "active")
+          .map((item) => ({ id: item.id, reason: item.payload.reason ?? null,
+            key: byId.get(item.payload.refItemId)?.payload.exp?.key ?? null })),
+        pending: Object.fromEntries(pending.map(({ key }) => {
+          const item = byId.get(itemIds[key]);
+          return [key, item?.ownerState ?? item?.status ?? "missing"];
+        })),
+      };
+      await log(`账本停滞 ${JSON.stringify(metadata.stall)}`);
+      return "stalled";
+    }
     if (swarm) {
       for (const task of tasks) {
         const id = itemIds[task.key];
@@ -303,7 +313,8 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
         claimable.add(id);
       }
       for (const item of items) {
-        if (item.zone !== "divergences" || item.status !== "active") continue;
+        if (item.zone !== "divergences" || item.status !== "active"
+            || item.payload.reason === "worktree_merge_conflict") continue;
         const first = item.payload.options?.[0];
         if (!first?.id) throw new Error("升级分歧缺少可选方案");
         await api("POST", "/api/sovereign/decide", {
@@ -327,21 +338,25 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, dead
         await log(`复核 ${pending.key} → ${verdict}`);
       } else {
         const task = tasks.find((entry) => !assigned.has(entry.key) && ready(entry));
-        if (!task) throw new Error("没有可派卡片。请检查未提交运行或合并失败的卡片。");
+        if (!task) {
+          await pause(pollMs);
+          continue;
+        }
         const id = itemIds[task.key];
-        let agentId = agentIds[fixedSlots[task.key]];
+        let agentId = agentIds[tasks.indexOf(task) % agentIds.length];
         let source = "fixed";
         if (condition === "C1") {
-          if (metadata.interfaces.autonomy) {
-            // Leave time for the secretary adapter to cancel its subprocess before the HTTP deadline.
-            await api("PATCH", "/api/config/autonomy", {
-              secretaryBrainTimeoutMs: Math.min(60_000, Math.max(500, deadline - Date.now() - 1500)),
-            });
-          }
+          if (deadline - Date.now() < 2_000) return "timeout";
+          await api("PATCH", "/api/config/autonomy", {
+            secretaryBrainTimeoutMs: Math.min(60_000, deadline - Date.now() - 1500),
+          });
           const recommendation = await api("GET", `${itemPath(id)}/recommend`, undefined,
             Math.min(65_000, Math.max(1, deadline - Date.now())));
           agentId = recommendation.candidates?.[0]?.agentId;
           source = recommendation.source ?? "recommend";
+          if (recommendation.candidates?.some((candidate) => candidate.agentId === secretaryId)) {
+            throw new Error("秘书大脑不应是派活候选");
+          }
         }
         if (!agentIds.includes(agentId)) throw new Error("派活人选不在本轮成员名单中");
         if (Date.now() >= deadline) return "timeout";
@@ -371,11 +386,11 @@ export async function runExperiment(options) {
   await mkdir(stateDir);
   const log = (message) => appendFile(path.join(out, "run.log"), `${new Date().toISOString()} ${message}\n`);
   const configPath = path.join(stateDir, "keel.agents.json");
-  await prepareAgents(configPath, options);
+  await prepareAgents(configPath, { ...options, secretary: options.condition === "C1" });
   await writeJson(path.join(out, "tasks.json"), tasks);
   const startedAt = new Date();
   const deadline = startedAt.getTime() + options.timeoutMs;
-  const metadata = { ...options, ...initial, startedAt: startedAt.toISOString(), interfaces: {}, itemIds: {} };
+  const metadata = { stallMs: 120_000, ...options, ...initial, startedAt: startedAt.toISOString(), itemIds: {} };
   const events = [];
   const actions = [];
   const child = launchKernel(cwd, configPath, options);
@@ -389,7 +404,7 @@ export async function runExperiment(options) {
     metadata.kernelPort = address.port;
     await api("GET", "/api/health");
     await log(`内核已启动，PID ${child.pid}，端口 ${address.port}`);
-    await configure(api, options, log, metadata);
+    metadata.autonomy = await configure(api, options);
     metadata.itemIds = await seed(api, tasks, options);
     metadata.outcome = await supervise({ api, cwd, tasks, metadata, log, events, actions, deadline });
   } catch (error) {
@@ -405,7 +420,11 @@ export async function runExperiment(options) {
         await child.quiesce();
         await readEvents(api, events);
         for (const runId of activeRunIds(events)) {
-          await api("POST", `${runPath(runId)}/cancel`, { actor: "experiment-cleanup" });
+          try {
+            await api("POST", `${runPath(runId)}/cancel`, { actor: "experiment-cleanup" });
+          } catch (error) {
+            if (error.code !== "RUN_NOT_CANCELLABLE") throw error;
+          }
         }
         for (let attempt = 0; attempt < 20; attempt++) {
           const { agents } = await api("GET", "/api/agents");
@@ -432,6 +451,7 @@ export async function runExperiment(options) {
       await log(`结束状态 ${metadata.outcome}，内核退出已确认 ${Boolean(metadata.shutdown)}`);
     }
   }
+  if (api && !failure) await analyze(cwd);
   if (failure) throw failure;
   console.log(`本轮结束 ${metadata.outcome}`);
   return { cwd, metadata };
