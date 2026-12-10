@@ -3,7 +3,7 @@ import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { isActiveRun, isMain, repoDir } from "./common.mjs";
-import { defaultMembers, memberModels, prepareAgents, secretaryId } from "./members.mjs";
+import { defaultMembers, memberModels, prepareAgents, secretaryId, warnMissingClaudeConfig } from "./members.mjs";
 import { launchKernel, readEvents } from "./run.mjs";
 
 const cap = 3;
@@ -189,6 +189,7 @@ async function main(args) {
   let known = 0;
   let unknown = false;
   let reason = dryRun || confirmed ? null : "未确认外部 3 USD 硬上限及本地秘书，未启动 CLI";
+  if (!reason) warnMissingClaudeConfig(defaultMembers);
   async function check(row, brainOnly) {
     try {
       const remaining = Number(Math.max(0, cap - known).toFixed(6));

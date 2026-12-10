@@ -7,7 +7,7 @@ import {
   acceptanceWorkspace, experimentsDir, human, isMain, localProcessEnv, readJson, repoDir, runAcceptance,
   sortTasks, tailFeedback, terminateTree, writeJson,
 } from "./common.mjs";
-import { defaultMembers, prepareAgents, secretaryId } from "./members.mjs";
+import { defaultMembers, prepareAgents, secretaryId, warnMissingClaudeConfig } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
@@ -518,6 +518,7 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
   const events = [];
   const actions = [];
   const recovery = { offset: 0, missed: new Map(), pending: new Map() };
+  warnMissingClaudeConfig(options.agentIds);
   const child = launchKernel(cwd, configPath, options);
   metadata.kernelPid = child.pid;
   console.log(`实验运行目录 ${cwd}`);

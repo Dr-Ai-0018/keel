@@ -17,6 +17,8 @@ node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 
 默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式使用各 CLI 自己的默认模型。
 
+启动 Claude 成员前，请在运行实验或冒烟的同一个 shell 设置 `CLAUDE_CONFIG_DIR`。缺失时脚本会发出警告并继续。
+
 用 `--prices <file>` 或 `KEEL_EXP_PRICES` 提供 USD 每百万 Token 的价格表，命令行优先。每次运行优先用上报美元，其次按成员映射、输入、输出、缓存读取和缓存写入估算。`perCall` 为可选的每运行固定费，`null` 表示没有这一项。需要的价格为 `null` 或成员无模型映射时记为无价格。未传价格表时只使用上报美元。价格快照随该轮写入 `out/prices.json`，重生成报告使用同一份快照。`test/fixtures/prices.json` 是 mock 专用假数据。
 
 `--budget-usd` 同时设置内核额度，并由实验台逐轮检查已知上报与估算的累计费用。超限时停止接收新任务，等已派运行结束后标记为 `budget_exhausted`。额度依据已经观察到的费用，可能受缺价、缺用量和在途运行影响。未提供价表的 mock 可用 `--budget-usd 0` 关闭美元限额。

@@ -13,6 +13,12 @@ export const memberModels = Object.freeze({
 export const defaultMembers = Object.keys(memberModels);
 export const secretaryId = "pi-secretary";
 
+export function warnMissingClaudeConfig(agentIds) {
+  if (agentIds.includes("claude-member") && !process.env.CLAUDE_CONFIG_DIR?.trim()) {
+    console.warn("警告：当前 shell 未设置 CLAUDE_CONFIG_DIR，Claude 成员可能无法读取预期配置。");
+  }
+}
+
 export async function prepareAgents(configPath, { dryRun, agentIds, secretary }) {
   const root = dryRun ? null : await readJson(path.join(repoDir, "keel.agents.json"));
   function descriptor(sourceId, id = sourceId, role = "member") {
