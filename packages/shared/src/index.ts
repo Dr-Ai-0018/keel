@@ -67,6 +67,64 @@ export function readItemLinks(item: Pick<BoardItem, "payload">): BoardItemLinks 
     : {};
 }
 
+/**
+ * Optional keel-structure convention stored inside `BoardItem.payload.keel`.
+ * The kernel stores and returns it verbatim; the keel view reads it to place a card
+ * on the main checklist (see docs/plans/keel-view-contract.md, option A).
+ */
+export type KeelKindHint = "milestone" | "task";
+export type KeelLaneHint = "main" | "side" | "experiment";
+
+export interface KeelPayload {
+  /** "milestone" without a parent becomes a rib of the main spine. */
+  kind?: KeelKindHint;
+  /** Board item id of the parent card. */
+  parent?: string;
+  /** Position among siblings; cards without it follow creation time. */
+  order?: number;
+  /** "side" and "experiment" grow as small keels off the parent. */
+  lane?: KeelLaneHint;
+  /** Short label such as "M5.1". */
+  tag?: string;
+}
+
+export interface KeelPayloadRead {
+  /** Only the fields that passed validation. */
+  keel: KeelPayload;
+  /** True when the card carries a `keel` field at all. */
+  present: boolean;
+  /** Fields whose value is malformed ("keel" when the field itself is not an object). */
+  invalid: string[];
+}
+
+const KEEL_KINDS: readonly string[] = ["milestone", "task"] satisfies KeelKindHint[];
+const KEEL_LANES: readonly string[] = ["main", "side", "experiment"] satisfies KeelLaneHint[];
+
+/** Lenient reader: unknown fields are ignored, malformed ones are dropped and reported. */
+export function readKeelPayload(item: Pick<BoardItem, "payload">): KeelPayloadRead {
+  const raw = item.payload.keel;
+  if (raw === undefined || raw === null) {
+    return { keel: {}, present: false, invalid: [] };
+  }
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    return { keel: {}, present: true, invalid: ["keel"] };
+  }
+  const r = raw as Record<string, unknown>;
+  const keel: KeelPayload = {};
+  const invalid: string[] = [];
+  const check = <K extends keyof KeelPayload>(key: K, ok: (value: unknown) => boolean) => {
+    if (r[key] === undefined) return;
+    if (ok(r[key])) keel[key] = r[key] as KeelPayload[K];
+    else invalid.push(key);
+  };
+  check("kind", (v) => typeof v === "string" && KEEL_KINDS.includes(v));
+  check("parent", (v) => typeof v === "string" && v.length > 0);
+  check("order", (v) => typeof v === "number" && Number.isFinite(v));
+  check("lane", (v) => typeof v === "string" && KEEL_LANES.includes(v));
+  check("tag", (v) => typeof v === "string");
+  return { keel, present: true, invalid };
+}
+
 /** What an agent's context packet contained when a run started (`run.started` payload.reads). */
 export interface RunReads {
   intentId: string | null;
