@@ -21,6 +21,8 @@ const RUN_STATE: Record<RunState, { text: string; tone: ChipTone }> = {
 /** Remember a failure caused by an old kernel, so every loop control greys out together. */
 function report(err: unknown, fallback: string): void {
   if (err instanceof ApiError && err.unsupported) society.markLoopUnsupported();
+  // A conflict means this page is behind the kernel (another tab, or the card moved on): catch up now.
+  if (err instanceof ApiError && err.status === 409) society.refreshNow();
   toast.error(errorText(err, fallback));
 }
 
@@ -57,6 +59,13 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
     const text = String(line.payload.text ?? "").replace(/\s+/g, " ").trim();
     return { text: text.length > 140 ? `${text.slice(0, 140)}…` : text, fromOutput: (line.kind as string) !== "run.progress" };
   }, [events, live]);
+
+  // The member submitted but its process has not exited yet (it is still wrapping up). Cancelling now
+  // would throw the submission away (the kernel puts a reviewing card back to editing), so don't offer it.
+  const wrappingUp = useMemo(
+    () => live?.state === "running" && events.some((e) => (e.kind as string) === "item.submitted" && e.payload.runId === live.runId),
+    [events, live],
+  );
 
   const reviewing = item.status === "active" && item.ownerState === "reviewing";
 
@@ -98,9 +107,11 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
               <b className="font-semibold">{actorName(live.agentId)}</b>
               {live.state === "queued"
                 ? ` 排队中 · 等它手上的活做完${(queues.get(live.agentId) ?? 0) > 1 ? `（共 ${queues.get(live.agentId)} 项在排）` : ""}`
-                : ` 运行中 · 始于 ${relativeTime(live.at)}`}
+                : wrappingUp
+                  ? " 已提交，收尾中 · 进程退出后这次运行就结束"
+                  : ` 运行中 · 始于 ${relativeTime(live.at)}`}
             </span>
-            <CancelButton runId={live.runId} disabled={unsupported} />
+            {!wrappingUp && <CancelButton runId={live.runId} disabled={unsupported} />}
           </div>
           {progress && (
             <p className="mt-1 text-[12.5px] text-ink-2" title={progress.fromOutput ? "成员没有写进度，这是它最近的一段输出" : undefined}>
@@ -384,8 +395,9 @@ function RunHistory({ item }: { item: BoardItem }) {
       Object.values(runsInLedger)
         .filter((r) => r.itemId === item.id)
         .map((r) => `${r.runId}:${r.state}`)
-        .join(","),
-    [runsInLedger, item.id],
+        .join(",") + `|${item.status}:${item.ownerState}`,
+    // The card moving on (a submit, before the run itself ends) also changes what the rows say.
+    [runsInLedger, item.id, item.status, item.ownerState],
   );
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -425,7 +437,8 @@ function RunHistory({ item }: { item: BoardItem }) {
         <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label="运行记录">
           {runs.map((run) => {
             const expanded = open === run.runId;
-            const state = RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const };
+            const state =
+              run.state === "running" && run.submitted ? { text: "已提交 · 收尾中", tone: "write" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
             const usage = usageTag(run.usage);
             return (
               <li key={run.runId}>
@@ -489,7 +502,8 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
         <span className="font-mono">{runId}</span>
         {detail?.durationMs != null && <span>用时 {Math.max(1, Math.round(detail.durationMs / 1000))} 秒</span>}
         {usageParts(detail?.usage).length > 0 && <span aria-label="用量">{usageParts(detail?.usage).join(" · ")}</span>}
-        {detail?.error && <span className="text-danger">{detail.error}</span>}
+        {/* A cancelled run's "error" is just the kernel noting the cancel; the chip already says 已取消. */}
+        {detail?.error && detail.state !== "cancelled" && <span className="text-danger">{detail.error}</span>}
       </div>
 
       {progress.length > 0 && (
