@@ -1,9 +1,10 @@
 /**
- * In-page fake kernel for `?loop=mock`: speaks the §12 core-loop API (docs/plans/keel-core-loop.md)
- * plus the read routes the web already uses, and streams ledger events like the real SSE.
+ * In-page fake kernel for `?loop=mock`: speaks the §12 core-loop API (docs/plans/keel-core-loop.md),
+ * the M6a/M6b routes (docs/plans/keel-m6-autonomy-exp.md §3–4, §8) and the read routes the web already
+ * uses, and streams ledger events like the real SSE.
  *
- * It exists so the web half (P2) can be built and tested before the kernel half (P1) lands.
- * Nothing here is authoritative: when the two disagree, §12 and the real kernel win.
+ * It exists so the web can be built and tested before (or without) the real kernel. Nothing here is
+ * authoritative: when the two disagree, the plan and the real kernel win.
  *
  * Members follow a script picked from the card's title:
  *   (default)   progress → artifact → submit
@@ -11,9 +12,38 @@
  *   「不提交」   works, then ends without submitting (unsubmitted)
  *   「子卡」     also files a subtask that waits for your approval
  *   「受阻」     marks the card blocked and stops
- * `&tick=<ms>` sets the pace (default 1200 ms per step); `&legacy=1` plays a kernel without §12.
+ * Peer review (card `autonomy.review = "peer"`), by title:
+ *   (default)   the reviewer approves
+ *   「互审打回」 sent back once, approved on the second round
+ *   「互审升级」 sent back every time, so the second send-back escalates to a divergence
+ *   「拿不准」   the reviewer escalates straight away
+ * Worktrees: a card whose title has「冲突」conflicts when its branch is merged back.
+ *
+ * URL knobs: `&tick=<ms>` pace (default 1200 ms per step); `&legacy=1` a kernel without §12;
+ * `&autonomy=on` start with autonomy enabled; `&brain=slow|fail|off` the secretary brain takes ~25 s,
+ * times out (rule fallback), or is not configured; `&m6=0` a kernel without the M6a routes.
  */
-import { defaultKeelNodeFields, keelPayloadFromNode, readKeelNodeFields, validateKeelNodeLinks, type AgentDescriptor, type BoardItem, type KeelNodeMeta, type LedgerEvent, type RunUsage, type SecretaryBriefing } from "@keel/shared";
+import {
+  defaultKeelNodeFields,
+  keelPayloadFromNode,
+  readKeelNodeFields,
+  validateKeelNodeLinks,
+  type AgentDescriptor,
+  type AutonomyConfig,
+  type BoardItem,
+  type BudgetLimits,
+  type BudgetSnapshot,
+  type ItemAutonomy,
+  type KeelNodeMeta,
+  type LedgerEvent,
+  type PeerReviewVerdict,
+  type RecommendCandidate,
+  type RecommendResult,
+  type RunPurpose,
+  type RunUsage,
+  type SecretaryBriefing,
+  type WorktreeConfig,
+} from "@keel/shared";
 import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
 import { DEFAULT_TIMEOUT_MS } from "../lib/loop-types";
 
@@ -35,7 +65,9 @@ interface RunProgress {
 interface MockRun {
   runId: string;
   agentId: string;
-  itemId: string;
+  /** Null for a swarm offer: it is about the whole blackboard, not one card. */
+  itemId: string | null;
+  purpose: RunPurpose;
   state: RunState;
   queuedAt: string;
   startedAt: string | null;
@@ -53,11 +85,19 @@ interface MockRun {
   timers: Array<ReturnType<typeof setTimeout>>;
   /** Review comment this run is answering, if it is a re-run. */
   answering?: string;
+  /** Swarm offer: the cards on offer, and the one this member will go for. */
+  offer?: { itemIds: string[]; want: string | null };
 }
 
 interface CardSettings {
   skipReview: boolean;
   timeoutMs: number;
+}
+
+interface MockWorktree {
+  branch: string;
+  path: string;
+  baseBranch: string;
 }
 
 class HttpError extends Error {
@@ -66,6 +106,7 @@ class HttpError extends Error {
     message: string,
     /** Same codes as the P1 kernel: a missing card / run / member is 400 + `*_NOT_FOUND`. */
     readonly code?: string,
+    readonly extra?: Record<string, unknown>,
   ) {
     super(message);
   }
@@ -75,10 +116,24 @@ function now(): string {
   return new Date().toISOString();
 }
 
+function param(name: string): string | null {
+  return typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get(name);
+}
+
 function tickFromUrl(): number {
-  const raw = typeof window === "undefined" ? null : new URLSearchParams(window.location.search).get("tick");
+  const raw = param("tick");
   const n = raw ? Number(raw) : NaN;
   return Number.isFinite(n) && n >= 20 ? n : 1200;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function hex(n: number): string {
+  let out = "";
+  while (out.length < n) out += Math.floor(Math.random() * 16).toString(16);
+  return out;
 }
 
 export class MockKernel {
@@ -94,12 +149,41 @@ export class MockKernel {
   private listeners = new Set<(event: LedgerEvent) => void>();
   private counter = 0;
   readonly tick = tickFromUrl();
-  readonly legacy = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("legacy") === "1";
+  readonly legacy = param("legacy") === "1";
+  /** `&m6=0`: a P1-era kernel, without the M6a routes. */
+  readonly noM6 = param("m6") === "0";
+  private readonly brain = param("brain");
+
+  private autonomy: AutonomyConfig = {
+    // Like the kernel: autonomy is off until the human turns it on (or `&autonomy=on`).
+    enabled: param("autonomy") === "on",
+    defaultSelfClaim: false,
+    defaultReview: "human",
+    autoApproveSubtasks: false,
+    maxRejectionsBeforeEscalate: 2,
+    // The kernel waits 30 s between offers to one member; the mock scales it to the tick so it is watchable.
+    swarmCooldownMs: this.tick * 6,
+    // b69b87d: the same claimable set is offered again after this long (kernel default 180 s).
+    swarmReofferMs: this.tick * 30,
+    swarmOfferTimeoutMs: 60_000,
+    // b69b87d: the brain is its own secretary-role instance, apart from the working pi-member.
+    secretaryBrainAgentId: this.brain === "off" ? null : "pi-secretary",
+    secretaryBrainTimeoutMs: 60_000,
+  };
+  private worktreeConfig: WorktreeConfig = { enabled: true, baseDir: null, keepOnDone: false, targetBranch: "main", commitMessageTemplate: "chore: {title}（keel {itemId}）" };
+  private budgetLimits: BudgetLimits = { maxTokens: null, maxCostUsd: null, maxRuns: null, maxWallMs: null };
+  private budgetStartedAt = Date.now();
+  private budgetNotified = false;
+  private worktrees = new Map<string, MockWorktree>();
+  private lastOffer = new Map<string, { at: number; key: string }>();
+  private swarmTimer: ReturnType<typeof setTimeout> | null = null;
 
   private agents: AgentDescriptor[] = [
     { id: "claude-member", name: "Claude", adapter: "claude-cli", role: "member", capabilities: ["代码", "文档", "复核"], status: "idle" },
     { id: "codex-member", name: "Codex", adapter: "codex-cli", role: "member", capabilities: ["代码", "测试"], status: "idle" },
+    { id: "dsh-member", name: "DeepSeek", adapter: "dsh-cli", role: "member", capabilities: ["文档", "测试"], status: "idle" },
     { id: SECRETARY, name: "天晴小秘书", adapter: "mock", role: "secretary", capabilities: ["整理", "提醒"], status: "idle" },
+    { id: "pi-secretary", name: "Pi 秘书大脑", adapter: "pi-cli", role: "secretary", capabilities: ["推荐"], status: "idle" },
   ];
 
   constructor() {
@@ -128,7 +212,17 @@ export class MockKernel {
     return event;
   }
 
-  private card(input: { title: string; summary?: string; zone?: string; kind?: string; author?: string; payload?: Record<string, unknown>; status?: BoardItem["status"] }): BoardItem {
+  private card(input: {
+    title: string;
+    summary?: string;
+    zone?: string;
+    kind?: string;
+    author?: string;
+    payload?: Record<string, unknown>;
+    status?: BoardItem["status"];
+    /** The ledger event to file instead of `item.created` (a divergence files `divergence.opened`). */
+    event?: { kind: string; payload: Record<string, unknown> };
+  }): BoardItem {
     const at = now();
     const item: BoardItem = {
       id: this.nextId("item"),
@@ -149,7 +243,8 @@ export class MockKernel {
     const raw = item.payload.keel ?? (item.kind === "milestone" ? {} : null);
     const node = raw === null ? null : this.prepareNode(item, raw);
     this.items.set(item.id, item);
-    this.append(item.author, item.zone === "intent" ? "intent.set" : "item.created", { zone: item.zone, kind: item.kind, title: item.title }, item.id);
+    if (input.event) this.append(item.author, input.event.kind, input.event.payload, item.id);
+    else this.append(item.author, item.zone === "intent" ? "intent.set" : "item.created", { zone: item.zone, kind: item.kind, title: item.title }, item.id);
     if (node) this.recordNode(item.id, node, item.author);
     return item;
   }
@@ -179,6 +274,13 @@ export class MockKernel {
     return item;
   }
 
+  private amendPayload(itemId: string, actor: string, patch: Record<string, unknown>, reason: string): BoardItem {
+    const item = this.items.get(itemId)!;
+    const next = this.update(itemId, { payload: { ...item.payload, ...patch } });
+    this.append(actor, "item.amended", { reason, changes: patch }, itemId);
+    return next;
+  }
+
   private seed(): void {
     this.card({ zone: "intent", kind: "intent", title: "Keel 核心闭环（模拟内核）", summary: "派活 → 运行 → 提交 → 复核 → 勾上。这是网页内的假内核，地址里去掉 ?loop=mock 回到真实内核。" });
     const p2 = this.card({ title: "网页闭环", kind: "milestone", payload: { keel: { kind: "milestone", order: 1, tag: "P2" } } });
@@ -188,6 +290,66 @@ export class MockKernel {
     this.append(HUMAN, "item.amended", { reason: "seed", changes: { status: "resolved" } }, done.id);
     this.card({ title: "运行记录面板", summary: "抽屉里看运行列表、输出、产物。", payload: { keel: { parent: p2.id, order: 2 } } });
     this.card({ title: "Claude 做一张小卡", summary: "真实 CLI 走完闭环。", payload: { keel: { parent: p3.id, order: 1 } } });
+  }
+
+  /* ───────── autonomy helpers ───────── */
+
+  private autonomyOf(item: BoardItem): { selfClaim: boolean; review: "human" | "peer" | "none"; reviewer?: string; useWorktree: boolean } {
+    const raw = (item.payload.autonomy && typeof item.payload.autonomy === "object" ? item.payload.autonomy : {}) as ItemAutonomy;
+    const review = raw.review === "human" || raw.review === "peer" || raw.review === "none" ? raw.review : item.payload.skipReview === true ? "none" : this.autonomy.defaultReview;
+    return {
+      selfClaim: typeof raw.selfClaim === "boolean" ? raw.selfClaim : this.autonomy.defaultSelfClaim,
+      review,
+      reviewer: typeof raw.reviewer === "string" && raw.reviewer ? raw.reviewer : undefined,
+      useWorktree: typeof raw.useWorktree === "boolean" ? raw.useWorktree : true,
+    };
+  }
+
+  private members(): AgentDescriptor[] {
+    return this.agents.filter((a) => a.role === "member");
+  }
+
+  private busy(agentId: string): number {
+    return (this.active.has(agentId) ? 1 : 0) + (this.queues.get(agentId)?.length ?? 0);
+  }
+
+  /* ───────── budget ───────── */
+
+  private budgetSnapshot(): BudgetSnapshot {
+    let tokens = 0;
+    let costUsd = 0;
+    let runs = 0;
+    for (const run of this.runs.values()) {
+      if (Date.parse(run.queuedAt) < this.budgetStartedAt || run.purpose === "recommend") continue;
+      runs += 1;
+      tokens += (run.usage?.inputTokens ?? 0) + (run.usage?.outputTokens ?? 0) + (run.usage?.cacheCreationTokens ?? 0);
+      costUsd += run.usage?.totalCostUsd ?? 0;
+    }
+    const used = { tokens, costUsd: Number(costUsd.toFixed(6)), runs, wallMs: Date.now() - this.budgetStartedAt };
+    const l = this.budgetLimits;
+    // Same order and wording as the kernel's BudgetService.
+    const reason =
+      typeof l.maxTokens === "number" && used.tokens >= l.maxTokens
+        ? `Token budget exhausted (${used.tokens} / ${l.maxTokens})`
+        : typeof l.maxCostUsd === "number" && used.costUsd >= l.maxCostUsd
+          ? `Cost budget exhausted ($${used.costUsd.toFixed(4)} / $${l.maxCostUsd.toFixed(4)})`
+          : typeof l.maxRuns === "number" && used.runs >= l.maxRuns
+            ? `Run count budget exhausted (${used.runs} / ${l.maxRuns})`
+            : typeof l.maxWallMs === "number" && used.wallMs >= l.maxWallMs
+              ? `Wall time budget exhausted (${used.wallMs}ms / ${l.maxWallMs}ms)`
+              : null;
+    return { limits: { ...l }, used, exhausted: reason !== null, exhaustedReason: reason, startedAt: new Date(this.budgetStartedAt).toISOString() };
+  }
+
+  /** Like `assertWithinBudget`: the first refusal files `budget.exhausted`, every refusal is a 409. */
+  private assertBudget(): void {
+    const snap = this.budgetSnapshot();
+    if (!snap.exhausted) return;
+    if (!this.budgetNotified) {
+      this.budgetNotified = true;
+      this.append(SECRETARY, "budget.exhausted", { limits: snap.limits, used: snap.used, reason: snap.exhaustedReason }, null);
+    }
+    throw new HttpError(409, snap.exhaustedReason ?? "Budget exhausted", "BUDGET_EXHAUSTED");
   }
 
   /* ───────── runs ───────── */
@@ -201,17 +363,21 @@ export class MockKernel {
     return true;
   }
 
+  /** A member run on the card. A secretary's `recommend` call on it is not one (it must not block assigning). */
   private liveRunOf(itemId: string): MockRun | undefined {
-    for (const run of this.runs.values()) if (run.itemId === itemId && (run.state === "queued" || run.state === "running")) return run;
+    for (const run of this.runs.values()) if (run.itemId === itemId && run.purpose !== "recommend" && (run.state === "queued" || run.state === "running")) return run;
     return undefined;
   }
 
-  /** Queue or start a run for `agentId` on `itemId`. */
-  private launch(itemId: string, agentId: string, answering?: string): MockRun {
+  /** Queue or start a run for `agentId`. Every purpose but a recommendation counts against the budget. */
+  private launch(itemId: string | null, agentId: string, opts: { answering?: string; purpose?: RunPurpose; offer?: MockRun["offer"] } = {}): MockRun {
+    const purpose = opts.purpose ?? "task";
+    if (purpose !== "recommend") this.assertBudget();
     const run: MockRun = {
       runId: this.nextId("run"),
       agentId,
       itemId,
+      purpose,
       state: "queued",
       queuedAt: now(),
       startedAt: null,
@@ -224,12 +390,13 @@ export class MockKernel {
       summary: "",
       submitted: false,
       timers: [],
-      answering,
+      answering: opts.answering,
+      offer: opts.offer,
     };
     this.runs.set(run.runId, run);
     if (this.active.has(agentId)) {
       this.queues.set(agentId, [...(this.queues.get(agentId) ?? []), run.runId]);
-      this.append(agentId, "run.queued", { runId: run.runId, itemId, position: this.queues.get(agentId)!.length }, itemId);
+      this.append(agentId, "run.queued", { runId: run.runId, itemId, sliceId: itemId, purpose, position: this.queues.get(agentId)!.length }, itemId);
     } else {
       this.start(run);
     }
@@ -240,9 +407,12 @@ export class MockKernel {
     run.state = "running";
     run.startedAt = now();
     this.active.set(run.agentId, run.runId);
-    this.update(run.itemId, { owner: run.agentId, ownerState: "editing" });
-    this.append(run.agentId, "run.started", { runId: run.runId, itemId: run.itemId, sliceId: run.itemId, reads: { intentId: this.intentId(), sliceId: run.itemId, divergenceIds: [], inboxSeqs: [] } }, run.itemId);
-    this.script(run);
+    if (run.itemId && run.purpose === "task") this.update(run.itemId, { owner: run.agentId, ownerState: "editing" });
+    this.append(run.agentId, "run.started", { runId: run.runId, itemId: run.itemId, sliceId: run.itemId, purpose: run.purpose, reads: { intentId: this.intentId(), sliceId: run.itemId, divergenceIds: [], inboxSeqs: [] } }, run.itemId);
+    if (run.itemId && run.purpose === "task") this.ensureWorktree(this.items.get(run.itemId)!);
+    if (run.purpose === "review") this.reviewScript(run);
+    else if (run.purpose === "swarm_offer") this.offerScript(run);
+    else this.script(run);
   }
 
   private intentId(): string | null {
@@ -250,54 +420,57 @@ export class MockKernel {
     return null;
   }
 
+  private at(run: MockRun, steps: number, fn: () => void): void {
+    run.timers.push(setTimeout(() => run.state === "running" && fn(), steps * this.tick));
+  }
+
   private script(run: MockRun): void {
-    const item = this.items.get(run.itemId)!;
-    const settings = this.settings.get(run.itemId) ?? { skipReview: item.payload.skipReview === true, timeoutMs: DEFAULT_TIMEOUT_MS };
-    const at = (steps: number, fn: () => void) => run.timers.push(setTimeout(() => run.state === "running" && fn(), steps * this.tick));
+    const item = this.items.get(run.itemId!)!;
+    const settings = this.settings.get(item.id) ?? { skipReview: item.payload.skipReview === true, timeoutMs: DEFAULT_TIMEOUT_MS };
     const title = item.title;
 
     if (title.includes("超时")) {
-      at(0.5, () => this.progress(run, "开始读代码……这次会卡住"));
+      this.at(run, 0.5, () => this.progress(run, "开始读代码……这次会卡住"));
       // The real default is 3 hours; the mock caps it so the timeout is watchable.
       run.timers.push(setTimeout(() => run.state === "running" && this.finish(run, { ok: false, error: `超时（${Math.round(settings.timeoutMs / 60000)} 分钟上限，模拟里提前触发）` }), Math.min(settings.timeoutMs, this.tick * 4)));
       return;
     }
 
-    at(1, () => this.progress(run, run.answering ? `按复核意见修改：${run.answering}` : "读完卡片和上下文，开始动手"));
+    this.at(run, 1, () => this.progress(run, run.answering ? `按复核意见修改：${run.answering}` : "读完卡片和上下文，开始动手"));
     if (title.includes("受阻")) {
-      at(2, () => {
-        this.update(run.itemId, { ownerState: "waiting" });
-        this.append(run.agentId, "task.blocked", { runId: run.runId, reason: "需要先定接口返回体" }, run.itemId);
-        this.brief("task.blocked", run.itemId, `受阻：${title}`, "成员说需要先定接口返回体，等你或天晴给个说法。");
+      this.at(run, 2, () => {
+        this.update(item.id, { ownerState: "waiting" });
+        this.append(run.agentId, "task.blocked", { runId: run.runId, reason: "需要先定接口返回体" }, item.id);
+        this.brief("task.blocked", item.id, `受阻：${title}`, "成员说需要先定接口返回体，等你或天晴给个说法。");
         // Like P1 (§13 item 5): a blocked run counts as finished, the card stays "waiting".
         this.finish(run, { ok: true, submitted: false, blocked: true });
       });
       return;
     }
     if (title.includes("子卡")) {
-      at(1.5, () => {
+      this.at(run, 1.5, () => {
         // Same shape as P1's createSubtask (keel.kind "task", §13 item 2).
         const sub = this.card({
           title: `${title} · 补测试`,
           summary: "成员拆出来的子卡。",
           author: run.agentId,
-          payload: { needsApproval: true, keel: { parent: run.itemId, kind: "task" }, links: { derivedFrom: [run.itemId] } },
+          payload: { needsApproval: !this.autonomy.autoApproveSubtasks, keel: { parent: item.id, kind: "task" }, links: { derivedFrom: [item.id] } },
         });
-        this.output(run, `建了子卡「${sub.title}」，等你确认`);
+        this.output(run, this.autonomy.autoApproveSubtasks ? `建了子卡「${sub.title}」` : `建了子卡「${sub.title}」，等你确认`);
       });
     }
-    at(2, () => {
+    this.at(run, 2, () => {
       this.progress(run, "改完了，正在跑测试");
-      this.artifact(run, { title: "改动摘要", kind: "diff", body: `--- a/apps/web/src/${run.itemId}.ts\n+++ b/apps/web/src/${run.itemId}.ts\n@@\n-// TODO\n+export const done = true;` });
+      this.artifact(run, { title: "改动摘要", kind: "diff", body: `--- a/apps/web/src/${item.id}.ts\n+++ b/apps/web/src/${item.id}.ts\n@@\n-// TODO\n+export const done = true;` });
     });
     if (title.includes("不提交")) {
-      at(3, () => {
+      this.at(run, 3, () => {
         this.output(run, "做完了。（忘了调用 keel submit，也没写结果块）");
         this.finish(run, { ok: true, submitted: false });
       });
       return;
     }
-    at(3, () => {
+    this.at(run, 3, () => {
       this.artifact(run, { title: "测试结果", kind: "test", body: "12 passed, 0 failed" });
       const summary = run.answering ? `已按意见改好：${run.answering}` : `「${title}」做完了，测试通过。`;
       run.resultBlock = { submit: summary, artifacts: run.artifacts.map(({ title, kind }) => ({ title, kind })) };
@@ -334,45 +507,53 @@ export class MockKernel {
   }
 
   private submit(run: MockRun, summary: string, skipReview: boolean): void {
+    const itemId = run.itemId!;
     run.summary = summary;
     run.submitted = true;
-    const item = this.items.get(run.itemId)!;
+    const item = this.items.get(itemId)!;
     const at = now();
     const payload: Record<string, unknown> = { ...item.payload, lastSubmission: { by: run.agentId, summary, runId: run.runId, at } };
     if (skipReview) {
       payload.lastReview = { verdict: "approve", comment: "skipReview enabled", by: "auto", at };
-      this.update(run.itemId, { status: "resolved", owner: null, ownerState: "done", payload });
-      this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: true }, run.itemId);
+      this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload });
+      this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: true }, itemId);
       // Like P1: the auto-approval also releases the claim on the ledger (§13 item 8).
-      this.append(HUMAN, "owner.released", { previousOwner: run.agentId, nextState: "done" }, run.itemId);
-      this.append(HUMAN, "item.reviewed", { verdict: "approve", comment: "skipReview enabled", auto: true }, run.itemId);
-    } else {
-      this.update(run.itemId, { ownerState: "reviewing", payload });
-      this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: false }, run.itemId);
+      this.append(HUMAN, "owner.released", { previousOwner: run.agentId, nextState: "done" }, itemId);
+      this.append(HUMAN, "item.reviewed", { verdict: "approve", comment: "skipReview enabled", auto: true }, itemId);
+      this.finish(run, { ok: true, submitted: true });
+      // Like the kernel's handleSubmission: nothing to review, merge straight away.
+      this.mergeWorktree(this.items.get(itemId)!);
+      return;
     }
+    this.update(itemId, { ownerState: "reviewing", payload });
+    this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: false }, itemId);
     this.finish(run, { ok: true, submitted: true });
+    if (this.autonomyOf(item).review === "peer") this.requestPeerReview(itemId, run.agentId, summary);
   }
 
   private finish(run: MockRun, result: { ok: boolean; submitted?: boolean; blocked?: boolean; error?: string }): void {
     for (const t of run.timers) clearTimeout(t);
     run.timers = [];
     run.endedAt = now();
-    run.state = !result.ok ? "failed" : result.submitted || result.blocked ? "finished" : "unsubmitted";
+    // Review and offer runs are not asked to submit; ending is finishing.
+    run.state = !result.ok ? "failed" : result.submitted || result.blocked || run.purpose !== "task" ? "finished" : "unsubmitted";
     run.error = result.error;
     if (result.error) run.summary = result.error;
     // Like 8fdb835: the CLI's own count. Claude-style reports a cost and cache writes; Codex-style only tokens.
     const outputTokens = 120 * run.output.length;
-    run.usage = run.agentId === "claude-member"
-      ? { inputTokens: 12, cachedInputTokens: 48_000, cacheCreationTokens: 2_400, outputTokens, totalCostUsd: 0.0412 }
-      : { inputTokens: 52_000, cachedInputTokens: 40_000, outputTokens };
+    run.usage =
+      run.agentId === "claude-member"
+        ? { inputTokens: 12, cachedInputTokens: 48_000, cacheCreationTokens: 2_400, outputTokens, totalCostUsd: 0.0412 }
+        : { inputTokens: run.purpose === "task" ? 52_000 : 9_000, cachedInputTokens: 40_000, outputTokens };
     // Not submitted (or failed): the card simply stays claimed ("editing", §4.3); a blocked one keeps "waiting".
     this.append(
       run.agentId,
       "run.finished",
-      { runId: run.runId, itemId: run.itemId, ok: result.ok, state: run.state, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run), usage: run.usage },
+      { runId: run.runId, itemId: run.itemId, purpose: run.purpose, ok: result.ok, state: run.state, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run), usage: run.usage },
       run.itemId,
     );
     this.release(run.agentId, run.runId);
+    this.scheduleSwarm();
   }
 
   /** The member is free again: start whoever was waiting. */
@@ -394,7 +575,17 @@ export class MockKernel {
 
   private brief(triggerKind: SecretaryBriefing["triggerKind"], refItemId: string, headline: string, summary: string): void {
     const trigger = this.events.at(-1)!;
-    const briefing: SecretaryBriefing = { id: this.nextId("brief"), triggerEventSeq: trigger.seq, triggerKind, refItemId, headline, summary, suggestedActions: [], status: "open", createdAt: now() };
+    const briefing: SecretaryBriefing = {
+      id: this.nextId("brief"),
+      triggerEventSeq: trigger.seq,
+      triggerKind,
+      refItemId,
+      headline,
+      summary,
+      suggestedActions: triggerKind === "divergence.opened" ? ["adopt", "debate", "override_experiment"] : [],
+      status: "open",
+      createdAt: now(),
+    };
     this.briefings.push(briefing);
     this.append(SECRETARY, "briefing.created", { briefingId: briefing.id, headline }, refItemId);
   }
@@ -404,6 +595,7 @@ export class MockKernel {
       runId: run.runId,
       agentId: run.agentId,
       itemId: run.itemId,
+      purpose: run.purpose,
       state: run.state,
       startedAt: run.startedAt ?? run.queuedAt,
       finishedAt: run.endedAt,
@@ -413,6 +605,328 @@ export class MockKernel {
       submitted: run.submitted,
       usage: run.usage ?? null,
     };
+  }
+
+  /* ───────── M6b worktrees ───────── */
+
+  private ensureWorktree(item: BoardItem): void {
+    if (!this.worktreeConfig.enabled || !this.autonomyOf(item).useWorktree || this.worktrees.has(item.id)) return;
+    const wt = { branch: `keel/${item.id}`, path: `../Keel-worktrees/${item.id}`, baseBranch: this.worktreeConfig.targetBranch ?? "main" };
+    this.worktrees.set(item.id, wt);
+    this.append(SECRETARY, "worktree.created", { itemId: item.id, branch: wt.branch, path: wt.path, baseBranch: wt.baseBranch }, item.id);
+  }
+
+  /** Like `mergeWorktree`: a 「冲突」 card conflicts, blocks, and opens a divergence; anything else merges and is cleaned up. */
+  private mergeWorktree(item: BoardItem): { ok: boolean; conflict?: boolean; conflictFiles?: string[] } {
+    const wt = this.worktrees.get(item.id);
+    if (!wt) return { ok: true };
+    if (item.title.includes("冲突")) {
+      const conflictFiles = ["apps/web/src/styles.css", `apps/web/src/${item.id}.ts`];
+      const files = conflictFiles.join(", ");
+      this.append(SECRETARY, "worktree.conflict", { itemId: item.id, branch: wt.branch, targetBranch: wt.baseBranch, conflictFiles }, item.id);
+      this.update(item.id, { ownerState: "waiting" });
+      this.append(SECRETARY, "task.blocked", { title: item.title, reason: `合并分支 ${wt.branch} 到 ${wt.baseBranch} 发生冲突：${files}` }, item.id);
+      this.openDivergence(
+        SECRETARY,
+        `工作副本合并冲突：${item.title}`,
+        `分支 ${wt.branch} 合回 ${wt.baseBranch} 冲突，涉及文件：${files}。工作副本已保留在 ${wt.path}。`,
+        [
+          { id: "opt-manual", proposedBy: SECRETARY, label: "人工解决冲突后合回", rationale: `在 ${wt.path} 中手工解决冲突并合并分支 ${wt.branch}` },
+          { id: "opt-rework", proposedBy: SECRETARY, label: "让成员基于最新主分支重做", rationale: `保留当前改动参考，通知原成员基于 ${wt.baseBranch} 重新整合` },
+        ],
+        { refItemId: item.id, reason: "worktree_merge_conflict", conflictFiles, worktreePath: wt.path, branch: wt.branch },
+      );
+      return { ok: false, conflict: true, conflictFiles };
+    }
+    const filesChanged = [`apps/web/src/${item.id}.ts`, `apps/web/e2e/${item.id}.spec.ts`, "apps/web/src/styles.css"];
+    this.append(SECRETARY, "worktree.merged", { itemId: item.id, branch: wt.branch, targetBranch: wt.baseBranch, commitSha: hex(40), filesChanged }, item.id);
+    if (!this.worktreeConfig.keepOnDone) {
+      this.worktrees.delete(item.id);
+      this.append(SECRETARY, "worktree.removed", { itemId: item.id, branch: wt.branch, path: wt.path, reason: "merged" }, item.id);
+    }
+    return { ok: true };
+  }
+
+  private openDivergence(actor: string, topic: string, summary: string, options: Array<{ id: string; proposedBy: string; label: string; rationale: string }>, extra: Record<string, unknown>): BoardItem {
+    const refItemId = extra.refItemId as string;
+    const d = this.card({
+      zone: "divergences",
+      kind: "divergence",
+      title: topic,
+      summary,
+      author: actor,
+      payload: { topic, options, ...extra, links: { derivedFrom: [refItemId] } },
+      event: { kind: "divergence.opened", payload: { topic, summary, options } },
+    });
+    this.brief("divergence.opened", d.id, `分歧：${topic}`, summary);
+    return d;
+  }
+
+  /* ───────── M6a peer review ───────── */
+
+  private pickReviewer(authorId: string, preferred?: string): AgentDescriptor | null {
+    const members = this.members().filter((m) => m.id !== authorId);
+    if (members.length === 0) return null;
+    const explicit = preferred ? members.find((m) => m.id === preferred) : undefined;
+    if (explicit) return explicit;
+    const author = this.agents.find((a) => a.id === authorId);
+    const other = members.filter((m) => m.adapter !== author?.adapter);
+    return [...(other.length ? other : members)].sort((a, b) => this.busy(a.id) - this.busy(b.id))[0]!;
+  }
+
+  private requestPeerReview(itemId: string, authorId: string, summary: string): void {
+    const item = this.items.get(itemId)!;
+    if (this.budgetSnapshot().exhausted) {
+      const note = `预算已耗尽，无法发起交叉复核，请人工复核「${item.title}」。`;
+      this.append(SECRETARY, "highlight.flagged", { title: item.title, note }, itemId);
+      this.brief("highlight.flagged", itemId, `发现：${item.title}`, note);
+      return;
+    }
+    const reviewer = this.pickReviewer(authorId, this.autonomyOf(item).reviewer);
+    if (!reviewer) return;
+    const run = this.launch(itemId, reviewer.id, { purpose: "review" });
+    this.output(run, `复核 ${authorId} 的提交：${summary}`);
+    this.append(SECRETARY, "review.requested", { itemId, reviewerId: reviewer.id, authorId, runId: run.runId }, itemId);
+  }
+
+  private reviewScript(run: MockRun): void {
+    const itemId = run.itemId!;
+    this.at(run, 0.8, () => this.progress(run, "读提交摘要、产物和 diff"));
+    this.at(run, 2, () => {
+      const current = this.items.get(itemId)!;
+      if (current.ownerState !== "reviewing") {
+        this.output(run, "卡片已经不在待复核，什么也不做");
+        this.finish(run, { ok: true });
+        return;
+      }
+      const rejections = Number(current.payload.rejectionCount ?? 0);
+      let verdict: PeerReviewVerdict = "approve";
+      let comment = "看过了，改动和测试都对得上，可以合。";
+      if (current.title.includes("拿不准")) {
+        verdict = "escalate";
+        comment = "两种做法各有道理，我拿不准，请人来定。";
+      } else if (current.title.includes("互审升级") || (current.title.includes("互审打回") && rejections === 0)) {
+        verdict = "changes";
+        comment = rejections === 0 ? "空输入没有测试，补一条再交。" : "空输入的测试还是没覆盖到边界。";
+      }
+      this.output(run, `keel review ${verdict} "${comment}"`);
+      run.summary = verdict === "approve" ? "复核通过" : verdict === "changes" ? `打回：${comment}` : `升级：${comment}`;
+      this.peerVerdict(itemId, run.agentId, verdict, comment);
+      this.finish(run, { ok: true });
+    });
+  }
+
+  /** Like `submitPeerReview`: approve merges and resolves; changes sends back (or escalates at the limit); escalate opens a divergence. */
+  private peerVerdict(itemId: string, reviewerId: string, verdict: PeerReviewVerdict, comment: string): void {
+    const item = this.items.get(itemId)!;
+    const prev = Number(item.payload.rejectionCount ?? 0);
+    if (verdict === "escalate") {
+      this.escalate(item, reviewerId, comment, prev);
+      return;
+    }
+    if (verdict === "approve") {
+      if (this.mergeWorktree(item).conflict) return;
+      const previousOwner = item.owner;
+      this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload: { ...item.payload, lastReview: { verdict, comment, by: reviewerId, at: now() } } });
+      if (previousOwner) this.append(reviewerId, "owner.released", { previousOwner, nextState: "done" }, itemId);
+      this.append(reviewerId, "item.reviewed", { verdict, comment, previousOwner, by: reviewerId }, itemId);
+      return;
+    }
+    const next = prev + 1;
+    const atLimit = next >= this.autonomy.maxRejectionsBeforeEscalate;
+    this.amendPayload(itemId, reviewerId, { rejectionCount: next }, atLimit ? "peer-review:rejection-threshold" : "peer-review:changes");
+    if (atLimit) {
+      this.escalate(this.items.get(itemId)!, reviewerId, `已连续被打回 ${next} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类拍板。`, next);
+      return;
+    }
+    const current = this.items.get(itemId)!;
+    const previousOwner = current.owner;
+    this.update(itemId, { ownerState: "editing", payload: { ...current.payload, lastReview: { verdict, comment, by: reviewerId, at: now() } } });
+    this.append(reviewerId, "item.reviewed", { verdict, comment, previousOwner, by: reviewerId, rejectionCount: next }, itemId);
+    if (previousOwner && !this.budgetSnapshot().exhausted) this.launch(itemId, previousOwner, { answering: comment });
+  }
+
+  private escalate(item: BoardItem, reviewerId: string, reason: string, rejectionCount: number): void {
+    const authorId = item.owner ?? "member";
+    const lastSubmission = item.payload.lastSubmission as { summary?: string } | undefined;
+    this.openDivergence(
+      reviewerId,
+      `复核升级：${item.title}`,
+      reason,
+      [
+        { id: "opt-accept", proposedBy: authorId, label: `采纳 ${authorId} 当前提交`, rationale: lastSubmission?.summary ?? "按原提交方案通过" },
+        { id: "opt-revise", proposedBy: reviewerId, label: `按 ${reviewerId} 复核意见修改`, rationale: reason },
+      ],
+      { refItemId: item.id, reason: "peer_review_escalated", rejectionCount, reviewerId },
+    );
+  }
+
+  /* ───────── M6a swarm (self-claim) ───────── */
+
+  private claimable(): BoardItem[] {
+    return [...this.items.values()].filter(
+      (i) => i.zone === "tasks" && i.status === "active" && !i.owner && i.payload.needsApproval !== true && this.isLeaf(i) && !this.liveRunOf(i.id) && this.autonomyOf(i).selfClaim,
+    );
+  }
+
+  private scheduleSwarm(): void {
+    if (!this.autonomy.enabled || this.swarmTimer) return;
+    this.swarmTimer = setTimeout(() => {
+      this.swarmTimer = null;
+      this.triggerSwarm();
+    }, Math.max(50, this.tick / 2));
+  }
+
+  /** Like `triggerSwarmOffers`: each idle member is offered the claimable cards; what it does is up to it. */
+  private triggerSwarm(): void {
+    if (!this.autonomy.enabled || this.budgetSnapshot().exhausted) return;
+    const cards = this.claimable();
+    if (cards.length === 0) return;
+    const itemIds = cards.map((c) => c.id);
+    const key = [...itemIds].sort().join(",");
+    const idle = this.members().filter((m) => this.busy(m.id) === 0);
+    idle.forEach((member, index) => {
+      const prev = this.lastOffer.get(member.id);
+      const since = prev ? Date.now() - prev.at : Infinity;
+      if (since < this.autonomy.swarmCooldownMs || (prev?.key === key && since < this.autonomy.swarmReofferMs)) return;
+      // What this member will go for: a card that matches what it is good at, else spread over the offer.
+      const want = cards.find((c) => member.capabilities.some((cap) => c.title.includes(cap) || c.summary.includes(cap)))?.id ?? itemIds[index % itemIds.length] ?? null;
+      let run: MockRun;
+      try {
+        run = this.launch(null, member.id, { purpose: "swarm_offer", offer: { itemIds, want } });
+      } catch {
+        return; // the budget ran out mid-loop
+      }
+      this.lastOffer.set(member.id, { at: Date.now(), key });
+      this.append(SECRETARY, "swarm.offered", { agentId: member.id, runId: run.runId, itemIds }, null);
+    });
+  }
+
+  private offerScript(run: MockRun): void {
+    const order = Math.max(0, this.members().findIndex((m) => m.id === run.agentId));
+    this.at(run, 0.6, () => this.progress(run, `看了看黑板上 ${run.offer?.itemIds.length ?? 0} 张可自领的卡`));
+    this.at(run, 1.4 + order * 0.35, () => {
+      const want = run.offer?.want ? this.items.get(run.offer.want) : undefined;
+      if (!want || want.status !== "active") {
+        this.output(run, "没有合适的，这次不领。");
+        run.summary = "决定不领";
+        this.finish(run, { ok: true });
+        return;
+      }
+      const agent = this.agents.find((a) => a.id === run.agentId)!;
+      const cap = agent.capabilities.find((c) => want.title.includes(c) || want.summary.includes(c));
+      const reason = cap ? `${cap}是我擅长的，这张最合适` : "我现在空着，这张没人做";
+      this.output(run, `keel claim ${want.id} "${reason}"`);
+      try {
+        this.selfClaim(want.id, run.agentId, reason);
+        run.summary = `领了「${want.title}」`;
+      } catch (err) {
+        this.output(run, `没领到：${err instanceof Error ? err.message : String(err)}`);
+        run.summary = `想领「${want.title}」，晚了一步`;
+      }
+      this.finish(run, { ok: true });
+    });
+  }
+
+  /** Like `claimItemForAgent` with `self`: a taken card is a contest (and a 409); a won one starts at once. */
+  private selfClaim(itemId: string, agentId: string, reason?: string): { item: BoardItem; runId?: string } {
+    const item = this.mustItem(itemId);
+    if (item.owner && item.owner !== agentId) {
+      this.append(agentId, "claim.contested", { itemId, currentOwner: item.owner, reason: reason ?? null }, itemId);
+      throw new HttpError(409, `Slice ${itemId} is already owned by ${item.owner} (${item.ownerState}).`, "SLICE_ALREADY_OWNED");
+    }
+    if (!this.isLeaf(item) || item.status !== "active") throw new HttpError(409, "只有进行中的叶子卡能领");
+    this.update(itemId, { owner: agentId, ownerState: "editing" });
+    this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", self: true, ...(reason ? { reason } : {}) }, itemId);
+    const skipReview = this.autonomyOf(item).review === "none";
+    this.settings.set(itemId, { skipReview, timeoutMs: typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : DEFAULT_TIMEOUT_MS });
+    try {
+      const run = this.launch(itemId, agentId);
+      return { item: this.items.get(itemId)!, runId: run.runId };
+    } catch {
+      return { item: this.items.get(itemId)! };
+    }
+  }
+
+  /* ───────── M6a recommend ───────── */
+
+  private scoreByRules(item: BoardItem): RecommendCandidate[] {
+    const text = `${item.title} ${item.summary}`;
+    return this.members()
+      .map((agent) => {
+        let score = 0.5;
+        const reasons: string[] = [];
+        const matched = agent.capabilities.filter((cap) => text.includes(cap));
+        if (matched.length) {
+          score += Math.min(0.25, matched.length * 0.12);
+          reasons.push(`匹配能力 ${matched.join("/")}`);
+        }
+        const busy = this.busy(agent.id);
+        if (busy === 0) {
+          score += 0.2;
+          reasons.push("当前空闲");
+        } else {
+          score -= Math.min(0.25, busy * 0.1);
+          reasons.push(`队列 ${busy}`);
+        }
+        const done = [...this.runs.values()].filter((r) => r.agentId === agent.id && r.purpose === "task" && r.state === "finished").length;
+        if (done) {
+          score += Math.min(0.1, done * 0.02);
+          reasons.push(`近期完成 ${done} 次`);
+        }
+        return { agentId: agent.id, score: Number(Math.max(0.05, Math.min(0.99, score)).toFixed(2)), reason: reasons.join("，") || "规则默认排序" };
+      })
+      .sort((a, b) => b.score - a.score);
+  }
+
+  /** The brain's opinion, made up but stable: tests go to Codex, docs to DeepSeek, the rest to Claude. */
+  private scoreByBrain(item: BoardItem): RecommendCandidate[] {
+    const text = `${item.title} ${item.summary}`;
+    const lead = /测试|test/i.test(text) ? "codex-member" : /文档|README|说明/.test(text) ? "dsh-member" : "claude-member";
+    const why: Record<string, string> = {
+      "claude-member": "擅长前端和改界面，最近两次都一次过复核",
+      "codex-member": "写测试最稳，跑得快，返工少",
+      "dsh-member": "写文档和整理清楚，便宜，当前空闲",
+    };
+    return this.members()
+      .map((m) => ({ agentId: m.id, score: m.id === lead ? 0.86 : this.busy(m.id) ? 0.41 : 0.62, reason: why[m.id] ?? "可以接" }))
+      .sort((a, b) => b.score - a.score);
+  }
+
+  private async recommend(itemId: string, mode: string | null): Promise<RecommendResult> {
+    const item = this.mustItem(itemId);
+    const brainId = this.autonomy.secretaryBrainAgentId;
+    let result: RecommendResult = { itemId, source: "rule", brainAgentId: brainId, candidates: this.scoreByRules(item) };
+    if (mode !== "rule" && brainId) {
+      // b69b87d: the brain call is a `recommend` run on the card (no ledger events, outside the queue and the budget).
+      const run: MockRun = {
+        runId: this.nextId("run"), agentId: brainId, itemId, purpose: "recommend", state: "running", queuedAt: now(), startedAt: now(), endedAt: null,
+        output: [], progress: [], artifacts: [], artifactIds: [], resultBlock: null, summary: "", submitted: false, timers: [],
+      };
+      this.runs.set(run.runId, run);
+      // A local model is slow; `&brain=slow` makes it slow enough to watch the loading state.
+      await sleep(this.brain === "slow" ? 25_000 : Math.max(500, this.tick * 2));
+      run.endedAt = now();
+      if (this.brain === "fail") {
+        result = { ...result, candidates: this.scoreByRules(item), fallbackReason: `Secretary brain timed out after ${this.autonomy.secretaryBrainTimeoutMs}ms` };
+        run.state = "failed";
+        run.error = result.fallbackReason;
+        run.summary = result.fallbackReason!;
+      } else {
+        result = { itemId, source: "llm", brainAgentId: brainId, candidates: this.scoreByBrain(item) };
+        run.state = "finished";
+        run.output.push(JSON.stringify({ candidates: result.candidates }, null, 2));
+        run.summary = `推荐 ${result.candidates.map((c) => c.agentId).join(" > ")}`;
+        run.usage = { inputTokens: 1_800, outputTokens: 160 };
+      }
+    }
+    this.append(
+      SECRETARY,
+      "secretary.recommended",
+      { itemId, source: result.source, brainAgentId: result.brainAgentId, ...(result.fallbackReason ? { fallbackReason: result.fallbackReason } : {}), candidates: result.candidates },
+      itemId,
+    );
+    return result;
   }
 
   /* ───────── routes ───────── */
@@ -434,11 +948,17 @@ export class MockKernel {
     if (item.payload.needsApproval === true) throw new HttpError(409, "这张子卡还没经你确认，不能派");
     if (item.ownerState === "reviewing") throw new HttpError(409, "这张卡在等你复核");
     if (this.liveRunOf(itemId)) throw new HttpError(409, "这张卡已经在运行或排队");
+    // The kernel checks the budget only when it enqueues (after claiming); the mock refuses up front.
+    this.assertBudget();
     const timeoutMs = typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? body.timeoutMs : typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : DEFAULT_TIMEOUT_MS;
-    const skipReview = body.skipReview === true;
+    // Like the kernel's assignItem: an explicit skipReview wins, then the card's own review setting, then the old flag.
+    const cardReview = (item.payload.autonomy as ItemAutonomy | undefined)?.review;
+    const skipReview = typeof body.skipReview === "boolean" ? body.skipReview : cardReview ? cardReview === "none" : item.payload.skipReview === true;
     this.settings.set(itemId, { skipReview, timeoutMs });
     // Like P1: skipReview and the per-card timeout are kept on the card (§13 item 7), so the form can show them again.
-    this.update(itemId, { payload: { ...item.payload, skipReview, ...(typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? { timeoutMs } : {}) } });
+    this.update(itemId, {
+      payload: { ...item.payload, ...(typeof body.skipReview === "boolean" ? { skipReview } : {}), ...(typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? { timeoutMs } : {}) },
+    });
     if (item.owner !== agentId) {
       this.update(itemId, { owner: agentId, ownerState: "editing" });
       this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", assignedBy: HUMAN }, itemId);
@@ -460,11 +980,11 @@ export class MockKernel {
     run.endedAt = now();
     run.summary = "被你取消";
     this.queues.set(run.agentId, (this.queues.get(run.agentId) ?? []).filter((id) => id !== runId));
-    const item = this.items.get(run.itemId);
-    if (item?.status === "active") this.update(run.itemId, { ownerState: "editing" });
+    const item = run.itemId ? this.items.get(run.itemId) : undefined;
+    if (item?.status === "active" && run.purpose === "task") this.update(item.id, { ownerState: "editing" });
     this.append(HUMAN, "run.cancelled", { runId, itemId: run.itemId, agentId: run.agentId }, run.itemId);
     if (wasRunning) this.release(run.agentId, runId);
-    return { status: 200, body: { run: this.summaryOf(run), item: this.items.get(run.itemId) } };
+    return { status: 200, body: { run: this.summaryOf(run), item: item ? this.items.get(item.id) : null } };
   }
 
   private review(itemId: string, body: Record<string, unknown>) {
@@ -478,17 +998,22 @@ export class MockKernel {
     const previousOwner = item.owner;
     const lastReview = { verdict, comment, by: HUMAN, at: now() };
     if (verdict === "approve") {
+      // Like the kernel route: merge first; a conflict leaves the card blocked and answers 409.
+      const merge = this.mergeWorktree(item);
+      if (merge.conflict) {
+        throw new HttpError(409, `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`, "WORKTREE_CONFLICT", { conflictFiles: merge.conflictFiles ?? [], item: this.items.get(itemId) });
+      }
       this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload: { ...item.payload, lastReview } });
       if (previousOwner) this.append(HUMAN, "owner.released", { previousOwner, nextState: "done" }, itemId);
-      const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
+      const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner, by: HUMAN }, itemId);
       return { status: 200, body: { item: this.items.get(itemId), event } };
     }
     const agentId = previousOwner;
     if (!agentId) throw new HttpError(409, `Slice ${itemId} has no owner to request changes from.`, "ITEM_NO_OWNER");
     if (!comment) throw new HttpError(400, "打回要附上意见");
     this.update(itemId, { ownerState: "editing", payload: { ...item.payload, lastReview } });
-    const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
-    const run = this.launch(itemId, agentId, comment);
+    const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner, by: HUMAN }, itemId);
+    const run = this.launch(itemId, agentId, { answering: comment });
     // Patch the new runId onto the event, like the kernel's response does.
     event.payload.runId = run.runId;
     return { status: 200, body: { item: this.items.get(itemId), event, runId: run.runId } };
@@ -499,6 +1024,7 @@ export class MockKernel {
     if (item.payload.needsApproval !== true) throw new HttpError(409, "这张卡不需要确认");
     this.update(itemId, { payload: { ...item.payload, needsApproval: false } });
     this.append(HUMAN, "item.amended", { reason: "approve-subtask", changes: { needsApproval: false } }, itemId);
+    this.scheduleSwarm();
     return { status: 200, body: { item: this.items.get(itemId) } };
   }
 
@@ -516,8 +1042,9 @@ export class MockKernel {
     if (raw !== undefined || Object.keys(payload).length) patch.payload = { ...item.payload, ...payload };
     if (node === null) delete patch.payload?.keel;
     this.update(itemId, patch);
-    this.append(HUMAN, "item.amended", { reason: "patch", changes: { title: patch.title, summary: patch.summary } }, itemId);
+    this.append(HUMAN, "item.amended", { reason: "patch", changes: { title: patch.title, summary: patch.summary, ...(payload.autonomy !== undefined ? { autonomy: payload.autonomy } : {}) } }, itemId);
     if (node !== undefined) this.recordNode(itemId, node);
+    this.scheduleSwarm();
     return { status: 200, body: { item: this.items.get(itemId) } };
   }
 
@@ -531,14 +1058,60 @@ export class MockKernel {
     return { status: 200, body: { node } };
   }
 
-  private route(method: string, url: URL, body: Record<string, unknown>): { status: number; body: unknown } {
+  private claim(itemId: string, body: Record<string, unknown>) {
+    const agentId = String(body.agentId ?? "");
+    if (!this.members().some((a) => a.id === agentId)) throw new HttpError(400, `Agent not registered: ${agentId}`, "AGENT_NOT_FOUND");
+    const reason = typeof body.reason === "string" ? body.reason : undefined;
+    if (body.self === true) return { status: 200, body: this.selfClaim(itemId, agentId, reason) };
+    const item = this.mustItem(itemId);
+    if (item.owner && item.owner !== agentId) throw new HttpError(409, `Slice ${itemId} is already owned by ${item.owner}`, "SLICE_ALREADY_OWNED");
+    this.update(itemId, { owner: agentId, ownerState: "editing" });
+    this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", ...(reason ? { reason } : {}) }, itemId);
+    return { status: 200, body: { item: this.items.get(itemId) } };
+  }
+
+  private release_(itemId: string, body: Record<string, unknown>) {
+    const item = this.mustItem(itemId);
+    const nextState = (typeof body.nextState === "string" ? body.nextState : "done") as BoardItem["ownerState"];
+    this.update(itemId, { owner: null, ownerState: nextState });
+    this.append(String(body.actor ?? HUMAN), "owner.released", { previousOwner: item.owner, nextState }, itemId);
+    this.scheduleSwarm();
+    return { status: 200, body: { item: this.items.get(itemId) } };
+  }
+
+  private patchAutonomy(body: Record<string, unknown>) {
+    const raw = (body.autonomy && typeof body.autonomy === "object" && !Array.isArray(body.autonomy) ? body.autonomy : body) as Record<string, unknown>;
+    const { worktree: _ignored, ...patch } = raw;
+    this.autonomy = { ...this.autonomy, ...(patch as Partial<AutonomyConfig>) };
+    if (body.worktree && typeof body.worktree === "object") this.worktreeConfig = { ...this.worktreeConfig, ...(body.worktree as Partial<WorktreeConfig>) };
+    this.scheduleSwarm();
+    return { status: 200, body: { autonomy: { ...this.autonomy }, worktree: { ...this.worktreeConfig } } };
+  }
+
+  private patchBudget(body: Record<string, unknown>) {
+    const { reset, ...limits } = body as Partial<BudgetLimits> & { reset?: boolean };
+    this.budgetLimits = { ...this.budgetLimits, ...limits };
+    if (reset) this.budgetStartedAt = Date.now();
+    const snap = this.budgetSnapshot();
+    if (!snap.exhausted) {
+      this.budgetNotified = false;
+      this.scheduleSwarm();
+    }
+    return { status: 200, body: snap };
+  }
+
+  private async route(method: string, url: URL, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
     const path = url.pathname;
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
 
     // `&legacy=1`: answer like a kernel from before the core loop (no `code` yet), to check the web degrades.
-    if (this.legacy && (path.startsWith("/api/runs") || /^\/api\/items\//.test(path))) {
+    if (this.legacy && (path.startsWith("/api/runs") || /^\/api\/items\//.test(path) || path.startsWith("/api/config") || path.startsWith("/api/budget"))) {
       return { status: 404, body: { error: `Not found: ${method} ${path}` } };
+    }
+    // `&m6=0`: a P1-era kernel, which has the loop but not the M6a routes.
+    if (this.noM6 && (path.startsWith("/api/config/autonomy") || path === "/api/budget" || /\/(recommend|claim|release)$/.test(path))) {
+      return { status: 404, body: { error: `Not found: ${method} ${path}`, code: "ROUTE_NOT_FOUND" } };
     }
 
     if (method === "GET" && path === "/api/agents") {
@@ -557,6 +1130,16 @@ export class MockKernel {
       const limit = Math.min(Number(q.get("limit") ?? 100), 500);
       return { status: 200, body: { events: this.events.filter((e) => e.seq > after).slice(0, limit) } };
     }
+
+    /* M6a / M6b */
+    if (method === "GET" && path === "/api/config/autonomy") return { status: 200, body: { autonomy: { ...this.autonomy }, worktree: { ...this.worktreeConfig } } };
+    if (method === "PATCH" && path === "/api/config/autonomy") return this.patchAutonomy(body);
+    if (method === "GET" && path === "/api/budget") return { status: 200, body: this.budgetSnapshot() };
+    if (method === "PATCH" && path === "/api/budget") return this.patchBudget(body);
+    if ((m = path.match(/^\/api\/items\/([^/]+)\/recommend$/)) && method === "GET") return { status: 200, body: await this.recommend(decodeURIComponent(m[1]!), q.get("mode")) };
+    if ((m = path.match(/^\/api\/items\/([^/]+)\/claim$/)) && method === "POST") return this.claim(decodeURIComponent(m[1]!), body);
+    if ((m = path.match(/^\/api\/items\/([^/]+)\/release$/)) && method === "POST") return this.release_(decodeURIComponent(m[1]!), body);
+
     if ((method === "PUT" || method === "DELETE") && (m = path.match(/^\/api\/items\/([^/]+)\/keel$/))) {
       return this.replaceNode(decodeURIComponent(m[1]!), method === "PUT" ? body : null);
     }
@@ -568,6 +1151,7 @@ export class MockKernel {
         kind: String(body.kind ?? "task"),
         payload: (body.payload as Record<string, unknown>) ?? {},
       });
+      this.scheduleSwarm();
       return { status: 201, body: { item } };
     }
     if ((m = path.match(/^\/api\/items\/([^/]+)$/)) && method === "PATCH") return this.patch(decodeURIComponent(m[1]!), body);
@@ -621,12 +1205,12 @@ export class MockKernel {
       }
     }
     // A breath of latency, so loading states are real.
-    await new Promise((resolve) => setTimeout(resolve, 40));
+    await sleep(40);
     try {
-      const { status, body: out } = this.route(method, url, body);
+      const { status, body: out } = await this.route(method, url, body);
       return json(status, out);
     } catch (err) {
-      if (err instanceof HttpError) return json(err.status, err.code ? { error: err.message, code: err.code } : { error: err.message });
+      if (err instanceof HttpError) return json(err.status, { error: err.message, ...(err.code ? { code: err.code } : {}), ...err.extra });
       return json(400, { error: err instanceof Error ? err.message : String(err) });
     }
   }
