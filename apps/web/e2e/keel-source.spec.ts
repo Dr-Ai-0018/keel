@@ -1,0 +1,142 @@
+import { expect, test } from "@playwright/test";
+import type { BoardItem } from "@keel/shared";
+import { deriveFromBoard } from "../src/keel/source";
+import type { KeelNode } from "../src/keel/model";
+
+/** Pure unit tests for the board → keel adapter; they never open a page. */
+
+let clock = 0;
+function card(id: string, extra: Partial<BoardItem> & { keel?: unknown } = {}): BoardItem {
+  clock += 1;
+  const { keel, ...rest } = extra;
+  return {
+    id,
+    zone: "tasks",
+    kind: "task",
+    title: id,
+    summary: "",
+    author: "human-owner",
+    owner: null,
+    ownerState: "idle",
+    status: "active",
+    filePath: null,
+    supersededBy: null,
+    payload: keel === undefined ? {} : { keel },
+    createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, clock)).toISOString(),
+    updatedAt: new Date(Date.UTC(2026, 0, 1, 0, 0, clock)).toISOString(),
+    ...rest,
+  };
+}
+
+const board = (...items: BoardItem[]) => new Map(items.map((item) => [item.id, item]));
+const ids = (nodes: KeelNode[]) => nodes.map((n) => n.id);
+const rib = (root: KeelNode, id: string) => root.children.find((n) => n.id === id)!;
+const current = (root: KeelNode) => rib(root, "keel:current");
+
+test("a proper tree becomes milestones, tasks, steps and a side keel", () => {
+  const { root } = deriveFromBoard(
+    board(
+      card("m2", { keel: { kind: "milestone", order: 2, tag: "M2" } }),
+      card("m1", { keel: { kind: "milestone", order: 1, tag: "M1" } }),
+      card("t1", { keel: { parent: "m1" }, ownerState: "done", status: "resolved" }),
+      card("t2", { keel: { parent: "m2", order: 2 }, owner: "codex-member", ownerState: "editing" }),
+      card("t3", { keel: { parent: "m2", order: 1 } }),
+      card("s1", { keel: { parent: "t2", order: 1 }, ownerState: "done" }),
+      card("s2", { keel: { parent: "t2", order: 2 }, owner: "codex-member", ownerState: "editing" }),
+      card("side", { keel: { parent: "m2", lane: "side" } }),
+    ),
+    { "codex-member": { runId: "r", sliceId: "s2", startedAt: "" } },
+  );
+  expect(ids(root.children)).toEqual(["m1", "m2"]);
+  const [m1, m2] = root.children as [KeelNode, KeelNode];
+  expect(m1.tag).toBe("M1");
+  expect(m1.state).toBe("done");
+  expect(ids(m2.children)).toEqual(["t3", "t2"]);
+  const t2 = m2.children[1]!;
+  expect(t2.kind).toBe("task");
+  expect(t2.children.map((s) => [s.id, s.kind, s.state])).toEqual([
+    ["s1", "step", "done"],
+    ["s2", "step", "running"],
+  ]);
+  expect(t2.state).toBe("running");
+  expect(m2.branches.map((b) => [b.id, b.lane])).toEqual([["side", "side"]]);
+});
+
+test("cards without a keel hint hang under 当前任务", () => {
+  const { root } = deriveFromBoard(board(card("m1", { keel: { kind: "milestone" } }), card("loose"), card("t", { keel: { parent: "m1" } })), {});
+  expect(ids(root.children)).toEqual(["m1", "keel:current"]);
+  expect(ids(current(root).children)).toEqual(["loose"]);
+});
+
+test("a parent that does not exist falls back to 当前任务, even for a milestone", () => {
+  const { root } = deriveFromBoard(
+    board(card("m1", { keel: { kind: "milestone" } }), card("orphan", { keel: { parent: "item_gone" } }), card("lost", { keel: { kind: "milestone", parent: "item_gone" } })),
+    {},
+  );
+  expect(ids(root.children)).toEqual(["m1", "keel:current"]);
+  expect(ids(current(root).children)).toEqual(["orphan", "lost"]);
+});
+
+test("a parent cycle is broken: its members land on 当前任务 and their own children follow", () => {
+  const { root } = deriveFromBoard(
+    board(
+      card("a", { keel: { parent: "b" } }),
+      card("b", { keel: { parent: "a" } }),
+      card("self", { keel: { parent: "self" } }),
+      card("leaf", { keel: { parent: "a" } }),
+    ),
+    {},
+  );
+  expect(ids(root.children)).toEqual(["keel:current"]);
+  expect(ids(current(root).children)).toEqual(["a", "b", "self"]);
+  expect(ids(current(root).children[0]!.children)).toEqual(["leaf"]);
+});
+
+test("a malformed hint (misspelt lane, bad order, non-object) is ignored and the card lands on 当前任务", () => {
+  const { root } = deriveFromBoard(
+    board(
+      card("m1", { keel: { kind: "milestone" } }),
+      card("typo", { keel: { parent: "m1", lane: "sidee" } }),
+      card("badorder", { keel: { parent: "m1", order: "3" } }),
+      card("weird", { keel: "M5" }),
+      card("ok", { keel: { parent: "m1" } }),
+    ),
+    {},
+  );
+  expect(ids(rib(root, "m1").children)).toEqual(["ok"]);
+  expect(ids(current(root).children)).toEqual(["typo", "badorder", "weird"]);
+  expect(current(root).branches).toEqual([]);
+});
+
+test("an experiment from a divergence grows where the divergence was raised", () => {
+  const divergence = (id: string, experimentTaskId: string, payload: Record<string, unknown> = {}) =>
+    card(id, {
+      zone: "divergences",
+      kind: "divergence",
+      status: "resolved",
+      payload: { topic: id, options: [], resolution: { action: "override_experiment", decidedBy: "human-owner", note: "", decidedAt: "", experimentTaskId }, ...payload },
+    });
+  const { root } = deriveFromBoard(
+    board(
+      card("m1", { keel: { kind: "milestone" } }),
+      card("slice", { keel: { parent: "m1" } }),
+      card("other", { keel: { parent: "m1" } }),
+      divergence("d-keel", "x-keel", { keel: { parent: "slice" } }),
+      divergence("d-link", "x-link", { links: { derivedFrom: ["intent", "other"] } }),
+      divergence("d-none", "x-none"),
+      divergence("d-own", "x-own", { keel: { parent: "slice" } }),
+      card("x-keel", { kind: "sovereign_experiment", payload: { links: { derivedFrom: ["d-keel"] } } }),
+      card("x-link", { kind: "sovereign_experiment" }),
+      card("x-none", { kind: "sovereign_experiment" }),
+      card("x-own", { kind: "sovereign_experiment", keel: { parent: "other" } }),
+    ),
+    {},
+  );
+  const m1 = rib(root, "m1");
+  const slice = m1.children.find((n) => n.id === "slice")!;
+  const other = m1.children.find((n) => n.id === "other")!;
+  expect(slice.branches.map((b) => [b.id, b.lane])).toEqual([["x-keel", "experiment"]]);
+  expect(ids(other.branches)).toEqual(["x-link", "x-own"]);
+  expect(current(root).branches.map((b) => [b.id, b.lane])).toEqual([["x-none", "experiment"]]);
+  expect(slice.branches[0]!.caption).toContain("d-keel");
+});

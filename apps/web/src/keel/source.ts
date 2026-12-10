@@ -1,31 +1,15 @@
-import type { BoardItem, DivergencePayload, LedgerEvent, OwnerState } from "@keel/shared";
+import { readItemLinks, readKeelPayload, type BoardItem, type DivergencePayload, type KeelPayload, type LedgerEvent, type OwnerState } from "@keel/shared";
 import type { AgentRun } from "../store/society";
 import { rollUp, type KeelLane, type KeelNode, type KeelState, type KeelTree } from "./model";
 
 /**
- * Reading convention (frontend proposal, not yet a kernel contract):
- *   payload.keel = { kind?: "milestone", parent?: itemId, order?: number, lane?: "side" | "experiment", tag?: string }
+ * Reads the `payload.keel` convention from `@keel/shared`.
  * Cards without it hang under one "current" milestone, so today's board still draws honestly.
+ * A card whose hint is malformed is treated as if it had none: it lands on "current" too.
  */
-interface KeelHints {
-  kind?: "milestone";
-  parent?: string;
-  order?: number;
-  lane?: "side" | "experiment";
-  tag?: string;
-}
-
-function hints(item: BoardItem): KeelHints {
-  const raw = item.payload.keel;
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const r = raw as Record<string, unknown>;
-  return {
-    kind: r.kind === "milestone" ? "milestone" : undefined,
-    parent: typeof r.parent === "string" ? r.parent : undefined,
-    order: typeof r.order === "number" ? r.order : undefined,
-    lane: r.lane === "side" || r.lane === "experiment" ? r.lane : undefined,
-    tag: typeof r.tag === "string" ? r.tag : undefined,
-  };
+function hints(item: BoardItem): KeelPayload {
+  const read = readKeelPayload(item);
+  return read.invalid.length > 0 ? {} : read.keel;
 }
 
 function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState {
@@ -36,6 +20,32 @@ function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState 
 }
 
 const CURRENT_ID = "keel:current";
+
+/**
+ * Keep only parent links that point at a card on the keel and do not loop back.
+ * Every card in a cycle loses its link (and so lands on "current"); cards hanging off
+ * a cycle keep theirs and follow it there.
+ */
+function resolveParents(wanted: Map<string, string | undefined>, nodes: Map<string, KeelNode>): Map<string, string> {
+  const parentOf = new Map<string, string>();
+  for (const [id, parentId] of wanted) if (parentId && nodes.has(parentId)) parentOf.set(id, parentId);
+  const settled = new Set<string>();
+  for (const start of parentOf.keys()) {
+    const path: string[] = [];
+    let at: string | undefined = start;
+    while (at && !settled.has(at)) {
+      const seen = path.indexOf(at);
+      if (seen !== -1) {
+        for (const id of path.slice(seen)) parentOf.delete(id);
+        break;
+      }
+      path.push(at);
+      at = parentOf.get(at);
+    }
+    for (const id of path) settled.add(id);
+  }
+  return parentOf;
+}
 
 export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<string, AgentRun>): KeelTree {
   const all = [...items.values()];
@@ -78,15 +88,29 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
     order.set(item.id, h.order ?? Date.parse(item.createdAt));
   }
 
+  // Where each card wants to hang. An experiment without its own parent grows where its
+  // divergence was raised: the divergence's keel parent, else the first card it derives from.
+  const wanted = new Map<string, string | undefined>();
+  for (const item of cards) {
+    let parentId = hints(item).parent;
+    const divergence = experimentOf.get(item.id);
+    if (!parentId && divergence) {
+      parentId = hints(divergence).parent ?? readItemLinks(divergence).derivedFrom?.find((id) => nodes.has(id) && id !== item.id);
+    }
+    wanted.set(item.id, parentId);
+  }
+  const parentOf = resolveParents(wanted, nodes);
+
   const current: KeelNode = { id: CURRENT_ID, kind: "milestone", title: "当前任务", state: "todo", lane: "main", children: [], branches: [] };
   const milestones: KeelNode[] = [];
   const byOrder = (a: KeelNode, b: KeelNode) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
 
   for (const item of cards.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))) {
     const node = nodes.get(item.id)!;
-    const parentId = hints(item).parent;
+    const parentId = parentOf.get(item.id);
     const parent = parentId ? nodes.get(parentId) : undefined;
-    if (node.kind === "milestone" && !parent) {
+    // A milestone that asked for no parent is a rib; one whose parent is broken falls back to "current".
+    if (node.kind === "milestone" && !parent && !wanted.get(item.id)) {
       milestones.push(node);
       continue;
     }

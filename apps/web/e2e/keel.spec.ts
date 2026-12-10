@@ -29,6 +29,8 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "龙骨视图冒烟", author: "human-owner" } });
   expect(res.ok()).toBe(true);
 
+  // A card without payload.keel lands on the "当前任务" rib, folded behind the demo's current milestone.
+  await page.getByRole("button", { name: /^当前任务，.*展开这一段$/ }).click();
   const vertebra = page.getByRole("button", { name: `${title}：待认领` });
   await expect(vertebra).toBeVisible({ timeout: 5_000 });
 
