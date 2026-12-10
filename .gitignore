@@ -50,3 +50,6 @@ data/
 # Playwright
 test-results/
 playwright-report/
+
+# 成员演练产物（内核默认工作目录）
+workspace/
