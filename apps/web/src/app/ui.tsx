@@ -11,6 +11,8 @@ export interface UiActions {
   openAgent(agentId: string, opts?: { returnFocus?: HTMLElement | null }): void;
   /** Fly to a divergence and dock the decision theater under it. */
   openTheater(divergenceId: string, opts?: { returnFocus?: HTMLElement | null }): void;
+  /** Open the "new card" sheet. */
+  openCreate(opts?: { returnFocus?: HTMLElement | null; parent?: string }): void;
   /** Move the camera to an item without opening anything. */
   focusItem(itemId: string): void;
   /** The secretary dock element, used as the far end of attention pulses. */

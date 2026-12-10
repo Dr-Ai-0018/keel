@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, RotateCcw } from "lucide-react";
+import { GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, Plus, RotateCcw } from "lucide-react";
+import { LOOP_MOCK } from "../lib/transport";
 import { useSociety, type ConnectionState } from "../store/society";
 import type { CanvasApi } from "../canvas/SocietyCanvas";
 import { useUi } from "./ui";
@@ -35,10 +36,19 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
       </div>
 
       <div className="ml-auto flex items-center gap-1">
+        {LOOP_MOCK && (
+          <span className="mr-1 rounded-full bg-attention-soft px-2 text-[11.5px] leading-[20px] font-medium text-attention" title="网页内的模拟内核，数据刷新即丢；去掉地址里的 ?loop=mock 回到真实内核">
+            模拟内核
+          </span>
+        )}
         <span className="mr-2 flex items-center gap-1.5 text-[12px] text-ink-2" role="status" aria-live="polite">
           <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
           {status.text}
         </span>
+        <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
+          <Plus size={15} strokeWidth={2} aria-hidden="true" />
+          建卡
+        </button>
         {ui.view === "canvas" && (
           <>
             <button type="button" className="icon-btn" aria-label="回到全景" title="回到全景" onClick={() => canvas.current?.overview()}>

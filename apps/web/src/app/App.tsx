@@ -6,6 +6,7 @@ import { SecretaryDock } from "../secretary/SecretaryDock";
 import { DecisionTheater } from "../sovereign/DecisionTheater";
 import { AgentPanel } from "../agents/AgentPanel";
 import { ItemDrawer } from "../items/ItemDrawer";
+import { CreateItemSheet } from "../loop/CreateItemSheet";
 import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
 import { KeelView } from "../keel/KeelView";
@@ -18,6 +19,7 @@ type Overlay =
   | { kind: "item"; id: string; returnFocus: HTMLElement | null }
   | { kind: "agent"; id: string; returnFocus: HTMLElement | null }
   | { kind: "theater"; id: string; returnFocus: HTMLElement | null }
+  | { kind: "create"; id: string; parent?: string; returnFocus: HTMLElement | null }
   | null;
 
 export function App() {
@@ -52,6 +54,9 @@ export function App() {
       openTheater(id, opts) {
         canvas.current?.flyTo(id, { zoom: 1.05, offsetY: 150 });
         setOverlay({ kind: "theater", id, returnFocus: opts?.returnFocus ?? null });
+      },
+      openCreate(opts) {
+        setOverlay({ kind: "create", id: "create", parent: opts?.parent, returnFocus: opts?.returnFocus ?? null });
       },
       focusItem(id) {
         canvas.current?.flyTo(id);
@@ -90,6 +95,7 @@ export function App() {
             <AnimatePresence>
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}
               {overlay?.kind === "agent" && <AgentPanel key={`agent:${overlay.id}`} agentId={overlay.id} onClose={closeOverlay} />}
+              {overlay?.kind === "create" && <CreateItemSheet key="create" defaultParent={overlay.parent} onClose={closeOverlay} />}
               {overlay?.kind === "theater" && (
                 <DecisionTheater key={`theater:${overlay.id}`} divergenceId={overlay.id} onClose={closeOverlay} />
               )}

@@ -6,6 +6,7 @@ import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, ZONE_META, actorName, describeEvent
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
+import { ItemLoopPanel } from "../loop/ItemLoopPanel";
 import { Field, Sheet } from "../ui/Sheet";
 
 const STATUS_LABEL = { active: "进行中", resolved: "已了结", superseded: "已被替代", archived: "已归档" } as const;
@@ -41,6 +42,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
     <Sheet
       side="right"
       onClose={onClose}
+      width={item.zone === "tasks" ? 420 : 380}
       eyebrow={
         <>
           <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -77,6 +79,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       }
     >
       {item.summary && <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap text-ink">{item.summary}</p>}
+      <ItemLoopPanel item={item} />
 
       {divergence && Array.isArray(divergence.options) && (
         <ul className="mt-3 space-y-2">
@@ -101,7 +104,13 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         <Field label="写下">
           {actorName(item.author, agents)} · {relativeTime(item.createdAt)}
         </Field>
-        <Field label="持有">{item.owner ? `${actorName(item.owner, agents)} · ${OWNER_STATE_LABEL[item.ownerState]}` : OWNER_STATE_LABEL[item.ownerState]}</Field>
+        <Field label="持有">
+          {item.status === "resolved"
+            ? "已完成，已释放"
+            : item.owner
+              ? `${actorName(item.owner, agents)} · ${item.ownerState === "editing" ? "已认领" : OWNER_STATE_LABEL[item.ownerState]}`
+              : OWNER_STATE_LABEL[item.ownerState]}
+        </Field>
         {item.filePath && (
           <Field label="文件">
             <span className="font-mono text-[12px]">{item.filePath}</span>

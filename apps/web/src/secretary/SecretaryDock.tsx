@@ -1,9 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, GitFork, Sparkles } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Eye, GitFork, ListChecks, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import type { SecretaryBriefing } from "@keel/shared";
 import { api } from "../lib/api";
-import { relativeTime } from "../lib/labels";
+import { actorName, relativeTime } from "../lib/labels";
+import { useLoopInbox } from "../loop/hooks";
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 
@@ -11,6 +12,14 @@ const KIND = {
   "divergence.opened": { icon: GitFork, tone: "text-attention", label: "分歧" },
   "task.blocked": { icon: AlertTriangle, tone: "text-danger", label: "受阻" },
   "highlight.flagged": { icon: Sparkles, tone: "text-attention", label: "发现" },
+} as const;
+
+/** Loop work waiting on you; not secretary briefings, but she points at them all the same. */
+const INBOX = {
+  review: { icon: Eye, tone: "text-attention", label: "待你复核", action: "去复核" },
+  approve: { icon: ListChecks, tone: "text-attention", label: "子卡待你确认", action: "去确认" },
+  unsubmitted: { icon: AlertTriangle, tone: "text-attention", label: "运行结束但没提交", action: "去看看" },
+  failed: { icon: AlertTriangle, tone: "text-danger", label: "运行失败", action: "去看看" },
 } as const;
 
 /**
@@ -36,15 +45,17 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   const owned = useMemo(() => [...items.values()].filter((item) => item.owner && item.status === "active").length, [items]);
   const busy = Object.keys(running).length;
   const shown = expanded ? open : open.slice(0, 3);
+  const inbox = useLoopInbox();
+  const pending = open.length + inbox.length;
 
-  // A new briefing is worth unfolding for, even if the human folded the dock earlier.
-  const seen = useRef(open.length);
+  // Something new is worth unfolding for, even if the human folded the dock earlier.
+  const seen = useRef(pending);
   useEffect(() => {
-    if (open.length > seen.current) setUserFolded(null);
-    seen.current = open.length;
-  }, [open.length]);
-  const folded = !inline && (userFolded ?? (open.length === 0 && connection !== "offline"));
-  const status = connection === "offline" ? "内核暂时离线" : open.length > 0 ? `${open.length} 件事需要你看` : "大家各忙各的";
+    if (pending > seen.current) setUserFolded(null);
+    seen.current = pending;
+  }, [pending]);
+  const folded = !inline && (userFolded ?? (pending === 0 && connection !== "offline"));
+  const status = connection === "offline" ? "内核暂时离线" : pending > 0 ? `${pending} 件事需要你看` : "大家各忙各的";
 
   const acknowledge = async (briefing: SecretaryBriefing) => {
     setAcking(briefing.id);
@@ -83,9 +94,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             秘
           </span>
         );
-        const badge = open.length > 0 && (
+        const badge = pending > 0 && (
           <span className="rounded-full bg-attention-soft px-2 py-px text-[12px] font-medium text-attention tabular-nums" aria-hidden="true">
-            {open.length}
+            {pending}
           </span>
         );
         if (inline) {
@@ -132,10 +143,35 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
       <div id={bodyId}>
       {connection === "offline" ? (
         <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-danger">内核暂时离线。恢复后我会把错过的事补齐。</p>
-      ) : open.length === 0 ? (
-        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-ink-2">大家各忙各的。有需要你拍板或值得你看的事，我会在这里叫你。</p>
+      ) : pending === 0 ? (
+        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-ink-2">大家各忙各的。有需要你拍板、复核或值得你看的事，我会在这里叫你。</p>
       ) : (
         <ul className="border-t border-line">
+          {inbox.map((entry) => {
+            const meta = INBOX[entry.kind];
+            const Icon = meta.icon;
+            const exists = items.has(entry.itemId);
+            return (
+              <li key={`${entry.kind}:${entry.itemId}`} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
+                <div className={`flex items-center gap-1.5 text-[12px] ${meta.tone}`}>
+                  <Icon size={13} strokeWidth={2} aria-hidden="true" />
+                  <span className="font-medium">{meta.label}</span>
+                  {entry.agentId && <span className="ml-auto text-ink-3">{actorName(entry.agentId)}</span>}
+                </div>
+                <div className="mt-0.5 text-[13.5px] leading-snug font-medium">{entry.title}</div>
+                <div className="mt-2 flex gap-1.5">
+                  <button
+                    type="button"
+                    className={`btn h-7 min-h-0 ${entry.kind === "review" ? "btn-primary" : ""}`}
+                    disabled={!exists}
+                    onClick={(event) => ui.openItem(entry.itemId, { returnFocus: event.currentTarget })}
+                  >
+                    {meta.action}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
           {shown.map((briefing) => {
             const meta = KIND[briefing.triggerKind];
             const Icon = meta.icon;

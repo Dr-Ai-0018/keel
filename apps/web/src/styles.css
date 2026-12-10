@@ -85,6 +85,10 @@
   .btn-primary:hover {
     @apply bg-ink-2 border-transparent;
   }
+  .btn:disabled,
+  .btn:disabled:hover {
+    @apply cursor-not-allowed border-line bg-surface-muted text-ink-3;
+  }
   .btn-ghost {
     @apply border-transparent bg-transparent;
   }
