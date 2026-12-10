@@ -35,6 +35,11 @@
   /* Small keels: side quests branch off and merge back; experiments may never return. */
   --color-side: #4338ca;
   --color-experiment: #b45309;
+  /* Bone faces of the keel: light from above, ink outline. */
+  --color-bone: #eeece6;
+  --color-bone-shade: #c9c5bb;
+  --color-bone-deep: #8f8a7f;
+  --color-bone-line: #3b3934;
 
   --radius-card: 10px;
   --radius-control: 8px;

@@ -173,14 +173,14 @@ export function taper(a: Pt, c: Pt, b: Pt, w0: number, w1: number): string {
   return `M${pts} A${f(r)} ${f(r)} 0 0 1 ${f(end[0])} ${f(end[1])} L${back} Z`;
 }
 /**
- * A dorsal spine: a fin with a wide base on the spine and a sharp tip swept back
- * toward the tail. Its back edge dips a little, its front edge swells, like a flame.
+ * A dorsal spine: a neural spine rising from its vertebra and curving back toward
+ * the tail, broad at the root and thinning to a rounded tip.
  */
-export function fin(bx: number, h: number, w: number, sweep: number): string {
-  const tx = bx - h * sweep;
-  const a = bx - w / 2;
-  const b = bx + w / 2;
-  return `M${f(a)} 0 Q${f(a - h * sweep * 0.35)} ${f(-h * 0.45)} ${f(tx)} ${f(-h)} Q${f(bx - h * sweep * 0.15 + w * 0.1)} ${f(-h * 0.62)} ${f(b)} 0 Z`;
+export function dorsal(bx: number, h: number, base: number, sweep: number): string {
+  const B: Pt = [bx, -3];
+  const T: Pt = [bx - h * sweep, -h];
+  const C: Pt = [bx - h * sweep * 0.12, -h * 0.58];
+  return taper(B, C, T, base, Math.max(1.4, base * 0.16));
 }
 /** Control point that bows a straight segment sideways by `bow` of its length. */
 function bowed(a: Pt, b: Pt, bow: number): Pt {
@@ -309,7 +309,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     // Leaves the body straight down, then curls back like a rib round a chest.
     const C: Pt = [bx + ux * p.length * 0.12, uy * p.length * 0.7];
     const at = (s: number): Pt => quad(B, C, T, Math.min(1, s / p.length));
-    out.paths.push({ key: `bl:${p.node.id}`, d: taper(B, C, T, 4, 1), tone, depth: 2, bone: true, origin: B, order });
+    out.paths.push({ key: `bl:${p.node.id}`, d: taper(B, C, T, 10, 2), tone, depth: 2, bone: true, origin: B, order });
     grow(tx - 12, ty + 12);
     for (const { node, s, sub } of p.items) {
       const [px, py] = at(s);
@@ -325,7 +325,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const E: Pt = [ex, ey];
       const Q = bowed(P, E, -p.side * 0.1);
       const on = (h: number): Pt => quad(P, Q, E, Math.min(1, h / sub.length));
-      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 2.8, 0.9), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
+      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 6, 1.4), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: px, y: py, tone: "main", filled: true, r: 2.4 });
       out.lanes.push({ key: `lh:${node.id}`, node, x: ex + 6, y: ey, depth: p.depth + 1, anchor: "right", order });
       grow(ex + 8 + sub.tipW, ey - 12);
@@ -376,8 +376,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       boxes.push(b);
       const tone = ribTone(node, planned);
       const T: Pt = [bx - h * SWEEP, -h];
-      const base = Math.min(26, 12 + h * 0.1);
-      out.paths.push({ key: `r:${node.id}`, d: fin(bx, h, base, SWEEP), tone, depth: 1, bone: true, origin: [bx, 0], order });
+      const base = Math.min(16, 9 + h * 0.05);
+      out.paths.push({ key: `r:${node.id}`, d: dorsal(bx, h, base, SWEEP), tone, depth: 1, bone: true, origin: [bx, 0], order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: bx, y: 0, tone: "main", filled: true, r: 5 });
       out.lanes.push({ key: `lh:${node.id}`, node, x: T[0], y: T[1] - lift, depth: 1, anchor: "above", order });
       if (!deep) out.vertebrae.push({ key: `v:${node.id}`, node, x: T[0], y: T[1], depth: 1, self: true, order });
@@ -410,7 +410,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const B: Pt = [x, 0];
       const T: Pt = [x - len * 0.62, -len];
       const C: Pt = [x - len * 0.2, -len * 0.5];
-      out.paths.push({ key: `mini:${node.id}`, d: fin(x, len, 9 + len * 0.12, 0.62), tone, depth: 2, bone: true, origin: B, order });
+      out.paths.push({ key: `mini:${node.id}`, d: dorsal(x, len, 5 + len * 0.05, 0.62), tone, depth: 2, bone: true, origin: B, order });
       const spurs = Math.min(node.children.length, 3);
       for (let k = 0; k < spurs; k++) {
         // Forked spurs split off toward the tip and reach back, like antlers.
@@ -503,8 +503,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const placeHead = (x0: number, whiskers: KeelNode[]): number => {
     const hx = x0 + 10;
     out.head = hx;
-    grow(hx - 34, -74);
-    grow(hx + SKULL + 16, 40);
+    grow(hx - 90, -112);
+    grow(hx + SKULL + 16, 52);
     const end = placeBranches(whiskers, hx + SKULL + 10, false, [hx + SKULL - 8, 6]);
     return Math.max(hx + SKULL + 28, end);
   };
