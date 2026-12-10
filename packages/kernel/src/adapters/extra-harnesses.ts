@@ -35,18 +35,142 @@ function preparePromptArg(prompt: string): { promptArg: string; cleanup: () => v
   };
 }
 
-function extractAgyStreamText(parsed: Record<string, unknown>): string | undefined {
-  const stepObj = parsed.step_update as Record<string, unknown> | undefined;
-  if (stepObj && stepObj.step_type === "agent_response" && typeof stepObj.text_delta === "string") {
-    return stepObj.text_delta;
+function compactStreamSnippet(text: string, maxChars = 200): string {
+  const normalized = text.replace(/\s+/g, " ").trim();
+  if (normalized.length <= maxChars) return normalized;
+  return `${normalized.slice(0, maxChars)}…`;
+}
+
+function summarizeAgyToolParams(params: unknown): string | undefined {
+  if (typeof params !== "object" || params === null) return undefined;
+  const obj = params as Record<string, unknown>;
+  const priorityKeys = [
+    "CommandLine",
+    "command",
+    "cmd",
+    "AbsolutePath",
+    "TargetFile",
+    "Path",
+    "path",
+    "file_path",
+    "DirectoryPath",
+    "SearchPath",
+    "Url",
+    "url",
+    "Query",
+    "query",
+    "Pattern",
+    "pattern",
+  ];
+  for (const key of priorityKeys) {
+    const val = obj[key];
+    if (typeof val === "string" && val.trim().length > 0) {
+      return compactStreamSnippet(val, 160);
+    }
   }
-  const resultObj = parsed.result as Record<string, unknown> | undefined;
-  if (resultObj && typeof resultObj.response === "string") {
-    return resultObj.response;
+  for (const val of Object.values(obj)) {
+    if (typeof val === "string" && val.trim().length > 0) {
+      return compactStreamSnippet(val, 160);
+    }
   }
-  if (typeof parsed.content === "string") return parsed.content;
-  if (typeof parsed.text === "string") return parsed.text;
-  if (typeof parsed.delta === "string") return parsed.delta;
+  return undefined;
+}
+
+export function extractAgyStreamText(parsed: Record<string, unknown>): string | undefined {
+  const kind = String(parsed.event ?? parsed.type ?? "");
+  const stepObj =
+    (typeof parsed.step_update === "object" && parsed.step_update !== null
+      ? (parsed.step_update as Record<string, unknown>)
+      : kind === "step_update"
+        ? parsed
+        : undefined);
+
+  if (stepObj) {
+    const stepType = typeof stepObj.step_type === "string" ? stepObj.step_type : "";
+    const state = typeof stepObj.state === "string" ? stepObj.state.toUpperCase() : "";
+
+    if (stepType === "agent_response") {
+      for (const candidate of [stepObj.text_delta, stepObj.text, stepObj.content]) {
+        if (typeof candidate === "string" && candidate.trim().length > 0) {
+          return candidate;
+        }
+      }
+      return undefined;
+    }
+
+    if (stepType === "tool" || stepType === "tool_use" || stepType === "tool_output") {
+      const toolInfo =
+        typeof stepObj.tool_info === "object" && stepObj.tool_info !== null
+          ? (stepObj.tool_info as Record<string, unknown>)
+          : undefined;
+      const toolName =
+        (typeof stepObj.tool_name === "string" && stepObj.tool_name) ||
+        (typeof toolInfo?.name === "string" && toolInfo.name) ||
+        (typeof stepObj.tool === "string" && stepObj.tool) ||
+        "tool";
+      const paramSummary = summarizeAgyToolParams(toolInfo?.parameters ?? stepObj.arguments ?? stepObj.parameters);
+      const rawError = stepObj.error ?? toolInfo?.error;
+      const rawOutput = toolInfo?.output ?? stepObj.output;
+
+      if (typeof rawError === "string" && rawError.trim().length > 0) {
+        return `[tool:error] ${toolName}: ${compactStreamSnippet(rawError)}`;
+      }
+      if (state === "DONE" || stepType === "tool_output") {
+        if (typeof rawOutput === "string" && rawOutput.trim().length > 0) {
+          return `[tool:done] ${toolName}: ${compactStreamSnippet(rawOutput)}`;
+        }
+        return `[tool:done] ${toolName}${paramSummary ? `: ${paramSummary}` : ""}`;
+      }
+      return `[tool] ${toolName}${paramSummary ? `: ${paramSummary}` : ""}`;
+    }
+
+    if (stepType === "thought") {
+      for (const candidate of [stepObj.text_delta, stepObj.content, stepObj.text]) {
+        if (typeof candidate === "string" && candidate.trim().length > 0) {
+          return `[thought] ${compactStreamSnippet(candidate)}`;
+        }
+      }
+      return undefined;
+    }
+
+    return undefined;
+  }
+
+  const resultObj =
+    (typeof parsed.result === "object" && parsed.result !== null
+      ? (parsed.result as Record<string, unknown>)
+      : kind === "result" || kind === "done" || kind === "complete"
+        ? parsed
+        : undefined);
+  if (resultObj) {
+    const status = typeof resultObj.status === "string" ? resultObj.status.toUpperCase() : "";
+    if (resultObj.is_error === true || status === "ERROR" || status === "FAILED") {
+      const errText = resultObj.error ?? resultObj.message ?? resultObj.response;
+      if (typeof errText === "string" && errText.trim().length > 0) {
+        return `[error] ${compactStreamSnippet(errText)}`;
+      }
+    }
+    for (const candidate of [resultObj.response, resultObj.result, resultObj.text]) {
+      if (typeof candidate === "string" && candidate.trim().length > 0) {
+        return candidate.trim();
+      }
+    }
+    return undefined;
+  }
+
+  if (kind === "error") {
+    const errText = parsed.message ?? parsed.error;
+    if (typeof errText === "string" && errText.trim().length > 0) {
+      return `[error] ${compactStreamSnippet(errText)}`;
+    }
+    return undefined;
+  }
+
+  for (const candidate of [parsed.content, parsed.text, parsed.delta]) {
+    if (typeof candidate === "string" && candidate.trim().length > 0) {
+      return candidate;
+    }
+  }
   return undefined;
 }
 
@@ -125,7 +249,7 @@ export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
     const resultObj = (parsed.result as Record<string, unknown> | undefined) ?? parsed;
 
     if (kind === "init") {
-      const id = initObj.conversation_id ?? initObj.session_id;
+      const id = parsed.conversation_id ?? parsed.session_id ?? initObj.conversation_id ?? initObj.session_id;
       if (typeof id === "string" && id.length > 0) {
         sessionId = id;
       }
@@ -343,11 +467,18 @@ export class AgyCliAdapter implements AgentAdapter {
         onJsonlEvent: (evt) => {
           if (evt.parsed) {
             const initObj = (evt.parsed.init as Record<string, unknown> | undefined) ?? evt.parsed;
-            const maybeSid = initObj.conversation_id ?? initObj.session_id;
+            const stepObj = evt.parsed.step_update as Record<string, unknown> | undefined;
+            const resultObj = evt.parsed.result as Record<string, unknown> | undefined;
+            const maybeSid =
+              evt.parsed.conversation_id ??
+              evt.parsed.session_id ??
+              initObj.conversation_id ??
+              initObj.session_id ??
+              stepObj?.conversation_id ??
+              resultObj?.conversation_id;
             if (typeof maybeSid === "string" && maybeSid.length > 0) {
               options.onSessionId?.(maybeSid);
             }
-            const stepObj = evt.parsed.step_update as Record<string, unknown> | undefined;
             if (stepObj?.state === "DONE" && typeof stepObj.usage === "object" && stepObj.usage !== null) {
               const u = extractGenericUsage(stepObj.usage as Record<string, unknown>);
               if (u) {
@@ -355,18 +486,20 @@ export class AgyCliAdapter implements AgentAdapter {
                 options.onUsage?.(streamedAgyUsage);
               }
             }
-            const resultObj = evt.parsed.result as Record<string, unknown> | undefined;
             if (resultObj && typeof resultObj.usage === "object" && resultObj.usage !== null) {
               const u = extractGenericUsage(resultObj.usage as Record<string, unknown>);
               if (u) {
                 options.onUsage?.(u);
               }
             }
-            options.onStreamEvent?.({
-              kind: "agy.event",
-              text: extractAgyStreamText(evt.parsed),
-              raw: evt.parsed,
-            });
+            const streamText = extractAgyStreamText(evt.parsed);
+            if (streamText) {
+              options.onStreamEvent?.({
+                kind: "agy.event",
+                text: streamText,
+                raw: evt.parsed,
+              });
+            }
           }
         },
       });

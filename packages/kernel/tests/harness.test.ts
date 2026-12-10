@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import test from "node:test";
 import { JsonlStreamParser } from "../src/infrastructure/jsonl-stream.ts";
 import { parseClaudeEvents, parseCodexEvents } from "../src/adapters/cli-harness.ts";
+import { extractAgyStreamText, parseAgyEvents } from "../src/adapters/extra-harnesses.ts";
+import { DEFAULT_AGENTS, loadAgentsConfig } from "../src/config/agents.ts";
 import { createKernel } from "../src/kernel.ts";
 
 test("JsonlStreamParser decodes multi-byte UTF-8 across chunk boundaries and drops oversized lines", () => {
@@ -111,4 +114,136 @@ test("RuntimeService rejects concurrent runs on the same session and catches ses
   } finally {
     kernel.close();
   }
+});
+
+test("extractAgyStreamText summarizes tool calls, results, and agent text while skipping empty frames", () => {
+  assert.equal(
+    extractAgyStreamText({
+      event: "init",
+      conversation_id: "conv_1",
+      init: { cwd: "E:\\Tianqing\\Projects\\Keel", permission_mode: "always-proceed" },
+    }),
+    undefined,
+  );
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: { step_index: 0, state: "DONE", step_type: "user_input" },
+    }),
+    undefined,
+  );
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: { step_index: 1, state: "DONE", step_type: "agent_response", duration_seconds: 1.2 },
+    }),
+    undefined,
+  );
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: { step_index: 3, state: "DONE", step_type: "agent_response", text_delta: "\n" },
+    }),
+    undefined,
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: {
+        step_index: 2,
+        state: "ACTIVE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", parameters: { CommandLine: "keel submit \"done\"" } },
+      },
+    }),
+    '[tool] run_command: keel submit "done"',
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: {
+        step_index: 2,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: {
+          name: "run_command",
+          parameters: { CommandLine: "echo AGY_PROBE_OK" },
+          output: "Command exited with code 0.\n\nCommand output:\nAGY_PROBE_OK\r\n",
+        },
+      },
+    }),
+    "[tool:done] run_command: Command exited with code 0. Command output: AGY_PROBE_OK",
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: {
+        step_index: 4,
+        state: "ACTIVE",
+        step_type: "tool",
+        tool_name: "write_to_file",
+        tool_info: { name: "write_to_file", parameters: { TargetFile: "src/foo.ts", CodeContent: "export const a = 1;" } },
+      },
+    }),
+    "[tool] write_to_file: src/foo.ts",
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: {
+        step_index: 5,
+        state: "DONE",
+        step_type: "tool",
+        tool_name: "run_command",
+        tool_info: { name: "run_command", error: "Permission denied" },
+      },
+    }),
+    "[tool:error] run_command: Permission denied",
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "step_update",
+      step_update: { step_index: 6, state: "ACTIVE", step_type: "agent_response", text_delta: "已提交完成" },
+    }),
+    "已提交完成",
+  );
+
+  assert.equal(
+    extractAgyStreamText({
+      event: "result",
+      result: { conversation_id: "conv_1", status: "SUCCESS", response: "DONE\n" },
+    }),
+    "DONE",
+  );
+});
+
+test("parseAgyEvents extracts top-level init conversation_id and agy-member enables dangerously-skip-permissions", () => {
+  const parser = new JsonlStreamParser();
+  const lines = [
+    '{"event":"init","conversation_id":"conv_top_123","init":{"cwd":"E:\\\\Tianqing\\\\Projects\\\\Keel","permission_mode":"always-proceed"}}',
+    '{"event":"step_update","step_update":{"step_index":1,"state":"ACTIVE","step_type":"agent_response","text_delta":"DONE"}}',
+    '{"event":"result","result":{"conversation_id":"conv_top_123","status":"SUCCESS","response":"DONE\\n","usage":{"input_tokens":100,"output_tokens":20}}}',
+  ].join("\n");
+  const outcome = parseAgyEvents([...parser.push(Buffer.from(lines, "utf8")), ...parser.flush()]);
+  assert.equal(outcome.sessionId, "conv_top_123");
+  assert.equal(outcome.finalMessage, "DONE");
+  assert.equal(outcome.done, true);
+  assert.equal(outcome.reportedError, null);
+  assert.equal(outcome.usage?.inputTokens, 100);
+  assert.equal(outcome.usage?.outputTokens, 20);
+
+  const defaultAgy = DEFAULT_AGENTS.find((a) => a.id === "agy-member");
+  assert.ok(defaultAgy?.extraArgs?.includes("--dangerously-skip-permissions"));
+
+  const projectAgy = loadAgentsConfig(path.resolve(import.meta.dirname, "../../../keel.agents.json"), 60_000).find(
+    (a) => a.id === "agy-member",
+  );
+  assert.ok(projectAgy?.extraArgs?.includes("--dangerously-skip-permissions"));
 });

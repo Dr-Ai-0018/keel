@@ -87,7 +87,7 @@ export const DEFAULT_AGENTS: AgentDescriptor[] = [
     role: "member",
     capabilities: ["research", "coding", "multimodal"],
     status: "idle",
-    extraArgs: [],
+    extraArgs: ["--dangerously-skip-permissions"],
   },
   {
     id: "grok-member",
