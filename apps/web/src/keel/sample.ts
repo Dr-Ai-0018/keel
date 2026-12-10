@@ -24,12 +24,14 @@ function milestone(tag: string, title: string, children: KeelNode[], extra: Part
 
 export function sampleKeel(): KeelTree {
   seq = 0;
+  // Some past tasks carry their own steps, so folded stages still show where the work was.
+  const did = (title: string, steps: string[]) => n("task", title, "done", { children: steps.map((s) => n("step", s, "done")) });
   const past = [
-    milestone("M1", "初始化", [done("awz 初始化"), done("MIT 署名")]),
-    milestone("M2", "黑板", [done("双轨黑板"), done("单 Owner 锁"), done("主权动作"), done("HTTP/SSE 网关")]),
-    milestone("M3", "运行时", [done("原生可执行探测"), done("进程树清理"), done("增量 JSONL")]),
-    milestone("M4", "唤醒", [done("定向邮件唤醒"), done("跳数熔断"), done("六家适配器")]),
-    milestone("M5", "画布", [done("共享背景画布"), done("脉冲"), done("决策剧场"), done("列表视图")]),
+    milestone("M1", "初始化", [did("awz 初始化", ["目录骨架", "规则文件"]), done("MIT 署名")]),
+    milestone("M2", "黑板", [did("双轨黑板", ["事件账本", "卡片表", "回放"]), done("单 Owner 锁"), did("主权动作", ["否决", "改向"]), done("HTTP/SSE 网关")]),
+    milestone("M3", "运行时", [did("原生可执行探测", ["PATH 扫描", "版本握手"]), done("进程树清理"), did("增量 JSONL", ["断点续读", "坏行跳过", "背压"])]),
+    milestone("M4", "唤醒", [done("定向邮件唤醒"), did("跳数熔断", ["计数", "冷却"]), did("六家适配器", ["Codex", "Claude", "其余四家"])]),
+    milestone("M5", "画布", [did("共享背景画布", ["分区", "卡片"]), done("脉冲"), did("决策剧场", ["分歧", "表决", "裁决"]), done("列表视图")]),
   ];
 
   const identity = n("task", "成员身份", "running", {

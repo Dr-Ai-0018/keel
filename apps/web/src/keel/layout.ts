@@ -347,38 +347,50 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   };
 
   /**
-   * A folded stage keeps its shape in miniature: one short, unlabelled rib per direction,
-   * alternating up and down, longer where there is more work, with a twig or two.
+   * A folded stage keeps its shape in miniature, growing out of its own capsule: one
+   * unlabelled rib per direction, paired above and below, longer where there was more
+   * work, with a small forked spur for each of its sub-tasks (the fractal, folded).
+   * Walked stages sweep back like a wake; stages ahead lean forward.
    */
-  const placeMini = (stage: KeelNode, x0: number, when: "past" | "current" | "future"): number => {
+  const placeMini = (stage: KeelNode, capX: number, capW: number, when: "past" | "current" | "future"): number => {
     const tone: Tone = when === "future" ? "rib-plan" : stage.state === "done" ? "rib-done" : "rib";
     const nodes = [...stage.children, ...stage.branches];
-    let x = x0 + 6;
-    let reach = x0;
+    const lean = when === "future" ? 1 : -1;
+    // Roots sit under the capsule, so each rib seems to leave the milestone itself.
+    const anchor = lean < 0 ? capX + capW - 16 : capX + 16;
+    let reach = capX + capW;
     nodes.forEach((node, i) => {
       const side: Side = i % 2 === 0 ? 1 : -1;
+      const pair = Math.floor(i / 2);
+      const x = anchor + lean * pair * 22;
       const size = node.children.length;
-      const len = 64 + 14 * Math.min(size, 4) + (i % 3) * 8;
-      // Walked stages sweep back like a wake; stages ahead lean forward like the open ribs.
-      const lean = when === "future" ? 1 : -1;
+      const len = 58 + 12 * Math.min(size, 3) + (pair % 2) * 10;
       const B: Pt = [x, 0];
-      const T: Pt = [x + lean * len * 0.62, -side * len * 0.78];
-      const C: Pt = [x + lean * len * 0.24, -side * len * 0.45];
+      const T: Pt = [x + lean * len * 0.6, -side * len * 0.8];
+      const C: Pt = [x + lean * len * 0.2, -side * len * 0.46];
       const branchTone: Tone = node.lane === "side" ? "side" : node.lane === "experiment" ? "experiment" : tone;
       out.paths.push({ key: `mini:${node.id}`, d: taper(B, C, T, 4, 1), tone: branchTone, depth: 2, bone: true, origin: B, order });
-      // A twig for each of its first sub-tasks, so heavy directions read heavier.
-      for (let k = 0; k < Math.min(size, 2); k++) {
-        const P = quad(B, C, T, 0.45 + k * 0.25);
-        const E: Pt = [P[0] + lean * 16, P[1] - side * 6];
-        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.15 * side), E, 1.6, 0.5), tone: branchTone, depth: 3, bone: true, origin: P, order });
+      const spurs = Math.min(size, 3);
+      for (let k = 0; k < spurs; k++) {
+        // Forked spurs: they split off toward the tip and reach outward, like antlers.
+        const P = quad(B, C, T, 0.42 + k * (0.42 / Math.max(1, spurs)));
+        const along = quad(B, C, T, Math.min(1, 0.42 + k * (0.42 / Math.max(1, spurs)) + 0.08));
+        const dx = along[0] - P[0];
+        const dy = along[1] - P[1];
+        const dl = Math.hypot(dx, dy) || 1;
+        const turn = (k % 2 === 0 ? 1 : -1) * 0.55;
+        const cs = Math.cos(turn);
+        const sn = Math.sin(turn);
+        const L = 15 + (spurs - k) * 2;
+        const E: Pt = [P[0] + ((dx * cs - dy * sn) / dl) * L, P[1] + ((dx * sn + dy * cs) / dl) * L];
+        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.12 * side), E, 1.8, 0.5), tone: branchTone, depth: 3, bone: true, origin: P, order });
       }
-      reach = Math.max(reach, T[0], x);
-      grow(Math.min(x, T[0]) - 10, -len - 6);
-      grow(Math.max(x, T[0]) + 10, len + 6);
-      x += 24;
+      reach = Math.max(reach, T[0] + 8, x + 8);
+      grow(Math.min(x, T[0]) - 14, -len - 10);
+      grow(Math.max(x, T[0]) + 14, len + 10);
       order++;
     });
-    return Math.max(x, reach) + 10;
+    return reach;
   };
 
   /** Side quests come back to the spine; experiments go and do not return. */
@@ -436,18 +448,22 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     solidTo = spine.children.length === 0 || spine.children.every(isFinished) ? end : Math.max(x, end - 40);
     x = end + 20;
   } else {
+    let prevOpen = false;
     spine.children.forEach((stage, i) => {
       const when = i < ci ? "past" : i === ci ? "current" : "future";
       const defaultOpen = i === ci || i === ci + 1;
       const open = stage.children.length + stage.branches.length > 0 && defaultOpen !== opts.toggled.has(stage.id);
       const label = `${stage.tag ?? ""} ${stage.title}`;
+      // Back-swept ribs of a folded stage must not reach into the open stage before it.
+      if (prevOpen && !(defaultOpen !== opts.toggled.has(stage.id)) && when !== "future") x += 56;
       const width = textWidth(label, 12.5) + (when === "current" ? 92 : 58) + (stage.children.length ? 22 : 0);
       out.stages.push({ key: `s:${stage.id}`, node: stage, x, width, done: countDone(stage.children), total: stage.children.length, when, folded: !open });
       order = 0;
       if (when === "current") out.now = x;
       const after = x + width + 16;
+      prevOpen = open;
       if (!open) {
-        x = placeMini(stage, when === "future" ? after - 8 : after + 40, when);
+        x = Math.max(after, placeMini(stage, x, width, when) + 16);
         if (when !== "future") solidTo = x;
         return;
       }

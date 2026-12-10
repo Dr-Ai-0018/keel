@@ -231,6 +231,13 @@ export function KeelView() {
   };
 
   const t = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 170, damping: 26 };
+  // Once the keel is on screen, bones that arrive wait for the ones leaving to fold back in.
+  const settled = useRef(false);
+  useEffect(() => {
+    const id = setTimeout(() => (settled.current = true), 400);
+    return () => clearTimeout(id);
+  }, []);
+  const handoff = () => (settled.current ? 0.38 : 0);
   const { minX, minY, maxX, maxY } = layout.bounds;
   const live = replaySeq === null;
   const isRoot = path.length === 1;
@@ -283,7 +290,13 @@ export function KeelView() {
                           opacity: s.opacity ?? (p.depth >= 3 ? 0.8 : 1),
                         };
                     return (
-                      <Grow key={p.key} origin={p.origin} delay={growDelay(p.order, p.depth)} still={!!reduce}>
+                      <Grow
+                        key={p.key}
+                        origin={p.origin}
+                        delay={handoff() + growDelay(p.order, p.depth)}
+                        leaveDelay={p.depth >= 3 ? 0 : 0.12}
+                        still={!!reduce}
+                      >
                         <motion.path initial={false} animate={{ d: p.d }} transition={t} {...look} />
                       </Grow>
                     );
@@ -318,7 +331,7 @@ export function KeelView() {
                     key={l.key}
                     l={l}
                     transition={t}
-                    appear={reduce ? null : growDelay(l.order, l.depth) + 0.2}
+                    appear={reduce ? null : handoff() + growDelay(l.order, l.depth) + 0.2}
                     highlighted={highlight.has(l.node.id)}
                     onPress={(el) => press(l.node, el)}
                   />
@@ -331,7 +344,7 @@ export function KeelView() {
                     key={v.key}
                     v={v}
                     transition={t}
-                    appear={reduce ? null : growDelay(v.order, v.depth) + 0.18}
+                    appear={reduce ? null : handoff() + growDelay(v.order, v.depth) + 0.18}
                     highlighted={highlight.has(v.node.id)}
                     onPress={(el) => press(v.node, el)}
                   />
@@ -376,7 +389,19 @@ export function KeelView() {
  * coordinates (an SVG transform attribute, so no CSS transform-box guesswork),
  * and shrinks back into it when it leaves.
  */
-function Grow({ origin, delay, still, children }: { origin: [number, number]; delay: number; still: boolean; children: React.ReactNode }) {
+function Grow({
+  origin,
+  delay,
+  leaveDelay,
+  still,
+  children,
+}: {
+  origin: [number, number];
+  delay: number;
+  leaveDelay: number;
+  still: boolean;
+  children: React.ReactNode;
+}) {
   const ref = useRef<SVGGElement>(null);
   const [present, done] = usePresence();
   const k = useMotionValue(still ? 1 : 0);
@@ -398,7 +423,8 @@ function Grow({ origin, delay, still, children }: { origin: [number, number]; de
       const run = animate(k, 1, still ? { duration: 0 } : { duration: 0.5, ease: GROW_EASE, delay });
       return () => run.stop();
     }
-    const run = animate(k, 0, { duration: still ? 0 : 0.26, ease: [0.55, 0, 0.75, 0.2] });
+    // Twigs fold in first, then the rib draws back into its root.
+    const run = animate(k, 0, still ? { duration: 0 } : { duration: 0.28, ease: [0.55, 0, 0.75, 0.2], delay: leaveDelay });
     void run.then(() => done?.());
     return () => run.stop();
     // Grow once on arrival and shrink once on leaving; later layout moves are the path's own job.
