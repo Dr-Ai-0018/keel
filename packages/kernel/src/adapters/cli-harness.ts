@@ -94,43 +94,78 @@ function normalizeCodexUsage(u: Record<string, unknown>): RunUsage | undefined {
   return undefined;
 }
 
-function extractClaudeAssistantUsage(msg: Record<string, unknown>): RunUsage | undefined {
-  if (typeof msg.usage !== "object" || msg.usage === null) {
-    return undefined;
+export function extractGenericUsage(
+  raw: Record<string, unknown> | null | undefined,
+  costOverride?: number,
+): RunUsage | undefined {
+  if (!raw || typeof raw !== "object") {
+    return costOverride !== undefined
+      ? { totalCostUsd: costOverride, inputTokensIncludesCache: false }
+      : undefined;
   }
-  const u = msg.usage as Record<string, unknown>;
-  const inputTokens = toOptionalNum(u.input_tokens);
-  const outputTokens = toOptionalNum(u.output_tokens);
-  const cachedInputTokens = toOptionalNum(u.cache_read_input_tokens);
-  const cacheCreationTokens = toOptionalNum(u.cache_creation_input_tokens);
+  const inputTokens = toOptionalNum(raw.input_tokens ?? raw.inputTokens ?? raw.input);
+  const outputTokens = toOptionalNum(raw.output_tokens ?? raw.outputTokens ?? raw.output);
+  const cachedInputTokens = toOptionalNum(
+    raw.cache_read_input_tokens ?? raw.cacheReadTokens ?? raw.cache_read_tokens ?? raw.cacheRead,
+  );
+  const cacheCreationTokens = toOptionalNum(
+    raw.cache_creation_input_tokens ?? raw.cacheWriteTokens ?? raw.cache_creation_tokens ?? raw.cacheWrite,
+  );
+  let totalCostUsd = costOverride ?? toOptionalNum(raw.total_cost_usd ?? raw.totalCostUsd);
+  if (totalCostUsd === undefined && typeof raw.cost === "object" && raw.cost !== null) {
+    const costObj = raw.cost as Record<string, unknown>;
+    const total = toOptionalNum(costObj.total);
+    if (total !== undefined && (costObj.totalFromProvider === true || total > 0)) {
+      totalCostUsd = total;
+    }
+  }
   if (
     inputTokens === undefined &&
     outputTokens === undefined &&
     cachedInputTokens === undefined &&
-    cacheCreationTokens === undefined
+    cacheCreationTokens === undefined &&
+    totalCostUsd === undefined
   ) {
     return undefined;
   }
-  return {
+  const result: RunUsage = {
     inputTokens,
     outputTokens,
     cachedInputTokens,
     cacheCreationTokens,
     inputTokensIncludesCache: false,
   };
+  if (totalCostUsd !== undefined) {
+    result.totalCostUsd = totalCostUsd;
+  }
+  return result;
 }
 
-function accumulateUsage(base: RunUsage | undefined, delta: RunUsage): RunUsage {
+function extractClaudeAssistantUsage(msg: Record<string, unknown>): RunUsage | undefined {
+  if (typeof msg.usage !== "object" || msg.usage === null) {
+    return undefined;
+  }
+  return extractGenericUsage(msg.usage as Record<string, unknown>);
+}
+
+export function accumulateUsage(base: RunUsage | undefined, delta: RunUsage): RunUsage {
   const add = (a?: number, b?: number): number | undefined =>
     a === undefined && b === undefined ? undefined : (a ?? 0) + (b ?? 0);
-  return {
+  const out: RunUsage = {
     inputTokens: add(base?.inputTokens, delta.inputTokens),
     outputTokens: add(base?.outputTokens, delta.outputTokens),
     cachedInputTokens: add(base?.cachedInputTokens, delta.cachedInputTokens),
     cacheCreationTokens: add(base?.cacheCreationTokens, delta.cacheCreationTokens),
-    totalCostUsd: delta.totalCostUsd ?? base?.totalCostUsd,
     inputTokensIncludesCache: false,
   };
+  const cost =
+    base?.totalCostUsd !== undefined || delta.totalCostUsd !== undefined
+      ? Number(((base?.totalCostUsd ?? 0) + (delta.totalCostUsd ?? 0)).toFixed(6))
+      : undefined;
+  if (cost !== undefined) {
+    out.totalCostUsd = cost;
+  }
+  return out;
 }
 
 export function parseCodexEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
@@ -222,26 +257,10 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
       const u = typeof parsed.usage === "object" && parsed.usage !== null
         ? (parsed.usage as Record<string, unknown>)
         : null;
-      const inputTokens = toOptionalNum(u?.input_tokens);
-      const outputTokens = toOptionalNum(u?.output_tokens);
-      const cachedInputTokens = toOptionalNum(u?.cache_read_input_tokens);
-      const cacheCreationTokens = toOptionalNum(u?.cache_creation_input_tokens);
-      const totalCostUsd = toOptionalNum(parsed.total_cost_usd);
-      if (
-        inputTokens !== undefined ||
-        outputTokens !== undefined ||
-        cachedInputTokens !== undefined ||
-        cacheCreationTokens !== undefined ||
-        totalCostUsd !== undefined
-      ) {
-        resultUsage = {
-          inputTokens,
-          outputTokens,
-          cachedInputTokens,
-          cacheCreationTokens,
-          totalCostUsd,
-          inputTokensIncludesCache: false,
-        };
+      const totalCostUsd = toOptionalNum(parsed.total_cost_usd ?? parsed.totalCostUsd);
+      const parsedResultUsage = extractGenericUsage(u, totalCostUsd);
+      if (parsedResultUsage) {
+        resultUsage = parsedResultUsage;
       }
       if (parsed.is_error === true || (typeof parsed.subtype === "string" && parsed.subtype !== "success")) {
         reportedError =

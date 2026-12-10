@@ -2,12 +2,18 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { AgentDescriptor, ContextPacket } from "@keel/shared";
+import type { AgentDescriptor, ContextPacket, RunUsage } from "@keel/shared";
 import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "../services/runtime.ts";
 import { discoverNativeExecutable, discoverNpmJsLauncher } from "../infrastructure/executable-discovery.ts";
 import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
-import { formatContextPrompt, parseClaudeEvents, type ParsedProtocolOutcome } from "./cli-harness.ts";
+import {
+  accumulateUsage,
+  extractGenericUsage,
+  formatContextPrompt,
+  parseClaudeEvents,
+  type ParsedProtocolOutcome,
+} from "./cli-harness.ts";
 
 const MAX_CLI_ARG_PROMPT_CHARS = 6000;
 
@@ -105,6 +111,8 @@ export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
+  let stepUsage: RunUsage | undefined;
+  let resultUsage: RunUsage | undefined;
   const chunks: string[] = [];
 
   for (const { parsed } of events) {
@@ -129,6 +137,12 @@ export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
         chunks.push(stepObj.text_delta);
         finalMessage = chunks.join("").trim();
       }
+      if (stepObj.state === "DONE" && typeof stepObj.usage === "object" && stepObj.usage !== null) {
+        const u = extractGenericUsage(stepObj.usage as Record<string, unknown>);
+        if (u) {
+          stepUsage = accumulateUsage(stepUsage, u);
+        }
+      }
     } else if (kind === "message" || kind === "assistant" || kind === "delta") {
       const role = typeof parsed.role === "string" ? parsed.role : "assistant";
       if (role === "assistant" || kind === "assistant" || kind === "delta") {
@@ -150,6 +164,12 @@ export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
       if (!sessionId && typeof resultObj.conversation_id === "string" && resultObj.conversation_id.length > 0) {
         sessionId = resultObj.conversation_id;
       }
+      if (typeof resultObj.usage === "object" && resultObj.usage !== null) {
+        const u = extractGenericUsage(resultObj.usage as Record<string, unknown>);
+        if (u) {
+          resultUsage = u;
+        }
+      }
       const status = typeof resultObj.status === "string" ? resultObj.status.toUpperCase() : "";
       if (resultObj.is_error === true || status === "ERROR" || status === "FAILED") {
         reportedError = String(resultObj.error ?? resultObj.message ?? resultObj.response ?? "agy result error");
@@ -165,7 +185,7 @@ export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
     }
   }
 
-  return { sessionId, finalMessage, done, reportedError };
+  return { sessionId, finalMessage, done, reportedError, usage: resultUsage ?? stepUsage };
 }
 
 export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
@@ -173,6 +193,8 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
+  let stepUsage: RunUsage | undefined;
+  let finalUsage: RunUsage | undefined;
   const plainLines: string[] = [];
 
   for (const { raw, parsed } of events) {
@@ -183,6 +205,7 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
       continue;
     }
     const type = String(parsed.type ?? parsed.event ?? "");
+    const phase = String(parsed.phase ?? "");
     const maybeSession = parsed.sessionId ?? parsed.session_id ?? parsed.id;
     if (
       !sessionId &&
@@ -190,6 +213,19 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
       (type.includes("session") || type === "init" || type === "run.started" || maybeSession.startsWith("session"))
     ) {
       sessionId = maybeSession;
+    }
+
+    if (typeof parsed.usage === "object" && parsed.usage !== null) {
+      const u = extractGenericUsage(parsed.usage as Record<string, unknown>);
+      if (u) {
+        if (type === "final" || type === "result") {
+          finalUsage = u;
+        } else if (type === "status" && phase === "step_end") {
+          stepUsage = accumulateUsage(stepUsage, u);
+        } else if (!stepUsage && !finalUsage) {
+          stepUsage = u;
+        }
+      }
     }
 
     if (typeof parsed.text === "string" && (type.includes("message") || type.includes("final") || type.includes("result") || type.includes("assistant"))) {
@@ -207,7 +243,7 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
       }
     }
 
-    if (type.includes("complete") || type.includes("finish") || type.includes("end") || type === "result" || type === "done") {
+    if (type.includes("complete") || type.includes("finish") || type.includes("end") || type === "result" || type === "done" || type === "final") {
       done = true;
     }
     if (type === "error" || parsed.is_error === true || type.includes("fail")) {
@@ -220,7 +256,7 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
     done = true;
   }
 
-  return { sessionId, finalMessage, done, reportedError };
+  return { sessionId, finalMessage, done, reportedError, usage: finalUsage ?? stepUsage };
 }
 
 export function parsePiEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
@@ -228,6 +264,7 @@ export function parsePiEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
   let finalMessage: string | null = null;
   let done = false;
   let reportedError: string | null = null;
+  let usage: RunUsage | undefined;
 
   for (const { parsed } of events) {
     if (!parsed) {
@@ -238,6 +275,12 @@ export function parsePiEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
       sessionId = parsed.id;
     } else if (type === "message_end" && typeof parsed.message === "object" && parsed.message !== null) {
       const msg = parsed.message as Record<string, unknown>;
+      if (msg.role === "assistant" && typeof msg.usage === "object" && msg.usage !== null) {
+        const msgUsage = extractGenericUsage(msg.usage as Record<string, unknown>);
+        if (msgUsage) {
+          usage = accumulateUsage(usage, msgUsage);
+        }
+      }
       const stopReason = String(msg.stopReason ?? "");
       if (stopReason === "error" || stopReason === "aborted") {
         finalMessage = null;
@@ -259,7 +302,7 @@ export function parsePiEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
     }
   }
 
-  return { sessionId, finalMessage, done, reportedError };
+  return { sessionId, finalMessage, done, reportedError, usage };
 }
 
 export class AgyCliAdapter implements AgentAdapter {
@@ -289,6 +332,7 @@ export class AgyCliAdapter implements AgentAdapter {
     }
 
     try {
+      let streamedAgyUsage: RunUsage | undefined;
       const run = await runManagedJsonlProcess({
         command: launcher.command,
         args,
@@ -303,6 +347,21 @@ export class AgyCliAdapter implements AgentAdapter {
             if (typeof maybeSid === "string" && maybeSid.length > 0) {
               options.onSessionId?.(maybeSid);
             }
+            const stepObj = evt.parsed.step_update as Record<string, unknown> | undefined;
+            if (stepObj?.state === "DONE" && typeof stepObj.usage === "object" && stepObj.usage !== null) {
+              const u = extractGenericUsage(stepObj.usage as Record<string, unknown>);
+              if (u) {
+                streamedAgyUsage = accumulateUsage(streamedAgyUsage, u);
+                options.onUsage?.(streamedAgyUsage);
+              }
+            }
+            const resultObj = evt.parsed.result as Record<string, unknown> | undefined;
+            if (resultObj && typeof resultObj.usage === "object" && resultObj.usage !== null) {
+              const u = extractGenericUsage(resultObj.usage as Record<string, unknown>);
+              if (u) {
+                options.onUsage?.(u);
+              }
+            }
             options.onStreamEvent?.({
               kind: "agy.event",
               text: extractAgyStreamText(evt.parsed),
@@ -312,6 +371,10 @@ export class AgyCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
+        const partial = parseAgyEvents(run.events);
+        if (partial.usage) {
+          options.onUsage?.(partial.usage);
+        }
         throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
@@ -324,7 +387,7 @@ export class AgyCliAdapter implements AgentAdapter {
           `agy CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing response")}`,
         );
       }
-      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
       cleanup();
     }
@@ -374,6 +437,12 @@ export class GrokCliAdapter implements AgentAdapter {
               evt.parsed.session_id.length > 0
             ) {
               options.onSessionId?.(evt.parsed.session_id);
+            }
+            if (evt.parsed.type === "result" && typeof evt.parsed.usage === "object" && evt.parsed.usage !== null) {
+              const u = extractGenericUsage(evt.parsed.usage as Record<string, unknown>);
+              if (u) {
+                options.onUsage?.(u);
+              }
             }
             options.onStreamEvent?.({
               kind: "grok.event",
@@ -448,6 +517,7 @@ export class DshCliAdapter implements AgentAdapter {
     args.push(promptArg);
 
     try {
+      let streamedDshUsage: RunUsage | undefined;
       const run = await runManagedJsonlProcess({
         command: launcher.command,
         args,
@@ -461,6 +531,18 @@ export class DshCliAdapter implements AgentAdapter {
             if (typeof maybeSid === "string" && maybeSid.length > 0) {
               options.onSessionId?.(maybeSid);
             }
+            if (
+              evt.parsed.type === "status" &&
+              evt.parsed.phase === "step_end" &&
+              typeof evt.parsed.usage === "object" &&
+              evt.parsed.usage !== null
+            ) {
+              const u = extractGenericUsage(evt.parsed.usage as Record<string, unknown>);
+              if (u) {
+                streamedDshUsage = accumulateUsage(streamedDshUsage, u);
+                options.onUsage?.(streamedDshUsage);
+              }
+            }
             options.onStreamEvent?.({
               kind: "dsh.event",
               text: extractDshStreamText(evt.parsed),
@@ -472,6 +554,10 @@ export class DshCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
+        const partial = parseDshEvents(run.events);
+        if (partial.usage) {
+          options.onUsage?.(partial.usage);
+        }
         throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
@@ -484,7 +570,7 @@ export class DshCliAdapter implements AgentAdapter {
           `DSH CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing output")}`,
         );
       }
-      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
       cleanup();
     }
@@ -527,6 +613,7 @@ export class PiCliAdapter implements AgentAdapter {
     }
 
     try {
+      let streamedPiUsage: RunUsage | undefined;
       const run = await runManagedJsonlProcess({
         command: launcher.command,
         args,
@@ -539,6 +626,16 @@ export class PiCliAdapter implements AgentAdapter {
             if (evt.parsed.type === "session" && typeof evt.parsed.id === "string" && evt.parsed.id.length > 0) {
               options.onSessionId?.(evt.parsed.id);
             }
+            if (evt.parsed.type === "message_end" && typeof evt.parsed.message === "object" && evt.parsed.message !== null) {
+              const msg = evt.parsed.message as Record<string, unknown>;
+              if (msg.role === "assistant" && typeof msg.usage === "object" && msg.usage !== null) {
+                const u = extractGenericUsage(msg.usage as Record<string, unknown>);
+                if (u) {
+                  streamedPiUsage = accumulateUsage(streamedPiUsage, u);
+                  options.onUsage?.(streamedPiUsage);
+                }
+              }
+            }
             options.onStreamEvent?.({
               kind: "pi.event",
               text: extractPiStreamText(evt.parsed),
@@ -548,6 +645,10 @@ export class PiCliAdapter implements AgentAdapter {
         },
       });
       if (run.cancelled) {
+        const partial = parsePiEvents(run.events);
+        if (partial.usage) {
+          options.onUsage?.(partial.usage);
+        }
         throw new Error("Cancelled by user");
       }
       if (run.timedOut) {
@@ -560,7 +661,7 @@ export class PiCliAdapter implements AgentAdapter {
           `Pi CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing final message")}`,
         );
       }
-      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
       cleanup();
     }

@@ -347,24 +347,21 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
       if (method === "POST" && pathname === "/api/divergences") {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const actor = tokenCtx ? tokenCtx.agentId : String(body.actor ?? "member");
+        const refItemId =
+          typeof body.refItemId === "string" && body.refItemId.trim().length > 0
+            ? body.refItemId.trim()
+            : (tokenCtx?.itemId ?? undefined);
+        const extraPayload = refItemId
+          ? { refItemId, links: { derivedFrom: [refItemId] } }
+          : undefined;
         const item = kernel.board.openDivergence(
           actor,
           String(body.topic ?? ""),
           String(body.summary ?? ""),
           (body.options as never) ?? [],
+          extraPayload,
         );
-        if (tokenCtx?.itemId) {
-          kernel.board.amendItem({
-            itemId: item.id,
-            actor,
-            payloadPatch: {
-              refItemId: tokenCtx.itemId,
-              links: { derivedFrom: [tokenCtx.itemId] },
-            },
-            reason: "link-divergence",
-          });
-        }
-        sendJson(req, res, 201, { item: kernel.board.getItem(item.id)! });
+        sendJson(req, res, 201, { item });
         return;
       }
 
@@ -544,13 +541,31 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           if (!summary) {
             throw new KernelError("summary is required", 400);
           }
+          let effectiveSkipReview = auth.skipReview;
+          let alreadyMerged = false;
+          let mergeConflict = false;
+          if (effectiveSkipReview) {
+            const mergeCheck = kernel.autonomy.mergeBeforeAutoApprove(auth.itemId);
+            alreadyMerged = true;
+            if (mergeCheck.conflict) {
+              mergeConflict = true;
+              effectiveSkipReview = false;
+            }
+          }
           kernel.runtime.markRunSubmitted(runId, summary);
           const submitted = kernel.board.submitItem(auth.itemId, auth.agentId, summary, {
-            skipReview: auth.skipReview,
+            skipReview: effectiveSkipReview,
             runId,
           });
-          const postSubmit = kernel.autonomy.handleSubmission(auth.itemId, auth.agentId, summary);
-          sendJson(req, res, 200, { ok: true, ...submitted, ...postSubmit });
+          const postSubmit = kernel.autonomy.handleSubmission(auth.itemId, auth.agentId, summary, {
+            alreadyMerged,
+          });
+          sendJson(req, res, 200, {
+            ok: true,
+            ...submitted,
+            ...postSubmit,
+            ...(mergeConflict ? { mergeConflict: true } : {}),
+          });
           return;
         }
       }

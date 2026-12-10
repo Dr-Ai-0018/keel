@@ -153,7 +153,8 @@ export class RuntimeService {
   private keelUrl: string;
   private budget?: BudgetService;
   private worktree?: WorktreeService;
-  private onItemSubmitted?: (itemId: string, actor: string, summary: string) => void;
+  private onBeforeAutoApprove?: (itemId: string) => { conflict: boolean; conflictFiles?: string[] };
+  private onItemSubmitted?: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void;
   private shouldAutoApproveSubtasks?: () => boolean;
 
   private readonly activeSessions = new Set<string>();
@@ -195,7 +196,13 @@ export class RuntimeService {
     this.worktree = worktree;
   }
 
-  setOnItemSubmitted(handler: (itemId: string, actor: string, summary: string) => void): void {
+  setOnBeforeAutoApprove(handler: (itemId: string) => { conflict: boolean; conflictFiles?: string[] }): void {
+    this.onBeforeAutoApprove = handler;
+  }
+
+  setOnItemSubmitted(
+    handler: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void,
+  ): void {
     this.onItemSubmitted = handler;
   }
 
@@ -224,6 +231,18 @@ export class RuntimeService {
       )
       .run(runId, agent.id, itemId ?? null, prompt, startedAt);
 
+    this.board.appendEvent(
+      agent.id,
+      "run.started",
+      {
+        runId,
+        sliceId: itemId ?? null,
+        purpose: "recommend",
+        resumeSessionId: null,
+      },
+      itemId ?? null,
+    );
+
     const packet: ContextPacket = {
       intent: this.board.getActiveIntent(),
       slice: null,
@@ -234,6 +253,7 @@ export class RuntimeService {
       runId,
     };
 
+    let settled = false;
     try {
       const res = await adapter.invoke(agent, packet, {
         cwd: agent.cwd ?? this.workspaceDir,
@@ -241,7 +261,17 @@ export class RuntimeService {
         envOverrides: agent.env,
       });
       const durationMs = Date.now() - startMs;
-      const usageJson = res.usage ? JSON.stringify(res.usage) : null;
+      const normalizedUsage = this.normalizeRunUsage(
+        agent.adapter,
+        res.usage,
+        res.sessionId,
+        false,
+        agent.id,
+        itemId,
+        true,
+      );
+      const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
+      const summary = truncateSummary(res.output, 400);
       this.db
         .prepare(
           `UPDATE runs
@@ -251,12 +281,29 @@ export class RuntimeService {
         .run(
           res.sessionId ?? null,
           res.output,
-          truncateSummary(res.output, 400),
+          summary,
           usageJson,
           durationMs,
           new Date().toISOString(),
           runId,
         );
+      settled = true;
+      this.board.appendEvent(
+        agent.id,
+        "run.finished",
+        {
+          runId,
+          ok: true,
+          purpose: "recommend",
+          state: "finished",
+          sessionId: res.sessionId ?? null,
+          durationMs,
+          summary,
+          submitted: false,
+          ...(normalizedUsage ? { usage: normalizedUsage } : {}),
+        },
+        itemId ?? null,
+      );
       return res.output;
     } catch (err) {
       const durationMs = Date.now() - startMs;
@@ -266,7 +313,33 @@ export class RuntimeService {
           `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
         )
         .run(error, durationMs, new Date().toISOString(), runId);
+      settled = true;
+      this.board.appendEvent(
+        agent.id,
+        "run.finished",
+        {
+          runId,
+          ok: false,
+          purpose: "recommend",
+          state: "failed",
+          sessionId: null,
+          error,
+          durationMs,
+          summary: error.slice(0, 400),
+          submitted: false,
+        },
+        itemId ?? null,
+      );
       throw err;
+    } finally {
+      if (!settled) {
+        const durationMs = Date.now() - startMs;
+        this.db
+          .prepare(
+            `UPDATE runs SET status = 'failed', error = 'Recommendation aborted unexpectedly', duration_ms = ?, finished_at = ? WHERE id = ? AND status = 'running'`,
+          )
+          .run(durationMs, new Date().toISOString(), runId);
+      }
     }
   }
 
@@ -329,8 +402,8 @@ export class RuntimeService {
   recoverInterruptedRuns(): number {
     const now = new Date().toISOString();
     const staleRuns = this.db
-      .prepare(`SELECT id, agent_id, slice_id FROM runs WHERE status IN ('queued', 'running')`)
-      .all() as Array<{ id: string; agent_id: string; slice_id: string | null }>;
+      .prepare(`SELECT id, agent_id, slice_id, purpose FROM runs WHERE status IN ('queued', 'running')`)
+      .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string | null }>;
 
     for (const row of staleRuns) {
       this.db
@@ -338,7 +411,7 @@ export class RuntimeService {
           `UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`,
         )
         .run("Interrupted by kernel restart", now, row.id);
-      if (row.slice_id) {
+      if (row.slice_id && (!row.purpose || row.purpose === "task")) {
         const item = this.board.getItem(row.slice_id);
         if (item && item.status !== "resolved" && item.owner === row.agent_id) {
           this.db
@@ -454,9 +527,19 @@ export class RuntimeService {
     isResumed: boolean,
     agentId: string,
     itemId?: string,
+    markUnreported = false,
   ): RunUsage | undefined {
     if (!rawUsage) {
-      return undefined;
+      return markUnreported ? { unreported: true } : undefined;
+    }
+    const hasMetrics =
+      rawUsage.inputTokens !== undefined ||
+      rawUsage.outputTokens !== undefined ||
+      rawUsage.cachedInputTokens !== undefined ||
+      rawUsage.cacheCreationTokens !== undefined ||
+      rawUsage.totalCostUsd !== undefined;
+    if (!hasMetrics) {
+      return markUnreported ? { unreported: true } : undefined;
     }
     // Claude CLI reports session-cumulative total_cost_usd; convert to per-run incremental cost.
     if (adapterKind === "claude-cli" && rawUsage.totalCostUsd !== undefined && sessionId) {
@@ -624,10 +707,30 @@ export class RuntimeService {
     if (!agent) {
       throw new KernelError(`Agent not registered: ${agentId}`, 400, "AGENT_NOT_FOUND");
     }
+    const existingBefore = this.board.getItem(itemId);
+    if (!existingBefore) {
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    this.board.assertClaimableLeaf(existingBefore);
+    // Check budget BEFORE claiming ownership or mutating payload so a 409 never leaves the card stuck.
+    this.budget?.assertWithinBudget();
 
+    const prevOwner = existingBefore.owner;
+    const prevOwnerState = existingBefore.ownerState;
     let item = this.board.claimOwner(itemId, agentId, "editing");
+
+    const autonomyObj =
+      item.payload.autonomy && typeof item.payload.autonomy === "object"
+        ? (item.payload.autonomy as { review?: string })
+        : undefined;
+    const hasExplicitAutonomyReview =
+      autonomyObj?.review === "human" ||
+      autonomyObj?.review === "peer" ||
+      autonomyObj?.review === "none";
+
     const payloadPatch: Record<string, unknown> = {};
-    if (options.skipReview !== undefined) {
+    // Do not let a default `skipReview: false` overwrite an explicit `payload.autonomy.review`.
+    if (options.skipReview === true || (options.skipReview !== undefined && !hasExplicitAutonomyReview)) {
       payloadPatch.skipReview = options.skipReview;
     }
     if (options.timeoutMs !== undefined) {
@@ -650,23 +753,37 @@ export class RuntimeService {
       options.prompt?.trim() ||
       `Work on assigned task [${item.id}] "${item.title}". ${item.summary} When finished, submit your summary via \`keel submit\` or a \`\`\`keel-result\`\`\` block.`;
 
-    const autonomyObj =
-      item.payload.autonomy && typeof item.payload.autonomy === "object"
-        ? (item.payload.autonomy as { review?: string })
-        : undefined;
     const effectiveSkipReview =
-      options.skipReview ??
-      (autonomyObj?.review === "none" ? true : autonomyObj?.review ? false : item.payload.skipReview === true);
+      options.skipReview === true
+        ? true
+        : hasExplicitAutonomyReview
+          ? autonomyObj!.review === "none"
+          : (options.skipReview ?? item.payload.skipReview === true);
 
-    const { runId, queued } = this.enqueueRun(agentId, effectivePrompt, {
-      sliceId: item.id,
-      purpose: "task",
-      timeoutMs: effectiveTimeoutMs,
-      skipReview: effectiveSkipReview,
-      requireSubmission: true,
-    });
-
-    return { runId, queued, item };
+    try {
+      const { runId, queued } = this.enqueueRun(agentId, effectivePrompt, {
+        sliceId: item.id,
+        purpose: "task",
+        timeoutMs: effectiveTimeoutMs,
+        skipReview: effectiveSkipReview,
+        requireSubmission: true,
+      });
+      return { runId, queued, item };
+    } catch (err) {
+      // Roll back ownership if enqueueing fails after claim.
+      if (prevOwner !== agentId) {
+        if (prevOwner === null) {
+          this.db
+            .prepare(`UPDATE board_items SET owner = NULL, owner_state = ?, updated_at = ? WHERE id = ?`)
+            .run(prevOwnerState, new Date().toISOString(), item.id);
+        } else {
+          this.db
+            .prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
+            .run(prevOwner, prevOwnerState, new Date().toISOString(), item.id);
+        }
+      }
+      throw err;
+    }
   }
 
   enqueueRun(
@@ -1086,6 +1203,7 @@ export class RuntimeService {
         Boolean(usedResumeId && resolvedSessionId === usedResumeId),
         agentId,
         options.sliceId,
+        true,
       );
       const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
 
@@ -1247,11 +1365,20 @@ export class RuntimeService {
     if (ctx.itemId && block.submit && !ctx.submitted) {
       ctx.submitted = true;
       ctx.submitSummary = block.submit;
+      let effectiveSkipReview = ctx.skipReview;
+      let alreadyMerged = false;
+      if (effectiveSkipReview && this.onBeforeAutoApprove) {
+        const mergeCheck = this.onBeforeAutoApprove(ctx.itemId);
+        alreadyMerged = true;
+        if (mergeCheck.conflict) {
+          effectiveSkipReview = false;
+        }
+      }
       this.board.submitItem(ctx.itemId, ctx.agentId, block.submit, {
-        skipReview: ctx.skipReview,
+        skipReview: effectiveSkipReview,
         runId: ctx.runId,
       });
-      this.onItemSubmitted?.(ctx.itemId, ctx.agentId, block.submit);
+      this.onItemSubmitted?.(ctx.itemId, ctx.agentId, block.submit, { alreadyMerged });
     }
   }
 }

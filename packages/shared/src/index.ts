@@ -165,6 +165,8 @@ export interface RunUsage {
   totalCostUsd?: number;
   /** False when `inputTokens` excludes `cachedInputTokens` (normalized default). */
   inputTokensIncludesCache?: boolean;
+  /** True when the CLI/adapter did not report token or cost usage. */
+  unreported?: boolean;
 }
 
 export interface RunSummary {

@@ -257,9 +257,25 @@ export class BlackboardService {
     topic: string,
     summary: string,
     options: DivergenceOption[],
+    extraPayload?: Record<string, unknown>,
   ): BoardItem<DivergencePayload> {
     if (options.length < 2) {
       throw new Error("A divergence requires at least two competing options.");
+    }
+    const refItemId =
+      typeof extraPayload?.refItemId === "string" && extraPayload.refItemId.trim().length > 0
+        ? extraPayload.refItemId.trim()
+        : undefined;
+    const payload: Record<string, unknown> = {
+      ...(extraPayload ?? {}),
+      topic,
+      options,
+    };
+    if (refItemId) {
+      payload.refItemId = refItemId;
+      if (!payload.links) {
+        payload.links = { derivedFrom: [refItemId] };
+      }
     }
     const item = this.createItem({
       zone: "divergences",
@@ -267,10 +283,19 @@ export class BlackboardService {
       title: topic,
       summary,
       author: actor,
-      payload: { topic, options },
+      payload,
     }) as BoardItem<DivergencePayload>;
 
-    this.appendEvent(actor, "divergence.opened", { topic, optionCount: options.length }, item.id);
+    this.appendEvent(
+      actor,
+      "divergence.opened",
+      {
+        topic,
+        optionCount: options.length,
+        ...(refItemId ? { refItemId } : {}),
+      },
+      item.id,
+    );
     return item;
   }
 

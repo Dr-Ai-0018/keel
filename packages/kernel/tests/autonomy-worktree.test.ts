@@ -9,6 +9,9 @@ import { createKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
 import { extractJsonFromText } from "../src/services/autonomy.ts";
 import { formatCommitMessage } from "../src/services/worktree.ts";
+import { parseClaudeEvents } from "../src/adapters/cli-harness.ts";
+import { parseAgyEvents, parseDshEvents, parsePiEvents } from "../src/adapters/extra-harnesses.ts";
+import { buildSafeEnv, isHostSessionEnvKey } from "../src/infrastructure/process-runner.ts";
 
 function runGit(cwd: string, args: string[]): string {
   const res = spawnSync("git", args, {
@@ -508,5 +511,222 @@ test("M6a: swarm re-offers unclaimed cards periodically even when board set is u
     assert.ok(offers.length >= 2, `Expected periodic re-offer (>=2), got ${offers.length}`);
   } finally {
     kernel.close();
+  }
+});
+
+test("M6a smoke regressions: budget pre-check, recommend lifecycle, usage parsers, env strip, escalation event, skipReview merge conflict & wallMs", async () => {
+  // 1. CLI usage parsers for agy, grok (camelCase), dsh (multi-step), pi (multi-message + cost)
+  const toEvents = (lines: string[]) => lines.map((raw) => ({ raw, parsed: JSON.parse(raw) as Record<string, unknown> }));
+
+  const grokOut = parseClaudeEvents(
+    toEvents([
+      '{"type":"system","subtype":"init","session_id":"grok_1"}',
+      '{"type":"result","subtype":"success","result":"ok","usage":{"inputTokens":16655,"outputTokens":22,"cacheReadTokens":1152,"cacheWriteTokens":0}}',
+    ]),
+  );
+  assert.equal(grokOut.usage?.inputTokens, 16655);
+  assert.equal(grokOut.usage?.outputTokens, 22);
+  assert.equal(grokOut.usage?.cachedInputTokens, 1152);
+  assert.equal(grokOut.usage?.cacheCreationTokens, 0);
+
+  const agyOut = parseAgyEvents(
+    toEvents([
+      '{"event":"init","conversation_id":"agy_1","init":{}}',
+      '{"event":"result","result":{"conversation_id":"agy_1","status":"SUCCESS","response":"ok","usage":{"input_tokens":10662,"output_tokens":241,"cache_read_tokens":100}}}',
+    ]),
+  );
+  assert.equal(agyOut.usage?.inputTokens, 10662);
+  assert.equal(agyOut.usage?.outputTokens, 241);
+  assert.equal(agyOut.usage?.cachedInputTokens, 100);
+
+  const dshOut = parseDshEvents(
+    toEvents([
+      '{"type":"session","sessionId":"session-1"}',
+      '{"type":"status","phase":"step_end","turn":1,"step":1,"usage":{"inputTokens":1000,"outputTokens":20}}',
+      '{"type":"status","phase":"step_end","turn":1,"step":2,"usage":{"inputTokens":500,"outputTokens":10}}',
+      '{"type":"final","sessionId":"session-1","text":"done"}',
+    ]),
+  );
+  assert.equal(dshOut.usage?.inputTokens, 1500);
+  assert.equal(dshOut.usage?.outputTokens, 30);
+
+  const piOut = parsePiEvents(
+    toEvents([
+      '{"type":"session","id":"pi_1"}',
+      '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"step1"}],"usage":{"input":500,"output":100,"cacheRead":200,"cacheWrite":0,"cost":{"total":0,"totalFromProvider":false}}}}',
+      '{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"step2"}],"usage":{"input":50,"output":25,"cacheRead":300,"cacheWrite":10,"cost":{"total":0.005,"totalFromProvider":true}}}}',
+      '{"type":"agent_end","willRetry":false}',
+    ]),
+  );
+  assert.equal(piOut.usage?.inputTokens, 550);
+  assert.equal(piOut.usage?.outputTokens, 125);
+  assert.equal(piOut.usage?.cachedInputTokens, 500);
+  assert.equal(piOut.usage?.cacheCreationTokens, 10);
+  assert.equal(piOut.usage?.totalCostUsd, 0.005);
+
+  // 2. Host env stripping: ANTHROPIC_BASE_URL & CLAUDE_CODE_ACCOUNT_UUID stripped unless overridden
+  assert.equal(isHostSessionEnvKey("ANTHROPIC_BASE_URL"), true);
+  assert.equal(isHostSessionEnvKey("CLAUDE_CODE_ACCOUNT_UUID"), true);
+  const prevBase = process.env.ANTHROPIC_BASE_URL;
+  const prevAcct = process.env.CLAUDE_CODE_ACCOUNT_UUID;
+  process.env.ANTHROPIC_BASE_URL = "https://host-leak.example";
+  process.env.CLAUDE_CODE_ACCOUNT_UUID = "host-uuid";
+  try {
+    const cleanEnv = buildSafeEnv();
+    assert.equal(cleanEnv.ANTHROPIC_BASE_URL, undefined);
+    assert.equal(cleanEnv.CLAUDE_CODE_ACCOUNT_UUID, undefined);
+    const overriddenEnv = buildSafeEnv({ ANTHROPIC_BASE_URL: "https://member.example", CLAUDE_CONFIG_DIR: "/tmp/claude-isolated" });
+    assert.equal(overriddenEnv.ANTHROPIC_BASE_URL, "https://member.example");
+    assert.equal(overriddenEnv.CLAUDE_CONFIG_DIR, "/tmp/claude-isolated");
+  } finally {
+    if (prevBase === undefined) delete process.env.ANTHROPIC_BASE_URL;
+    else process.env.ANTHROPIC_BASE_URL = prevBase;
+    if (prevAcct === undefined) delete process.env.CLAUDE_CODE_ACCOUNT_UUID;
+    else process.env.CLAUDE_CODE_ACCOUNT_UUID = prevAcct;
+  }
+
+  // 3. Budget pre-check (does not leave card claimed), wallMs resets on update, skipReview=false preserves autonomy.review,
+  //    recommend emits run.finished & marks unreported usage, escalation emits item.reviewed & refItemId on creation
+  const repoDir = createTempGitRepo();
+  const worktreesBase = fs.mkdtempSync(path.join(os.tmpdir(), "keel-wt-smoke-"));
+  const kernel = createKernel(
+    { dbPath: ":memory:", workspaceDir: repoDir },
+    {
+      autoWake: false,
+      mockHandler: async (_agent, packet, options) => {
+        if (packet.prompt.includes("Keel secretary brain")) {
+          return '{"candidates":[{"agentId":"m-worker","score":0.9,"reason":"ok"}]}';
+        }
+        if (packet.slice?.title === "SkipReview conflict task") {
+          fs.writeFileSync(path.join(options.cwd, "README.md"), "# Demo\nfrom-skip-review\n", "utf8");
+          return '```keel-result\n{"submit":"edited README in skipReview mode"}\n```';
+        }
+        return '```keel-result\n{"submit":"done"}\n```';
+      },
+    },
+  );
+  kernel.worktree.updateConfig({ enabled: true, baseDir: worktreesBase, keepOnDone: false });
+
+  try {
+    kernel.db.prepare(`DELETE FROM agents WHERE id NOT IN ('tianqing-secretary')`).run();
+    kernel.runtime.registerAgent({
+      id: "m-brain",
+      name: "Brain",
+      adapter: "mock",
+      role: "secretary",
+      capabilities: ["recommendation"],
+      status: "idle",
+    });
+    kernel.runtime.registerAgent({
+      id: "m-worker",
+      name: "Worker",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+    kernel.autonomy.updateConfig({ secretaryBrainAgentId: "m-brain", secretaryBrainTimeoutMs: 5_000 });
+
+    // 3a. Recommend finishes cleanly, emits run.finished, marks unreported usage, and does not block assign
+    const recCard = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Recommend lifecycle check",
+      summary: "Check recommend run state",
+      author: "human-owner",
+      payload: { autonomy: { review: "none" } },
+    });
+    await kernel.autonomy.recommendAssignees(recCard.id);
+    const recRun = kernel.runtime.listRuns({ itemId: recCard.id }).find((r) => r.purpose === "recommend");
+    assert.equal(recRun?.state, "finished");
+    assert.equal(recRun?.usage?.unreported, true);
+    assert.ok(
+      kernel.board.listEvents(0, 200).some((e) => e.kind === "run.finished" && e.payload.purpose === "recommend"),
+      "Expected run.finished event for recommend run",
+    );
+
+    // 3b. assignItem with skipReview: false must NOT overwrite payload.autonomy.review === "none"
+    kernel.runtime.assignItem(recCard.id, "m-worker", { skipReview: false });
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.board.getItem(recCard.id)?.status, "resolved");
+
+    // 3c. Budget wallMs resets when configured after startup
+    await new Promise((r) => setTimeout(r, 80));
+    const snap = kernel.budget.updateLimits({ maxWallMs: 5_000 });
+    assert.ok(snap.used.wallMs < 50, `Expected wallMs to reset on limit set, got ${snap.used.wallMs}`);
+    assert.equal(snap.exhausted, false);
+
+    // 3d. Budget exhausted before assignItem must NOT leave card claimed
+    kernel.budget.updateLimits({ maxRuns: 1 }); // recCard already consumed 1 task run
+    const blockedCard = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Should stay unclaimed",
+      summary: "Budget is exhausted",
+      author: "human-owner",
+    });
+    assert.throws(
+      () => kernel.runtime.assignItem(blockedCard.id, "m-worker"),
+      (err: unknown) => err instanceof Error && "code" in err && (err as { code?: string }).code === "BUDGET_EXHAUSTED",
+    );
+    const afterReject = kernel.board.getItem(blockedCard.id)!;
+    assert.equal(afterReject.owner, null);
+    assert.equal(afterReject.ownerState, "idle");
+
+    // Reset budget for remaining checks
+    kernel.budget.updateLimits({ maxRuns: null, maxWallMs: null, reset: true });
+
+    // 3e. Peer review escalate emits item.reviewed AND divergence has refItemId on creation (no follow-up item.amended)
+    const escCard = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Escalated card",
+      summary: "Will be escalated",
+      author: "human-owner",
+      payload: { autonomy: { review: "peer" } },
+    });
+    kernel.board.claimOwner(escCard.id, "m-worker", "editing");
+    kernel.board.submitItem(escCard.id, "m-worker", "Ready for peer review");
+    const escRes = kernel.autonomy.submitPeerReview(escCard.id, "peer-rev", "escalate", "Need human call");
+    assert.equal(escRes.escalated, true);
+    assert.equal(escRes.divergence?.payload.refItemId, escCard.id);
+    const revEvents = kernel.board.listEvents(0, 500).filter((e) => e.kind === "item.reviewed" && e.refId === escCard.id);
+    assert.equal(revEvents.length, 1);
+    assert.equal(revEvents[0]?.payload.verdict, "escalate");
+    assert.equal(revEvents[0]?.payload.escalated, true);
+    const divAmends = kernel.board
+      .listEvents(0, 500)
+      .filter((e) => e.kind === "item.amended" && e.refId === escRes.divergence?.id);
+    assert.equal(divAmends.length, 0, "Divergence should carry refItemId on creation without follow-up amend");
+
+    // 3f. SkipReview merge conflict must NOT mark card as resolved
+    const conflictCard = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "SkipReview conflict task",
+      summary: "Will conflict on merge",
+      author: "human-owner",
+      payload: { autonomy: { review: "none" } },
+    });
+    // Pre-create worktree and advance main branch on README.md to force a conflict
+    kernel.worktree.ensureWorktree(conflictCard, repoDir);
+    fs.writeFileSync(path.join(repoDir, "README.md"), "# Demo\nfrom-main-branch\n", "utf8");
+    runGit(repoDir, ["add", "README.md"]);
+    runGit(repoDir, ["commit", "-m", "chore: advance main"]);
+
+    kernel.runtime.assignItem(conflictCard.id, "m-worker");
+    await kernel.runtime.waitIdle();
+
+    const conflictAfter = kernel.board.getItem(conflictCard.id)!;
+    assert.equal(conflictAfter.status, "active", "SkipReview card with merge conflict must NOT become resolved");
+    assert.equal(conflictAfter.ownerState, "reviewing");
+    assert.ok(
+      kernel.board.listEvents(0, 500).some((e) => e.kind === "worktree.conflict" && e.refId === conflictCard.id),
+    );
+    kernel.worktree.removeWorktree(conflictCard.id, repoDir, "abandoned");
+  } finally {
+    kernel.close();
+    fs.rmSync(worktreesBase, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });

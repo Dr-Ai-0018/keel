@@ -64,8 +64,9 @@ export function createKernel(
   runtime.setBudgetService(budget);
   runtime.setWorktreeService(worktree);
   runtime.setAutoApproveSubtasksProvider(() => autonomy.getConfig().autoApproveSubtasks);
-  runtime.setOnItemSubmitted((itemId, actor, summary) => {
-    autonomy.handleSubmission(itemId, actor, summary);
+  runtime.setOnBeforeAutoApprove((itemId) => autonomy.mergeBeforeAutoApprove(itemId));
+  runtime.setOnItemSubmitted((itemId, actor, summary, opts) => {
+    autonomy.handleSubmission(itemId, actor, summary, opts);
   });
 
   const defaultAutoWake =

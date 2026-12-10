@@ -105,7 +105,7 @@ export const DEFAULT_AGENTS: AgentDescriptor[] = [
     role: "member",
     capabilities: ["reasoning", "coding", "analysis"],
     status: "idle",
-    extraArgs: [],
+    extraArgs: ["--permission-mode", "danger-full-access"],
   },
   {
     id: "pi-member",

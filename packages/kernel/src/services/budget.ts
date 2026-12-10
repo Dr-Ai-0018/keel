@@ -10,6 +10,7 @@ export class BudgetService {
   private limits: BudgetLimits;
   private startedAt: string;
   private startedAtMs: number;
+  private wallStartedAtMs: number;
   private exhaustedNotified = false;
 
   constructor(db: DatabaseSync, board: BlackboardService, limits: Partial<BudgetLimits> = {}) {
@@ -17,6 +18,7 @@ export class BudgetService {
     this.board = board;
     this.limits = { ...DEFAULT_BUDGET_LIMITS, ...limits };
     this.startedAtMs = Date.now();
+    this.wallStartedAtMs = this.startedAtMs;
     this.startedAt = new Date(this.startedAtMs).toISOString();
   }
 
@@ -26,10 +28,15 @@ export class BudgetService {
 
   updateLimits(patch: Partial<BudgetLimits> & { reset?: boolean }): BudgetSnapshot {
     const { reset, ...limitPatch } = patch;
+    const now = Date.now();
     this.limits = { ...this.limits, ...limitPatch };
     if (reset) {
-      this.startedAtMs = Date.now();
+      this.startedAtMs = now;
+      this.wallStartedAtMs = now;
       this.startedAt = new Date(this.startedAtMs).toISOString();
+    } else if (typeof limitPatch.maxWallMs === "number") {
+      // Start counting wall time from the moment the wall-clock limit is configured.
+      this.wallStartedAtMs = now;
     }
     const snap = this.getSnapshot();
     if (!snap.exhausted) {
@@ -62,7 +69,7 @@ export class BudgetService {
       tokens,
       costUsd: Number(costUsd.toFixed(6)),
       runs: rows.length,
-      wallMs: Math.max(0, Date.now() - this.startedAtMs),
+      wallMs: Math.max(0, Date.now() - this.wallStartedAtMs),
     };
   }
 

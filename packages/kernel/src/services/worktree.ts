@@ -282,7 +282,7 @@ export class WorktreeService {
         "tianqing-secretary",
         `合并分支 ${info.branch} 到 ${info.targetBranch} 发生冲突：${fileList}`,
       );
-      const divergence = this.board.openDivergence(
+      this.board.openDivergence(
         "tianqing-secretary",
         `工作副本合并冲突：${item.title}`,
         `分支 ${info.branch} 合回 ${info.targetBranch} 冲突，涉及文件：${fileList}。工作副本已保留在 ${info.path}。`,
@@ -300,11 +300,7 @@ export class WorktreeService {
             rationale: `保留当前改动参考，通知原成员基于 ${info.targetBranch} 重新整合`,
           },
         ],
-      );
-      this.board.amendItem({
-        itemId: divergence.id,
-        actor: "tianqing-secretary",
-        payloadPatch: {
+        {
           refItemId: item.id,
           reason: "worktree_merge_conflict",
           conflictFiles,
@@ -312,8 +308,7 @@ export class WorktreeService {
           branch: info.branch,
           links: { derivedFrom: [item.id] },
         },
-        reason: "worktree:conflict-link",
-      });
+      );
 
       return { ok: false, conflict: true, conflictFiles };
     }

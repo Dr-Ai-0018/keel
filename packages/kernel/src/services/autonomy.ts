@@ -394,7 +394,24 @@ export class AutonomyService {
     return sortByAvailability(members)[0]!;
   }
 
-  handleSubmission(itemId: string, authorId: string, submitSummary: string): { peerReviewRunId?: string } {
+  mergeBeforeAutoApprove(itemId: string): { conflict: boolean; conflictFiles?: string[] } {
+    const item = this.board.getItem(itemId);
+    if (!item) {
+      return { conflict: false };
+    }
+    const merge = this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
+    return {
+      conflict: Boolean(merge.conflict),
+      conflictFiles: merge.conflictFiles,
+    };
+  }
+
+  handleSubmission(
+    itemId: string,
+    authorId: string,
+    submitSummary: string,
+    options: { alreadyMerged?: boolean } = {},
+  ): { peerReviewRunId?: string } {
     const item = this.board.getItem(itemId);
     if (!item) {
       return {};
@@ -402,8 +419,10 @@ export class AutonomyService {
     const policy = this.resolveItemAutonomy(item);
 
     if (policy.review === "none") {
-      // Auto-approved (skipReview) -> merge worktree if present
-      this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
+      // Auto-approved (skipReview) -> merge worktree if not already merged before resolve
+      if (!options.alreadyMerged && item.status === "resolved") {
+        this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
+      }
       return {};
     }
 
@@ -494,7 +513,10 @@ export class AutonomyService {
     }
 
     if (verdict === "escalate") {
-      return this.escalateReviewToHuman(existing, reviewerId, comment || "复核成员判断存在分歧，请人类拍板。", Number(existing.payload.rejectionCount ?? 0));
+      const rejectionCount = Number(existing.payload.rejectionCount ?? 0);
+      const escalateComment = comment || "复核成员判断存在分歧，请人类拍板。";
+      this.recordEscalatedReview(existing, reviewerId, "escalate", escalateComment, rejectionCount);
+      return this.escalateReviewToHuman(this.board.getItem(itemId)!, reviewerId, escalateComment, rejectionCount);
     }
 
     if (verdict === "approve") {
@@ -510,12 +532,7 @@ export class AutonomyService {
     const prevRejections = Number(existing.payload.rejectionCount ?? 0);
     const nextRejections = prevRejections + 1;
     if (nextRejections >= this.config.maxRejectionsBeforeEscalate) {
-      this.board.amendItem({
-        itemId,
-        actor: reviewerId,
-        payloadPatch: { rejectionCount: nextRejections },
-        reason: "peer-review:rejection-threshold",
-      });
+      this.recordEscalatedReview(existing, reviewerId, "changes", comment, nextRejections);
       return this.escalateReviewToHuman(
         this.board.getItem(itemId)!,
         reviewerId,
@@ -556,6 +573,43 @@ export class AutonomyService {
     return { item: reviewed.item, rerunId };
   }
 
+  private recordEscalatedReview(
+    item: BoardItem,
+    reviewerId: string,
+    verdict: "changes" | "escalate",
+    comment: string,
+    rejectionCount: number,
+  ): void {
+    this.board.amendItem({
+      itemId: item.id,
+      actor: reviewerId,
+      payloadPatch: {
+        rejectionCount,
+        lastReview: {
+          verdict,
+          comment,
+          by: reviewerId,
+          at: new Date().toISOString(),
+          escalated: true,
+        },
+      },
+      reason: verdict === "escalate" ? "peer-review:escalate" : "peer-review:rejection-threshold",
+    });
+    this.board.appendEvent(
+      reviewerId,
+      "item.reviewed",
+      {
+        verdict,
+        comment,
+        previousOwner: item.owner,
+        by: reviewerId,
+        rejectionCount,
+        escalated: true,
+      },
+      item.id,
+    );
+  }
+
   private escalateReviewToHuman(
     item: BoardItem,
     reviewerId: string,
@@ -582,20 +636,15 @@ export class AutonomyService {
           rationale: reason,
         },
       ],
-    );
-    this.board.amendItem({
-      itemId: divergence.id,
-      actor: reviewerId,
-      payloadPatch: {
+      {
         refItemId: item.id,
         reason: "peer_review_escalated",
         rejectionCount,
         reviewerId,
         links: { derivedFrom: [item.id] },
       },
-      reason: "peer-review:escalate",
-    });
-    return { item, escalated: true, divergence: this.board.getItem(divergence.id)! };
+    );
+    return { item, escalated: true, divergence };
   }
 
   claimItemForAgent(
@@ -626,6 +675,10 @@ export class AutonomyService {
       );
     }
 
+    if (options.autoStart !== false) {
+      this.budget.assertWithinBudget();
+    }
+
     const claimed = this.board.claimOwner(itemId, agentId, "editing", {
       self: options.self ?? true,
       reason,
@@ -634,13 +687,20 @@ export class AutonomyService {
     if (options.autoStart !== false) {
       const policy = this.resolveItemAutonomy(claimed);
       const effectivePrompt = `You claimed task [${claimed.id}] "${claimed.title}". ${claimed.summary} When finished, submit your summary via \`keel submit "<summary>"\`.`;
-      const queued = this.runtime.enqueueRun(agentId, effectivePrompt, {
-        sliceId: claimed.id,
-        purpose: "task",
-        skipReview: policy.review === "none",
-        requireSubmission: true,
-      });
-      return { item: claimed, runId: queued.runId, queued: queued.queued };
+      try {
+        const queued = this.runtime.enqueueRun(agentId, effectivePrompt, {
+          sliceId: claimed.id,
+          purpose: "task",
+          skipReview: policy.review === "none",
+          requireSubmission: true,
+        });
+        return { item: claimed, runId: queued.runId, queued: queued.queued };
+      } catch (err) {
+        if (!existing.owner) {
+          this.board.releaseOwner(claimed.id, "tianqing-secretary", "idle");
+        }
+        throw err;
+      }
     }
 
     return { item: claimed };
