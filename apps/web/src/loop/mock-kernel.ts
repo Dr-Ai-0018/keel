@@ -11,7 +11,7 @@
  *   「不提交」   works, then ends without submitting (unsubmitted)
  *   「子卡」     also files a subtask that waits for your approval
  *   「受阻」     marks the card blocked and stops
- * `&tick=<ms>` sets the pace (default 1200 ms per step).
+ * `&tick=<ms>` sets the pace (default 1200 ms per step); `&legacy=1` plays a kernel without §12.
  */
 import type { AgentDescriptor, BoardItem, LedgerEvent, SecretaryBriefing } from "@keel/shared";
 import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
@@ -87,6 +87,7 @@ export class MockKernel {
   private listeners = new Set<(event: LedgerEvent) => void>();
   private counter = 0;
   readonly tick = tickFromUrl();
+  readonly legacy = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("legacy") === "1";
 
   private agents: AgentDescriptor[] = [
     { id: "claude-member", name: "Claude", adapter: "claude-cli", role: "member", capabilities: ["代码", "文档", "复核"], status: "idle" },
@@ -475,6 +476,11 @@ export class MockKernel {
     const q = url.searchParams;
     let m: RegExpMatchArray | null;
 
+    // `&legacy=1`: answer like a kernel from before the core loop, to check the web degrades.
+    if (this.legacy && (path.startsWith("/api/runs") || /^\/api\/items\//.test(path))) {
+      return { status: 404, body: { error: `Not found: ${method} ${path}` } };
+    }
+
     if (method === "GET" && path === "/api/agents") {
       return {
         status: 200,
@@ -561,3 +567,5 @@ function json(status: number, body: unknown): Response {
 }
 
 export const mockKernel = new MockKernel();
+// Handy from devtools: __keelMock.events, __keelMock.runs.
+(globalThis as { __keelMock?: MockKernel }).__keelMock = mockKernel;
