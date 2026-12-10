@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, usePresence, useReducedMotion } from "motion/react";
-import { Check, ChevronRight, Compass, CornerUpLeft, LocateFixed, X } from "lucide-react";
+import { Check, ChevronRight, Compass, CornerUpLeft, Eye, LocateFixed, X } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
@@ -571,6 +571,7 @@ function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; 
       transition={{ ...transition, opacity: { duration: 0.35, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
+      data-state={node.state}
       aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       // The name may be cut short on the bone; the full one is always a hover away.
       title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击钻进这条龙骨" : null].filter(Boolean).join("\n")}
@@ -654,6 +655,7 @@ function Vertebra({ v, transition, appear, highlighted, onPress }: { v: LVertebr
       transition={{ ...transition, opacity: { duration: 0.3, delay: appear ?? 0 }, scale: { type: "spring", stiffness: 260, damping: 18, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
+      data-state={node.state}
       aria-label={`${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       aria-hidden={v.self || undefined}
       tabIndex={v.self ? -1 : undefined}
@@ -690,6 +692,13 @@ function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highl
     return (
       <span className={`${base} border-[1.5px] border-line-strong bg-surface-muted text-ink-3`} style={style}>
         <X size={size * 0.55} strokeWidth={2.4} aria-hidden="true" />
+      </span>
+    );
+  // Submitted, waiting for your eyes: amber, never the green tick until approved.
+  if (node.state === "review")
+    return (
+      <span className={`${base} border-2 border-attention bg-attention-soft text-attention`} style={style}>
+        <Eye size={size * 0.55} strokeWidth={2.4} aria-hidden="true" />
       </span>
     );
   if ((node.state === "running" || node.state === "claimed") && node.owner) {

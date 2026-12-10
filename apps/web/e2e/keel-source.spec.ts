@@ -41,7 +41,7 @@ test("a proper tree becomes milestones, tasks, steps and a side keel", () => {
       card("t1", { keel: { parent: "m1" }, ownerState: "done", status: "resolved" }),
       card("t2", { keel: { parent: "m2", order: 2 }, owner: "codex-member", ownerState: "editing" }),
       card("t3", { keel: { parent: "m2", order: 1 } }),
-      card("s1", { keel: { parent: "t2", order: 1 }, ownerState: "done" }),
+      card("s1", { keel: { parent: "t2", order: 1 }, ownerState: "done", status: "resolved" }),
       card("s2", { keel: { parent: "t2", order: 2 }, owner: "codex-member", ownerState: "editing" }),
       card("side", { keel: { parent: "m2", lane: "side" } }),
     ),
@@ -60,6 +60,39 @@ test("a proper tree becomes milestones, tasks, steps and a side keel", () => {
   ]);
   expect(t2.state).toBe("running");
   expect(m2.branches.map((b) => [b.id, b.lane])).toEqual([["side", "side"]]);
+});
+
+test("only resolved is done: submitted and legacy released-as-done cards wait for review", () => {
+  const { root } = deriveFromBoard(
+    board(
+      card("m1", { keel: { kind: "milestone" } }),
+      card("approved", { keel: { parent: "m1" }, status: "resolved", ownerState: "done" }),
+      card("submitted", { keel: { parent: "m1" }, owner: "claude-member", ownerState: "reviewing" }),
+      card("legacy", { keel: { parent: "m1" }, ownerState: "done" }),
+    ),
+    {},
+  );
+  const m1 = rib(root, "m1");
+  expect(m1.children.map((n) => [n.id, n.state])).toEqual([
+    ["approved", "done"],
+    ["submitted", "review"],
+    ["legacy", "review"],
+  ]);
+  // A milestone is not done while any of its cards is only waiting for review.
+  expect(m1.state).not.toBe("done");
+});
+
+test("a member's subtask (keel.kind 'subtask') still hangs under its parent", () => {
+  const { root } = deriveFromBoard(
+    board(
+      card("m1", { keel: { kind: "milestone" } }),
+      card("t", { keel: { parent: "m1" } }),
+      { ...card("sub"), payload: { needsApproval: true, keel: { parent: "t", kind: "subtask" } } },
+    ),
+    {},
+  );
+  const t = rib(root, "m1").children.find((n) => n.id === "t")!;
+  expect(ids(t.children)).toEqual(["sub"]);
 });
 
 test("cards without a keel hint hang under 当前任务", () => {

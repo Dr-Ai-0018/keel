@@ -6,7 +6,8 @@
  * The renderer only knows this tree; where the tree comes from is the source's job.
  */
 
-export type KeelState = "todo" | "claimed" | "running" | "done" | "abandoned";
+/** "review": submitted, waiting for the human. Not finished — only an approved card is "done". */
+export type KeelState = "todo" | "claimed" | "running" | "review" | "done" | "abandoned";
 export type KeelLane = "main" | "side" | "experiment";
 
 export interface KeelNode {
@@ -51,7 +52,7 @@ export function rollUp(node: KeelNode): KeelNode {
     return { ...node, children, branches };
   }
   const allDone = children.every(isFinished);
-  const anyActive = children.some((c) => c.state === "running" || c.state === "claimed" || c.state === "done");
+  const anyActive = children.some((c) => c.state === "running" || c.state === "claimed" || c.state === "review" || c.state === "done");
   const state: KeelState =
     node.state === "abandoned" ? "abandoned" : allDone ? "done" : anyActive ? (children.some((c) => c.state === "running") ? "running" : "claimed") : "todo";
   return { ...node, children, branches, state };

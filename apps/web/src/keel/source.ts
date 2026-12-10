@@ -1,4 +1,5 @@
 import { readItemLinks, readKeelPayload, type BoardItem, type DivergencePayload, type KeelPayload, type LedgerEvent, type OwnerState } from "@keel/shared";
+import { awaitingReview } from "../lib/loop-types";
 import type { AgentRun } from "../store/society";
 import { rollUp, type KeelLane, type KeelNode, type KeelState, type KeelTree } from "./model";
 
@@ -9,12 +10,22 @@ import { rollUp, type KeelLane, type KeelNode, type KeelState, type KeelTree } f
  */
 function hints(item: BoardItem): KeelPayload {
   const read = readKeelPayload(item);
-  return read.invalid.length > 0 ? {} : read.keel;
+  if (read.invalid.length === 0) return read.keel;
+  // The kernel draft files member subtasks with keel.kind "subtask", which the shared reader
+  // does not know. It is a task under its parent, so keep the rest of the hint.
+  const raw = item.payload.keel as Record<string, unknown> | undefined;
+  if (read.invalid.length === 1 && read.invalid[0] === "kind" && raw?.kind === "subtask") return read.keel;
+  return {};
 }
 
-function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState {
+/**
+ * Only `status = resolved` is done (§1, §5). A submitted card waits for review; so does a legacy
+ * card released as "done" without being resolved — nobody approved it.
+ */
+export function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState {
   if (item.status === "archived") return "abandoned";
-  if (item.status === "resolved" || item.ownerState === "done") return "done";
+  if (item.status === "resolved") return "done";
+  if (awaitingReview(item)) return "review";
   if (item.owner) return running[item.owner]?.sliceId === item.id ? "running" : "claimed";
   return "todo";
 }
@@ -161,12 +172,29 @@ export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[]
       createdAt.set(event.refId, event.seq);
     }
   }
-  const state = new Map<string, { owner: string | null; ownerState: OwnerState; superseded: boolean; resolution: boolean }>();
+  const state = new Map<string, { owner: string | null; ownerState: OwnerState; superseded: boolean; resolution: boolean; resolved: boolean }>();
   const running: Record<string, AgentRun> = {};
   for (const event of history) {
     if (event.seq > seq) break;
     const id = event.refId;
-    const cur = id ? (state.get(id) ?? { owner: null, ownerState: "idle" as OwnerState, superseded: false, resolution: false }) : null;
+    const cur = id ? (state.get(id) ?? { owner: null, ownerState: "idle" as OwnerState, superseded: false, resolution: false, resolved: false }) : null;
+    // Core-loop events (not in @keel/shared's kind union yet).
+    switch (event.kind as string) {
+      case "item.submitted":
+        if (id && cur) state.set(id, event.payload.skipReview === true ? { ...cur, owner: null, ownerState: "done", resolved: true } : { ...cur, ownerState: "reviewing" });
+        break;
+      case "item.reviewed":
+        if (id && cur) state.set(id, event.payload.verdict === "approve" ? { ...cur, owner: null, ownerState: "done", resolved: true } : { ...cur, ownerState: "editing" });
+        break;
+      case "item.amended": {
+        const changes = event.payload.changes as { status?: string } | undefined;
+        if (id && cur && changes?.status) state.set(id, { ...cur, resolved: changes.status === "resolved" });
+        break;
+      }
+      case "run.cancelled":
+        if (running[event.actor]?.runId === event.payload.runId) delete running[event.actor];
+        break;
+    }
     switch (event.kind) {
       case "owner.claimed":
         if (id && cur) state.set(id, { ...cur, owner: String(event.payload.owner ?? event.actor), ownerState: (event.payload.state as OwnerState) ?? "editing" });
@@ -182,7 +210,7 @@ export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[]
         if (id && cur) state.set(id, { ...cur, resolution: true });
         break;
       case "run.started":
-        running[event.actor] = { runId: String(event.payload.runId ?? ""), sliceId: (event.payload.sliceId as string | null) ?? null, startedAt: event.at };
+        running[event.actor] = { runId: String(event.payload.runId ?? ""), sliceId: ((event.payload.itemId ?? event.payload.sliceId) as string | null) ?? null, startedAt: event.at };
         break;
       case "run.finished":
         if (running[event.actor]?.runId === event.payload.runId) delete running[event.actor];
@@ -200,7 +228,17 @@ export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[]
       ...item,
       owner: s?.owner ?? null,
       ownerState: s?.ownerState ?? "idle",
-      status: s?.superseded ? "superseded" : item.zone === "divergences" ? (s?.resolution ? item.status : "active") : item.status === "archived" ? item.status : "active",
+      status: s?.superseded
+        ? "superseded"
+        : item.zone === "divergences"
+          ? s?.resolution
+            ? item.status
+            : "active"
+          : item.status === "archived"
+            ? item.status
+            : s?.resolved
+              ? "resolved"
+              : "active",
       payload: item.zone === "divergences" && !s?.resolution && payload.resolution ? { ...payload, resolution: undefined } : item.payload,
     });
   }

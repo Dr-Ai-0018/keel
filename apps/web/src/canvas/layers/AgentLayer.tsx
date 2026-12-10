@@ -17,7 +17,7 @@ function describe(agent: AgentDescriptor, spot: Spot, sliceTitle: string | undef
 
 /** Members as tokens on the shared ground. They walk; they are not seated by the UI. */
 export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spots: Map<string, Spot> }) {
-  const { level, running, items } = useScene();
+  const { level, running, items, queues } = useScene();
   const ui = useUi();
   const reduce = useReducedMotion();
 
@@ -28,7 +28,8 @@ export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spo
         if (!spot) return null;
         const isRunning = Boolean(running[agent.id]);
         const sliceTitle = spot.sliceId ? items.get(spot.sliceId)?.title : undefined;
-        const label = describe(agent, spot, sliceTitle, isRunning);
+        const queued = queues.get(agent.id) ?? 0;
+        const label = `${describe(agent, spot, sliceTitle, isRunning)}${queued > 0 ? `，还有 ${queued} 项排队` : ""}`;
         const ring =
           spot.mode === "owner" ? "border-write border-2" : spot.mode === "visiting" ? "border-read/60 border-2 border-dashed" : "border-line-strong";
         return (
@@ -49,6 +50,15 @@ export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spo
               style={{ width: SIZE, height: SIZE }}
             >
               {agentInitials(agent)}
+              {queued > 0 && (
+                <span
+                  aria-hidden="true"
+                  data-queue={queued}
+                  className="absolute -top-1.5 -right-2 min-w-[18px] rounded-full border-2 border-surface bg-ink px-1 text-[10px] leading-[14px] font-semibold text-white tabular-nums"
+                >
+                  +{queued}
+                </span>
+              )}
               {(isRunning || agent.status === "error") && (
                 <span
                   aria-hidden="true"

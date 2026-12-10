@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Check } from "lucide-react";
+import { Check, Eye } from "lucide-react";
 import { SecretaryDock } from "../secretary/SecretaryDock";
 import { agentColor, initialsOf } from "../lib/labels";
 import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
@@ -28,16 +28,18 @@ export function KeelRail({
   const loose = tree.root.children.find((n) => n.id === CURRENT_ID);
   const looseCount = loose ? loose.children.length + loose.branches.length : 0;
   const current = focus.children[currentIndex(focus)];
-  const { busy, waiting } = useMemo(() => {
+  const { busy, waiting, review } = useMemo(() => {
     const busy: KeelNode[] = [];
     const waiting: KeelNode[] = [];
+    const review: KeelNode[] = [];
     for (const { node, depth } of walk(focus)) {
       if (depth === 0 || node.kind === "milestone" || node.children.length > 0) continue;
       if (node.state === "running" || node.state === "claimed") busy.push(node);
+      else if (node.state === "review") review.push(node);
       else if (node.state === "todo") waiting.push(node);
     }
     busy.sort((a, b) => (a.state === b.state ? 0 : a.state === "running" ? -1 : 1));
-    return { busy, waiting };
+    return { busy, waiting, review };
   }, [focus]);
   const unit = focus.kind === "root" ? "个里程碑" : "项";
 
@@ -112,6 +114,7 @@ export function KeelRail({
           {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">方向稿 D 的示意，不是真实进度。去掉地址里的 ?keel=sample 看真实黑板。</p>}
         </div>
 
+        {review.length > 0 && <RailList title="待你复核" nodes={review} onLocate={onLocate} empty="" />}
         <RailList title="在做" nodes={busy} onLocate={onLocate} empty="此刻没人在这一段上。" />
         <RailList title="待认领" nodes={waiting} onLocate={onLocate} empty="没有待认领的任务。" />
       </section>
@@ -126,7 +129,15 @@ export function KeelRail({
               <Check size={8} strokeWidth={3} />
             </span>
           }
-          text="完成"
+          text="完成（复核通过）"
+        />
+        <Legend
+          dot={
+            <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-attention bg-attention-soft text-attention">
+              <Eye size={8} strokeWidth={3} />
+            </span>
+          }
+          text="待复核"
         />
         <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-experiment bg-attention-soft" />} text="试验" />
         <span className="col-span-2 flex items-center gap-1.5">

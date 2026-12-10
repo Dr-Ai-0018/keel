@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import type { BoardItem } from "@keel/shared";
-import { OWNER_STATE_LABEL, ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
+import { ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
+import { useLatestRuns, useQueueLengths } from "../loop/hooks";
+import { cardStatus } from "../loop/status";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { membersOf } from "../canvas/layers/spots";
@@ -9,13 +11,6 @@ import { SecretaryDock } from "../secretary/SecretaryDock";
 
 const ORDER: ZoneKey[] = ["divergences", "tasks", "artifacts", "ideas", "proposals"];
 
-function statusText(item: BoardItem): string {
-  if (item.status === "superseded") return "已被替代";
-  if (item.status === "resolved") return "已了结";
-  if (item.owner) return `${actorName(item.owner)} · ${OWNER_STATE_LABEL[item.ownerState]}`;
-  if (item.ownerState === "done") return "已完成";
-  return item.zone === "tasks" ? "待认领" : "";
-}
 
 /**
  * The same shared ground as a reading list: the keyboard and narrow-screen
@@ -28,6 +23,8 @@ export function ListView() {
   const running = useSociety((s) => s.running);
   const loaded = useSociety((s) => s.loaded);
   const error = useSociety((s) => s.error);
+  const latestRuns = useLatestRuns();
+  const queues = useQueueLengths();
 
   const intent = useMemo(() => [...items.values()].find((i) => i.zone === "intent" && i.status === "active"), [items]);
   const byZone = useMemo(() => {
@@ -90,6 +87,7 @@ export function ListView() {
                         <span className="block leading-tight">{actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}</span>
                         <span className="block text-[11.5px] leading-tight text-ink-3">
                           {running[agent.id] ? "运行中" : owned ? `持有「${owned.title}」` : "休息中"}
+                          {(queues.get(agent.id) ?? 0) > 0 && ` · 排队 ${queues.get(agent.id)}`}
                         </span>
                       </span>
                     </button>
@@ -113,6 +111,7 @@ export function ListView() {
                 <ul className="divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-surface">
                   {list.map((item) => {
                     const action = zone === "divergences" && item.status === "active";
+                    const status = cardStatus(item, latestRuns.get(item.id), { withOwner: true });
                     return (
                       <li key={item.id}>
                         <button
@@ -126,8 +125,8 @@ export function ListView() {
                             <span className="block truncate text-[14px]">{item.title}</span>
                             {item.summary && <span className="block truncate text-[12.5px] text-ink-3">{item.summary}</span>}
                           </span>
-                          <span className={`shrink-0 text-[12px] ${action ? "font-medium text-attention" : "text-ink-3"}`}>
-                            {action ? "等你拍板" : statusText(item)}
+                          <span className={`shrink-0 text-[12px] ${action || status?.needsYou ? "font-medium text-attention" : "text-ink-3"}`}>
+                            {action ? "等你拍板" : (status?.text ?? "")}
                           </span>
                         </button>
                       </li>

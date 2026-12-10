@@ -1,22 +1,14 @@
 import { memo } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
-import { OWNER_STATE_LABEL, ZONE_META, actorName, zoneOf } from "../../lib/labels";
+import { ZONE_META, actorName, zoneOf } from "../../lib/labels";
+import { cardStatus } from "../../loop/status";
 import { NODE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
-import { Beacon, Chip, SideHandles, ZONE_ICON, type ChipTone } from "./parts";
+import { Beacon, Chip, SideHandles, ZONE_ICON } from "./parts";
 
 export type ItemNodeType = Node<NodeData, "item">;
 
-function statusChip(item: NodeData["item"]): { tone: ChipTone; text: string } | null {
-  if (item.status === "superseded") return { tone: "muted", text: "已被替代" };
-  if (item.status === "archived") return { tone: "muted", text: "已归档" };
-  if (item.status === "resolved") return { tone: "decision", text: "已了结" };
-  if (item.owner) return { tone: "write", text: OWNER_STATE_LABEL[item.ownerState] };
-  if (item.ownerState === "done") return { tone: "decision", text: "已完成" };
-  if (item.zone === "tasks") return { tone: "neutral", text: "待认领" };
-  return null;
-}
 
 function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
   const support = Array.isArray(payload.support) ? payload.support.length : 0;
@@ -38,10 +30,10 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
 
 function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
   const { item } = data;
-  const { level, attention, agentsById } = useScene();
+  const { level, attention, agentsById, latestRuns } = useScene();
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
-  const chip = statusChip(item);
+  const chip = cardStatus(item, latestRuns.get(item.id));
   const briefing = attention.get(item.id);
   const faded = item.status === "superseded" || item.status === "archived";
 

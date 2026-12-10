@@ -22,6 +22,7 @@ import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/sha
 import { useSociety } from "../store/society";
 import { prefersReducedMotion, useUi } from "../app/ui";
 import { AgentLayer } from "./layers/AgentLayer";
+import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
@@ -281,9 +282,11 @@ export function SocietyCanvas({
     return map;
   }, [briefings]);
   const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
+  const latestRuns = useLatestRuns();
+  const queues = useQueueLengths();
   const scene = useMemo(
-    () => ({ level, attention, agentsById, running, items }),
-    [level, attention, agentsById, running, items],
+    () => ({ level, attention, agentsById, running, items, latestRuns, queues }),
+    [level, attention, agentsById, running, items, latestRuns, queues],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {

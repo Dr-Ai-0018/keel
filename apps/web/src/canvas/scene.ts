@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { AgentDescriptor, BoardItem, SecretaryBriefing } from "@keel/shared";
 import type { AgentRun } from "../store/society";
+import type { LedgerRun } from "../store/loop-runs";
 
 /** Participation depth, expressed through zoom. */
 export type ZoomLevel = "overview" | "near" | "detail";
@@ -23,6 +24,10 @@ export interface SceneContextValue {
   agentsById: Map<string, AgentDescriptor>;
   running: Record<string, AgentRun>;
   items: Map<string, BoardItem>;
+  /** Newest run per card (core loop). */
+  latestRuns: Map<string, LedgerRun>;
+  /** Runs waiting per member. */
+  queues: Map<string, number>;
 }
 
 export const SceneContext = createContext<SceneContextValue | null>(null);
