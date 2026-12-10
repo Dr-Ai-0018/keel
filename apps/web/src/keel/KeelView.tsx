@@ -10,7 +10,7 @@ import { api } from "../lib/api";
 import { findPath, type KeelNode, type KeelTree } from "./model";
 import { deriveFromBoard, snapshotAt } from "./source";
 import { sampleKeel } from "./sample";
-import { layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra, type Tone } from "./layout";
+import { SKULL, TAIL_W, fin, layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra, type Tone } from "./layout";
 import { KeelRail } from "./KeelRail";
 import { ReplayBar } from "./ReplayBar";
 
@@ -20,7 +20,7 @@ const RAIL_W = 296;
 const LANE_WIDTH = [3, 2.4, 1.6, 1.1, 1];
 const TONE: Record<Tone, { stroke: string; dash?: string; opacity?: number }> = {
   "spine-future": { stroke: "var(--color-ink-3)", dash: "6 6" },
-  rib: { stroke: "var(--color-ink)" },
+  rib: { stroke: "var(--color-intent)" },
   "rib-done": { stroke: "var(--color-ink)", opacity: 0.55 },
   "rib-plan": { stroke: "var(--color-ink-3)", dash: "5 5" },
   side: { stroke: "var(--color-side)" },
@@ -125,13 +125,17 @@ export function KeelView() {
     const h = el.clientHeight;
     const { minX, maxX, minY, maxY } = l.bounds;
     // Shrink a little to show the whole level when that keeps text readable; otherwise frame "now".
-    const k = Math.max(0.6, Math.min(1, (h - 40) / (maxY - minY), Math.max(0.8, (w - 48) / (maxX - minX))));
+    // Whole level if it fits; otherwise from "now" to the pearl, so the head and its goal are in view.
+    const wide = (w - 48) / (maxX - minX) < 0.8;
+    const spanW = wide ? l.goal.x + 60 - (l.now - 60) : maxX - minX;
+    const k = Math.max(wide ? 0.56 : 0.6, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / spanW));
     const content = (maxX - minX) * k;
     let x: number;
     if (content <= w - 48) x = 24 + (w - 48 - content) / 2 - minX * k;
     else {
-      x = Math.min(24 - minX * k, 100 - l.now * k);
-      x = Math.max(x, w - 24 - maxX * k);
+      x = Math.min(24 - minX * k, w - 24 - (l.goal.x + 60) * k);
+      // Never at the cost of the stage being worked on.
+      if (x + l.now * k < 24) x = 60 - l.now * k;
     }
     const y = h / 2 - ((minY + maxY) / 2) * k;
     setCam({ x, y, k });
@@ -275,7 +279,7 @@ export function KeelView() {
                 style={{ left: minX, top: minY, width: maxX - minX, height: maxY - minY }}
                 viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
               >
-                <Spine from={layout.spine.from} solidTo={layout.spine.solidTo} to={layout.spine.to} />
+                <Spine from={layout.spine.from} solidTo={layout.spine.solidTo} to={layout.spine.to} head={layout.head} />
                 <AnimatePresence>
                   {layout.paths.map((p) => {
                     const s = TONE[p.tone];
@@ -306,6 +310,10 @@ export function KeelView() {
                   const color = MARK[m.tone];
                   if (m.kind === "cross")
                     return <path key={m.key} d={`M${m.x - 4} ${m.y - 4}l8 8M${m.x + 4} ${m.y - 4}l-8 8`} stroke={color} strokeWidth={1.6} />;
+                  if (m.kind === "joint" && (m.r ?? 3) >= 5)
+                    return (
+                      <ellipse key={m.key} cx={m.x} cy={m.y} rx={m.r! * 1.35} ry={m.r! * 1.15} fill="var(--color-surface)" stroke="var(--color-ink)" strokeWidth={1.4} />
+                    );
                   if (m.kind === "joint")
                     return (
                       <g key={m.key}>
@@ -317,6 +325,8 @@ export function KeelView() {
                     return <path key={m.key} d={`M${m.x} -11 V11`} stroke="var(--color-ink-3)" strokeWidth={1.4} strokeLinecap="round" opacity={0.7} />;
                   return <circle key={m.key} cx={m.x} cy={m.y} r={3.2} fill={m.filled ? color : "var(--color-surface)"} stroke={color} strokeWidth={1.4} />;
                 })}
+                <DragonHead x={layout.head} transition={t} />
+                <Pearl x={layout.goal.x} />
               </svg>
 
               <HeadCard focus={focus} isRoot={isRoot} onOpen={(el) => focus.itemId && ui.openItem(focus.itemId, { returnFocus: el })} />
@@ -351,10 +361,7 @@ export function KeelView() {
                 ))}
               </AnimatePresence>
 
-              <div className="pointer-events-none absolute" style={{ left: layout.goal.x - 9, top: -9 }}>
-                <div className="size-[18px] rotate-45 rounded-[3px] border-[1.5px] border-dashed border-ink-3 bg-surface" />
-              </div>
-              <div className="pointer-events-none absolute w-[120px] text-center text-[11px] text-ink-3" style={{ left: layout.goal.x - 60, top: 18 }}>
+              <div className="pointer-events-none absolute w-[120px] text-center text-[11px] text-ink-3" style={{ left: layout.goal.x - 60, top: 28 }}>
                 {isRoot ? (
                   <>
                     <b className="block text-[12px] text-ink">{tree.goal.title}</b>
@@ -434,34 +441,103 @@ function Grow({
 }
 
 /**
- * The main keel: a straight, strong bone that tapers toward the goal, ringed by
- * vertebrae. What is still ahead is a row of faint beads, not yet bone.
+ * The spine: a thin tail curling out of the intent card, then a chain of vertebrae
+ * that thickens toward the head — the further the work has come, the stronger the
+ * body. Ahead of the head, the way to the pearl is a row of faint beads.
  */
-function Spine({ from, solidTo, to }: { from: number; solidTo: number; to: number }) {
-  const span = Math.max(1, to - from);
-  const half = (x: number) => 5.2 - 3 * ((x - from) / span);
-  const rings: number[] = [];
-  for (let x = from + 20; x < solidTo - 12; x += 30) rings.push(x);
+/** Scales along the back rise and fall a little, so the ridge never reads as a saw. */
+const SCALE_RHYTHM = [1, 0.55, 0.8, 0.45, 0.95, 0.6, 0.7];
+
+function Spine({ from, solidTo, to, head }: { from: number; solidTo: number; to: number; head: number }) {
+  const body = from + TAIL_W;
+  const span = Math.max(1, solidTo - body);
+  const t = (x: number) => Math.min(1, Math.max(0, (x - body) / span));
+  const half = (x: number) => 2.6 + 3 * t(x);
+  const bones: number[] = [];
+  for (let x = body + 12; x < solidTo - 6; x += 13) bones.push(x);
   const ahead: number[] = [];
-  for (let x = solidTo + 14; x < to - 4; x += 12) ahead.push(x);
+  const start = Number.isNaN(head) ? solidTo : head + SKULL + 10;
+  for (let x = start + 8; x < to - 22; x += 13) ahead.push(x);
   return (
     <g>
       {ahead.map((x) => (
-        <circle key={x} cx={x} cy={0} r={1.6} fill="var(--color-ink-3)" opacity={0.55} />
+        <circle key={x} cx={x} cy={0} r={1.6} fill="var(--color-ink-3)" opacity={0.5} />
       ))}
-      {solidTo > from + 2 && (
+      {/* the tail: curls once, with a small fin */}
+      <path
+        d={`M${body + 2} 0 C${body - 16} 0,${body - 22} 7,${body - 36} 6 C${body - 48} 5,${from + 10} -4,${from + 2} -2`}
+        fill="none"
+        stroke="var(--color-ink)"
+        strokeWidth={1.6}
+        strokeLinecap="round"
+        opacity={0.75}
+      />
+      <path d={`M${body - 26} 4 Q${body - 34} -6 ${body - 44} -10 Q${body - 36} -2 ${body - 38} 5 Z`} fill="var(--color-ink)" opacity={0.45} />
+      {solidTo > body + 2 && (
         <>
           <path
-            d={`M${from} ${-half(from)} Q${(from + solidTo) / 2} ${-half(from) - 0.6} ${solidTo} ${-half(solidTo)} A${half(solidTo)} ${half(solidTo)} 0 0 1 ${solidTo} ${half(solidTo)} Q${(from + solidTo) / 2} ${half(from) + 0.6} ${from} ${half(from)} Z`}
+            d={`M${body} ${-half(body)} L${solidTo} ${-half(solidTo)} L${solidTo} ${half(solidTo)} L${body} ${half(body)} Z`}
             fill="var(--color-ink)"
           />
-          {/* a thin highlight along the top gives the bone some body */}
-          <path d={`M${from + 6} ${-half(from) + 1.3} L${solidTo - 6} ${-half(solidTo) + 1.1}`} stroke="var(--color-canvas)" strokeWidth={0.8} opacity={0.28} strokeLinecap="round" />
-          {rings.map((x) => (
-            <path key={x} d={`M${x} ${-half(x) - 1.2} q1.6 ${half(x) + 1.2} 0 ${2 * half(x) + 2.4}`} stroke="var(--color-canvas)" strokeWidth={1.1} fill="none" opacity={0.38} />
+          {/* a low ridge of scales runs the whole back, rising toward the head */}
+          {bones.map((x, i) =>
+            i % 2 ? null : (
+              <path key={`s${x}`} d={fin(x, (4 + 7 * t(x)) * SCALE_RHYTHM[(i / 2) % SCALE_RHYTHM.length]!, 7, 0.75)} transform={`translate(0 ${-half(x) + 0.5})`} fill="var(--color-ink)" opacity={0.22} />
+            ),
+          )}
+          {/* segment joints notch the bone, so it reads as vertebrae and not a rod */}
+          {bones.map((x) => (
+            <path key={x} d={`M${x} ${-half(x) - 0.8} q1.8 ${half(x) + 0.8} 0 ${2 * half(x) + 1.6}`} stroke="var(--color-canvas)" strokeWidth={1.3} fill="none" opacity={0.6} />
           ))}
+          <path d={`M${body + 4} ${-half(body) + 0.9} L${solidTo - 4} ${-half(solidTo) + 1.1}`} stroke="var(--color-canvas)" strokeWidth={0.8} opacity={0.25} strokeLinecap="round" />
         </>
       )}
+    </g>
+  );
+}
+
+/** The head at "now": a skull with swept-back horns, looking at the pearl. */
+function DragonHead({ x, transition }: { x: number; transition: object }) {
+  if (Number.isNaN(x)) return null;
+  const c = "var(--color-intent)";
+  return (
+    <motion.g initial={false} animate={{ x }} transition={transition}>
+      <g transform="scale(1.45)">
+        {/* horns sweep back over the neck; the long one forks once, like antlers */}
+        <path d="M22 -17 C14 -38 -2 -52 -28 -60" fill="none" stroke={c} strokeWidth={3} strokeLinecap="round" />
+        <path d="M5 -42 L-8 -55" fill="none" stroke={c} strokeWidth={1.8} strokeLinecap="round" />
+        <path d="M-10 -50 L-16 -64" fill="none" stroke={c} strokeWidth={1.5} strokeLinecap="round" />
+        <path d="M36 -19 C33 -31 25 -39 12 -44" fill="none" stroke={c} strokeWidth={2} strokeLinecap="round" />
+        {/* a mane flowing back from the skull */}
+        <path d="M6 -11 Q-6 -22 -22 -24 Q-10 -15 -4 -6 Z" fill={c} opacity={0.45} />
+        {/* lower jaw, a little open */}
+        <path d="M8 6 C24 14 50 16 70 9 L66 5 C50 9 30 9 14 4 Z" fill="var(--color-surface)" stroke={c} strokeWidth={1.5} strokeLinejoin="round" />
+        {/* skull and upper jaw */}
+        <path
+          d="M0 -8 C12 -22 42 -25 60 -15 L80 -6 C83 -3 81 0 77 0 C60 1 40 2 24 4 C12 5 4 4 0 1 Z"
+          fill="var(--color-surface)"
+          stroke={c}
+          strokeWidth={1.8}
+          strokeLinejoin="round"
+        />
+        <path d="M30 -17 Q40 -24 52 -17" fill="none" stroke={c} strokeWidth={1.8} strokeLinecap="round" />
+        <circle cx={42} cy={-11} r={2.6} fill={c} />
+        <circle cx={74} cy={-5} r={1} fill={c} />
+        <path d="M40 2 l1.5 3.5 M50 1.5 l1.5 3.5 M60 1 l1.5 3" stroke={c} strokeWidth={1} strokeLinecap="round" />
+      </g>
+    </motion.g>
+  );
+}
+
+/** The goal: the pearl the dragon swims toward. */
+function Pearl({ x }: { x: number }) {
+  const c = "var(--color-intent)";
+  return (
+    <g>
+      <circle cx={x} cy={0} r={20} fill="none" stroke={c} strokeWidth={0.8} strokeDasharray="2 3" opacity={0.7} />
+      <circle cx={x} cy={0} r={13} fill="var(--color-surface)" stroke={c} strokeWidth={1.6} />
+      <circle cx={x} cy={0} r={7} fill={c} opacity={0.55} />
+      <circle cx={x - 4} cy={-5} r={2.4} fill="var(--color-surface)" opacity={0.8} />
     </g>
   );
 }

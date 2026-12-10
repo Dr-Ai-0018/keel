@@ -1,17 +1,18 @@
 import { countDone, currentIndex, isFinished, type KeelNode } from "./model";
 
 /**
- * Pure layout of the keel, drawn as a keel and not as a commit graph.
+ * Pure layout of the keel, drawn as a dragon's skeleton swimming toward its pearl.
  *
- * - The main keel runs left → right from the intent to the goal and sets the direction.
- *   Milestones are its stages, sitting on it as capsules.
- * - Inside an open stage, every work direction is a rib: a small keel that leaves the
- *   spine at an angle, alternating up and down. It never merges back into the spine.
- * - A rib's own tasks grow on that rib as short spurs. A task that has tasks of its own
- *   becomes a finer rib growing out of its parent rib, and its tasks grow on it — the same
- *   grammar one level down (fractal). Deeper levels open by drilling in.
- * - Side quests leave the spine below, run their own course and come back; experiments
- *   leave and do not come back.
+ * - The spine runs left → right: a thin tail at the original intent, a body that
+ *   thickens stage by stage, the head at "now", and the goal ahead as the pearl.
+ *   Milestones sit on the spine as capsules.
+ * - Inside an open stage, every work direction is a vertebra with a dorsal spine
+ *   swept back over the body; its height says how much work it holds. Its own tasks
+ *   hang below on a belly rib as spurs, and a task with tasks of its own grows a finer
+ *   rib off that rib — the same grammar one level down (fractal).
+ * - Walked stages fold into a low ridge of small spines; stages ahead are bare spine.
+ * - Side quests are claws: they reach down from the body and come back. Experiments
+ *   are whiskers: they trail from the head and do not come back.
  *
  * Coordinates: spine at y = 0; "up" is negative y.
  */
@@ -76,6 +77,8 @@ export interface KeelLayout {
   spine: { from: number; solidTo: number; to: number };
   /** Where the current stage starts: the camera frames from here. */
   now: number;
+  /** Where the head sits: the back of the skull, on the spine. */
+  head: number;
   goal: { x: number; y: number };
   stages: LStage[];
   lanes: LLane[];
@@ -92,8 +95,25 @@ export interface LayoutOptions {
 }
 
 export const HEAD_W = 150;
-/** Ribs lean forward, toward the goal. */
-const RIB = { cos: Math.cos((58 * Math.PI) / 180), sin: Math.sin((58 * Math.PI) / 180) };
+/** The thin, curling tail between the intent card and the body. */
+export const TAIL_W = 64;
+/** The skull's length along the spine, from its back to the snout. */
+export const SKULL = 118;
+/** Belly ribs hang down from the body and sweep a little back, toward the tail. */
+const BELLY = { cos: Math.cos((74 * Math.PI) / 180), sin: Math.sin((74 * Math.PI) / 180), lean: -1 as const };
+/** How far a dorsal spine's tip sweeps back per unit of height. */
+const SWEEP = 0.5;
+/**
+ * A dragon's ridge rises and falls: neighbouring spines of equal work still differ a
+ * little, in a fixed rhythm, so the back never reads as a comb.
+ */
+const RHYTHM = [1, 0.84, 1.12, 0.9, 1.04, 0.8, 0.96];
+const rhythm = (i: number) => RHYTHM[i % RHYTHM.length]!;
+function countAll(node: KeelNode): number {
+  return node.children.reduce((n, c) => n + 1 + countAll(c), 0);
+}
+/** A dorsal spine grows with the work it holds, but never towers over the rest. */
+const dorsalHeight = (node: KeelNode, i: number) => Math.min(150, (60 + 20 * Math.sqrt(countAll(node))) * rhythm(i));
 /** Finer ribs grow off a rib at a shallow angle, on the far side from its spurs. */
 const SUB = { cos: Math.cos((20 * Math.PI) / 180), sin: Math.sin((20 * Math.PI) / 180) };
 const FIRST = 42; // along a rib, from the spine to its first spur
@@ -151,6 +171,16 @@ export function taper(a: Pt, c: Pt, b: Pt, w0: number, w1: number): string {
     .join(" L");
   const r = Math.max(0.4, w1 / 2);
   return `M${pts} A${f(r)} ${f(r)} 0 0 1 ${f(end[0])} ${f(end[1])} L${back} Z`;
+}
+/**
+ * A dorsal spine: a fin with a wide base on the spine and a sharp tip swept back
+ * toward the tail. Its back edge dips a little, its front edge swells, like a flame.
+ */
+export function fin(bx: number, h: number, w: number, sweep: number): string {
+  const tx = bx - h * sweep;
+  const a = bx - w / 2;
+  const b = bx + w / 2;
+  return `M${f(a)} 0 Q${f(a - h * sweep * 0.35)} ${f(-h * 0.45)} ${f(tx)} ${f(-h)} Q${f(bx - h * sweep * 0.15 + w * 0.1)} ${f(-h * 0.62)} ${f(b)} 0 Z`;
 }
 /** Control point that bows a straight segment sideways by `bow` of its length. */
 function bowed(a: Pt, b: Pt, bow: number): Pt {
@@ -216,7 +246,7 @@ function planRib(node: KeelNode, side: Side, depth: number, describe: (n: KeelNo
       right = Math.max(right, sub.length + 8 + sub.tipW);
       // The next spur waits until this finer rib's spurs are behind it.
       const rise = sub.length * SUB.sin + SUB_SPUR + 22;
-      s += Math.max(STEP, rise / RIB.sin);
+      s += Math.max(STEP, rise / BELLY.sin);
     } else {
       items.push({ node: child, s, sub: null });
       left = Math.max(left, SPUR + SPUR_DOT / 2 + 5 + spurLabelW(child));
@@ -238,6 +268,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const out: KeelLayout = {
     spine: { from: 0, solidTo: 0, to: 0 },
     now: 0,
+    head: NaN,
     goal: { x: 0, y: 0 },
     stages: [],
     lanes: [],
@@ -266,28 +297,20 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     grow(side === "left" ? x1 + 10 : x1 + width + 14, y1 + (side === "below" ? 28 : 12));
   };
 
-  const placeRib = (p: RibPlan, bx: number, planned: boolean) => {
-    const ux = RIB.cos;
-    const uy = -p.side * RIB.sin;
+  /** A belly rib: hangs from its vertebra, carries the direction's tasks as spurs and finer ribs. */
+  const placeBelly = (p: RibPlan, bx: number, planned: boolean) => {
+    const ux = BELLY.lean * BELLY.cos;
+    const uy = -p.side * BELLY.sin;
     const tone = ribTone(p.node, planned);
     const tx = bx + ux * p.length;
     const ty = uy * p.length;
-    // A rib leaves the spine nearly upright and sweeps forward toward the goal.
-    const B: Pt = [bx, 0];
+    const B: Pt = [bx, 4];
     const T: Pt = [tx, ty];
-    const C: Pt = [bx + ux * p.length * 0.18, uy * p.length * 0.72];
+    // Leaves the body straight down, then curls back like a rib round a chest.
+    const C: Pt = [bx + ux * p.length * 0.12, uy * p.length * 0.7];
     const at = (s: number): Pt => quad(B, C, T, Math.min(1, s / p.length));
-    out.paths.push({ key: `r:${p.node.id}`, d: taper(B, C, T, p.depth === 1 ? 5 : 3, 1.1), tone, depth: p.depth, bone: true, origin: B, order });
-    out.markers.push({ key: `j:${p.node.id}`, kind: "joint", x: bx, y: 0, tone: "main", filled: true, r: 4.2 });
-    // A leaf rib ends in its own node, so its name stands clear of it.
-    const lift = p.items.length === 0 ? 10 : 0;
-    out.lanes.push({ key: `lh:${p.node.id}`, node: p.node, x: tx, y: ty - p.side * lift, depth: p.depth, anchor: p.side === 1 ? "above" : "below", order });
-    grow(tx - p.tipW / 2, ty - p.side * (TIP_LABEL_H + 6));
-    grow(tx + p.tipW / 2, ty);
-    if (p.items.length === 0) {
-      out.vertebrae.push({ key: `v:${p.node.id}`, node: p.node, x: tx, y: ty, depth: p.depth, self: true, order });
-      return;
-    }
+    out.paths.push({ key: `bl:${p.node.id}`, d: taper(B, C, T, 4, 1), tone, depth: 2, bone: true, origin: B, order });
+    grow(tx - 12, ty + 12);
     for (const { node, s, sub } of p.items) {
       const [px, py] = at(s);
       const childTone = ribTone(node, planned);
@@ -295,18 +318,18 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
         spur(node, px, py, px - SPUR, py, p.depth + 1, "left", childTone, 0.16 * p.side);
         continue;
       }
-      // A finer rib: same side, shallow, leaning forward.
+      // A finer rib: reaches forward and a little down, away from the body.
       const ex = px + sub.length;
       const ey = py - p.side * sub.length * (SUB.sin / SUB.cos);
       const P: Pt = [px, py];
       const E: Pt = [ex, ey];
-      // The twig bows away from the spine, like a branch reaching out.
       const Q = bowed(P, E, -p.side * 0.1);
       const on = (h: number): Pt => quad(P, Q, E, Math.min(1, h / sub.length));
       out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 2.8, 0.9), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: px, y: py, tone: "main", filled: true, r: 2.4 });
       out.lanes.push({ key: `lh:${node.id}`, node, x: ex + 6, y: ey, depth: p.depth + 1, anchor: "right", order });
       grow(ex + 8 + sub.tipW, ey - 12);
+      grow(ex, ey + 14);
       node.children.forEach((c, i) => {
         const [sx, sy] = on(sub.spurs[i]!);
         spur(c, sx, sy, sx, sy - p.side * SUB_SPUR, p.depth + 2, "right", ribTone(c, planned), 0.18 * p.side);
@@ -314,119 +337,158 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     }
   };
 
-  /** Ribs of one stage, alternating sides, each side packed so nothing touches. Returns the stage's end. */
-  const placeRibs = (nodes: KeelNode[], x0: number, planned: boolean): number => {
-    const cursor = new Map<Side, number>([
-      [1, x0],
-      [-1, x0 + 34],
-    ]);
-    const last = new Map<Side, RibPlan | null>([
-      [1, null],
-      [-1, null],
-    ]);
+  /**
+   * The body of an open stage: one vertebra per direction, each with a dorsal spine
+   * above (its name at the tip) and, if it holds tasks, a belly rib below. Returns the end.
+   */
+  const placeBody = (nodes: KeelNode[], x0: number, planned: boolean): number => {
+    let prevBx = -Infinity;
+    let prevRight = 0;
     let end = x0 + 20;
-    let prevBase = -Infinity;
+    const boxes: Array<{ l: number; r: number; top: number; bottom: number }> = [];
     nodes.forEach((node, i) => {
-      const side: Side = i % 2 === 0 ? 1 : -1;
-      const p = planRib(node, side, 1, opts.describe);
-      const prev = last.get(side)!;
-      // Spurs reach back to the left; their first one sits FIRST up the rib, already leaning forward.
-      let bx = cursor.get(side)!;
-      if (prev) bx += Math.max(Math.max(prev.right, prev.tipW / 2) + Math.max(p.left, p.tipW / 2) + 16, 0);
-      else bx += Math.max(0, p.left - FIRST * RIB.cos) + 6;
-      // Ribs take turns up and down, but never leave the spine at the same point.
-      bx = Math.max(bx, prevBase + 52);
-      prevBase = bx;
-      placeRib(p, bx, planned);
+      const deep = node.children.length > 0;
+      const p = deep ? planRib(node, -1, 1, opts.describe) : null;
+      // Spur names reach back to the left of the belly rib; finer ribs reach forward.
+      const left = p ? p.left + p.length * BELLY.cos : 10;
+      const right = p ? p.right : 10;
+      let bx = Number.isFinite(prevBx) ? Math.max(prevBx + 40, prevBx + prevRight + left + 14) : x0 + left + 8;
+      const tipW = textWidth(prefixOf(node) + node.title, 12.5) + textWidth(opts.describe(node), 11) + (node.isNew ? 40 : 22);
+      // A spine with no tasks of its own ends in its node; its name sits just above that.
+      const lift = deep ? 0 : 10;
+      let h = dorsalHeight(node, i);
+      const box = (x: number, hh: number) => {
+        const tx = x - hh * SWEEP;
+        return { l: tx - tipW / 2, r: tx + tipW / 2, top: -hh - lift - 26, bottom: -hh - lift - 4 };
+      };
+      const hits = (b: (typeof boxes)[number]) =>
+        boxes.slice(-3).some((o) => b.l < o.r + 10 && o.l < b.r + 10 && b.top < o.bottom + 4 && o.top < b.bottom + 4);
+      // Names that would collide stand at different heights first — the ridge rises — and only then move apart.
+      let b = box(bx, h);
+      for (let tries = 0; hits(b) && tries < 2; tries++) {
+        h = Math.min(176, h + 30);
+        b = box(bx, h);
+      }
+      while (hits(b)) {
+        bx += 12;
+        b = box(bx, h);
+      }
+      boxes.push(b);
+      const tone = ribTone(node, planned);
+      const T: Pt = [bx - h * SWEEP, -h];
+      const base = Math.min(26, 12 + h * 0.1);
+      out.paths.push({ key: `r:${node.id}`, d: fin(bx, h, base, SWEEP), tone, depth: 1, bone: true, origin: [bx, 0], order });
+      out.markers.push({ key: `j:${node.id}`, kind: "joint", x: bx, y: 0, tone: "main", filled: true, r: 5 });
+      out.lanes.push({ key: `lh:${node.id}`, node, x: T[0], y: T[1] - lift, depth: 1, anchor: "above", order });
+      if (!deep) out.vertebrae.push({ key: `v:${node.id}`, node, x: T[0], y: T[1], depth: 1, self: true, order });
+      else placeBelly(p!, bx, planned);
+      grow(b.l, b.top);
+      grow(b.r, 0);
       order++;
-      cursor.set(side, bx);
-      last.set(side, p);
-      end = Math.max(end, bx + p.length * RIB.cos + Math.max(p.tipW / 2, p.right * 0.4), bx + 40);
+      prevBx = bx;
+      prevRight = right;
+      end = Math.max(end, bx + right + 10, b.r);
     });
     return end + 18;
   };
 
   /**
-   * A folded stage keeps its shape in miniature, growing out of its own capsule: one
-   * unlabelled rib per direction, paired above and below, longer where there was more
-   * work, with a small forked spur for each of its sub-tasks (the fractal, folded).
-   * Walked stages sweep back like a wake; stages ahead lean forward.
+   * A folded stage keeps its shape as a low ridge growing out of its own capsule: one
+   * small spine per direction, swept back, taller where there was more work, with a
+   * forked spur for each of its sub-tasks (the fractal, folded). Claws and whiskers
+   * show as small stubs below. Stages ahead are bare spine.
    */
   const placeMini = (stage: KeelNode, capX: number, capW: number, when: "past" | "current" | "future"): number => {
-    const tone: Tone = when === "future" ? "rib-plan" : stage.state === "done" ? "rib-done" : "rib";
-    const nodes = [...stage.children, ...stage.branches];
-    const lean = when === "future" ? 1 : -1;
-    // Roots sit under the capsule, so each rib seems to leave the milestone itself.
-    const anchor = lean < 0 ? capX + capW - 16 : capX + 16;
-    let reach = capX + capW;
+    if (when === "future") return capX + capW;
+    const tone: Tone = stage.state === "done" ? "rib-done" : "rib";
+    const nodes = stage.children;
+    const anchor = capX + capW - 14;
+    const step = Math.min(15, (capW - 24) / Math.max(1, nodes.length - 1));
     nodes.forEach((node, i) => {
-      const side: Side = i % 2 === 0 ? 1 : -1;
-      const pair = Math.floor(i / 2);
-      const x = anchor + lean * pair * 22;
-      const size = node.children.length;
-      const len = 58 + 12 * Math.min(size, 3) + (pair % 2) * 10;
+      const x = anchor - i * step;
+      const len = (30 + 9 * Math.min(Math.sqrt(countAll(node)) * 2, 6)) * rhythm(i);
       const B: Pt = [x, 0];
-      const T: Pt = [x + lean * len * 0.6, -side * len * 0.8];
-      const C: Pt = [x + lean * len * 0.2, -side * len * 0.46];
-      const branchTone: Tone = node.lane === "side" ? "side" : node.lane === "experiment" ? "experiment" : tone;
-      out.paths.push({ key: `mini:${node.id}`, d: taper(B, C, T, 4, 1), tone: branchTone, depth: 2, bone: true, origin: B, order });
-      const spurs = Math.min(size, 3);
+      const T: Pt = [x - len * 0.62, -len];
+      const C: Pt = [x - len * 0.2, -len * 0.5];
+      out.paths.push({ key: `mini:${node.id}`, d: fin(x, len, 9 + len * 0.12, 0.62), tone, depth: 2, bone: true, origin: B, order });
+      const spurs = Math.min(node.children.length, 3);
       for (let k = 0; k < spurs; k++) {
-        // Forked spurs: they split off toward the tip and reach outward, like antlers.
-        const P = quad(B, C, T, 0.42 + k * (0.42 / Math.max(1, spurs)));
-        const along = quad(B, C, T, Math.min(1, 0.42 + k * (0.42 / Math.max(1, spurs)) + 0.08));
+        // Forked spurs split off toward the tip and reach back, like antlers.
+        const t0 = 0.45 + k * (0.4 / spurs);
+        const P = quad(B, C, T, t0);
+        const along = quad(B, C, T, Math.min(1, t0 + 0.08));
         const dx = along[0] - P[0];
         const dy = along[1] - P[1];
         const dl = Math.hypot(dx, dy) || 1;
-        const turn = (k % 2 === 0 ? 1 : -1) * 0.55;
+        const turn = (k % 2 === 0 ? -1 : 1) * 0.6;
         const cs = Math.cos(turn);
         const sn = Math.sin(turn);
-        const L = 15 + (spurs - k) * 2;
+        const L = 10 + (spurs - k) * 2;
         const E: Pt = [P[0] + ((dx * cs - dy * sn) / dl) * L, P[1] + ((dx * sn + dy * cs) / dl) * L];
-        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.12 * side), E, 1.8, 0.5), tone: branchTone, depth: 3, bone: true, origin: P, order });
+        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.12), E, 1.6, 0.5), tone, depth: 3, bone: true, origin: P, order });
       }
-      reach = Math.max(reach, T[0] + 8, x + 8);
-      grow(Math.min(x, T[0]) - 14, -len - 10);
-      grow(Math.max(x, T[0]) + 14, len + 10);
+      grow(T[0] - 14, -len - 10);
       order++;
     });
-    return reach;
+    // Claws (come back) and whiskers (do not), small, under the capsule.
+    stage.branches.forEach((node, i) => {
+      const a = capX + 18 + i * 26;
+      const experiment = node.lane === "experiment";
+      const tone: Tone = experiment ? "experiment" : "side";
+      out.paths.push({
+        key: `mini:${node.id}`,
+        d: experiment ? `M${a} 12 C${a + 2} 26,${a + 10} 34,${a + 20} 38` : `M${a} 12 C${a} 34,${a + 22} 34,${a + 22} 12`,
+        tone,
+        depth: 2,
+        origin: [a, 12],
+        order,
+      });
+      if (experiment) out.markers.push({ key: `mx:${node.id}`, kind: node.state === "abandoned" ? "cross" : "open", x: a + 20, y: 38, tone: "experiment", filled: false });
+      grow(a + 26, 46);
+      order++;
+    });
+    return capX + capW;
   };
 
-  /** Side quests come back to the spine; experiments go and do not return. */
-  const placeBranches = (nodes: KeelNode[], x0: number, planned: boolean): number => {
+  /**
+   * Side quests are claws: they reach down from the body, run their course and come
+   * back. Experiments are whiskers: from `from` (the snout) they trail off and end.
+   */
+  const placeBranches = (nodes: KeelNode[], x0: number, planned: boolean, from?: Pt): number => {
     let x = x0;
-    nodes.forEach((node, i) => {
-      const side: Side = i % 2 === 0 ? -1 : 1;
-      const depthY = -side * 104;
+    nodes.forEach((node) => {
+      const depthY = 104;
       const tone = ribTone(node, planned || node.state === "todo");
       const labelW = textWidth(prefixOf(node) + node.title, 12.5) + textWidth(opts.describe(node), 11) + 24;
       const spurs = node.children.map((c) => Math.max(56, spurLabelW(c) + 30));
       const run = Math.max(labelW + 10, 30 + spurs.reduce((a, b) => a + b, 0)) + 20;
-      const a = x;
+      const a = from ? from[0] : x;
+      const y0 = from ? from[1] : 0;
       const flat = a + 70;
       const flatEnd = flat + run;
       const experiment = node.lane === "experiment";
       out.paths.push({
         key: `b:${node.id}`,
         d: experiment
-          ? `M${a} 0 C${a + 44} 0,${a + 26} ${depthY},${flat} ${depthY} H${flatEnd}`
-          : `M${a} 0 C${a + 44} 0,${a + 26} ${depthY},${flat} ${depthY} H${flatEnd} C${flatEnd + 44} ${depthY},${flatEnd + 26} 0,${flatEnd + 70} 0`,
+          ? `M${a} ${y0} C${a + 30} ${y0 + 10},${a + 20} ${depthY},${flat} ${depthY} H${flatEnd}`
+          : `M${a} ${y0} C${a + 44} ${y0},${a + 26} ${depthY},${flat} ${depthY} H${flatEnd} C${flatEnd + 44} ${depthY},${flatEnd + 26} 0,${flatEnd + 70} 0`,
         tone,
         depth: 1,
-        origin: [a, 0],
+        origin: [a, y0],
         order,
       });
-      out.lanes.push({ key: `lh:${node.id}`, node, x: flat + 4, y: depthY, depth: 1, anchor: side === 1 ? "below" : "above", order });
+      out.lanes.push({ key: `lh:${node.id}`, node, x: flat + 4, y: depthY, depth: 1, anchor: "below", order });
       let sx = flat + 30;
       node.children.forEach((c, j) => {
-        spur(c, sx, depthY, sx, depthY - side * SUB_SPUR, 2, "right", ribTone(c, planned), 0.18 * side);
+        spur(c, sx, depthY, sx, depthY - SUB_SPUR, 2, "right", ribTone(c, planned), 0.18);
         sx += spurs[j]!;
       });
       order++;
       if (experiment) {
         out.markers.push({ key: `m:${node.id}`, kind: node.state === "abandoned" ? "cross" : "open", x: flatEnd, y: depthY, tone: "experiment", filled: false });
-        x = flatEnd + 30;
+        x = Math.max(x, flatEnd + 30);
+        // Further whiskers trail a little lower.
+        if (from) from = [from[0] - 6, from[1] + 4];
       } else {
         out.markers.push({ key: `m:${node.id}`, kind: "merge", x: flatEnd + 70, y: 0, tone: "side", filled: node.state === "done" });
         x = flatEnd + 90;
@@ -437,48 +499,70 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     return x;
   };
 
+  /** The head at "now": the skull on the spine, whiskers trailing from its snout. */
+  const placeHead = (x0: number, whiskers: KeelNode[]): number => {
+    const hx = x0 + 10;
+    out.head = hx;
+    grow(hx - 34, -74);
+    grow(hx + SKULL + 16, 40);
+    const end = placeBranches(whiskers, hx + SKULL + 10, false, [hx + SKULL - 8, 6]);
+    return Math.max(hx + SKULL + 28, end);
+  };
+
   const ci = currentIndex(spine);
-  let x = HEAD_W + 30;
+  let x = HEAD_W + 30 + TAIL_W;
   let solidTo = HEAD_W + 2;
+  const isExperiment = (n: KeelNode) => n.lane === "experiment";
 
   if (spine.kind !== "root") {
-    // Drilled in: the focused node is the spine and its children are the ribs.
-    let end = placeRibs(spine.children, x, false);
-    end = placeBranches([...spine.branches, ...collectBranches(spine)], end, false);
-    solidTo = spine.children.length === 0 || spine.children.every(isFinished) ? end : Math.max(x, end - 40);
-    x = end + 20;
+    // Drilled in: the focused node is a smaller dragon, its children the body.
+    const all = [...spine.branches, ...collectBranches(spine)];
+    let end = placeBody(spine.children, x, false);
+    end = placeBranches(all.filter((n) => !isExperiment(n)), end, false);
+    x = placeHead(end, all.filter(isExperiment));
+    solidTo = out.head;
+    x += 10;
   } else {
     let prevOpen = false;
     spine.children.forEach((stage, i) => {
       const when = i < ci ? "past" : i === ci ? "current" : "future";
-      const defaultOpen = i === ci || i === ci + 1;
+      // Only the stage being worked on is open; the head sits right after it.
+      const defaultOpen = i === ci;
       const open = stage.children.length + stage.branches.length > 0 && defaultOpen !== opts.toggled.has(stage.id);
       const label = `${stage.tag ?? ""} ${stage.title}`;
-      // Back-swept ribs of a folded stage must not reach into the open stage before it.
-      if (prevOpen && !(defaultOpen !== opts.toggled.has(stage.id)) && when !== "future") x += 56;
+      // A folded stage's spines sweep back; they must not reach into the open stage before it.
+      if (prevOpen && !open && when !== "future") x += 56;
       const width = textWidth(label, 12.5) + (when === "current" ? 92 : 58) + (stage.children.length ? 22 : 0);
       out.stages.push({ key: `s:${stage.id}`, node: stage, x, width, done: countDone(stage.children), total: stage.children.length, when, folded: !open });
       order = 0;
       if (when === "current") out.now = x;
       const after = x + width + 16;
       prevOpen = open;
+      const branches = [...stage.branches, ...collectBranches(stage), ...(when === "current" ? spine.branches : [])];
       if (!open) {
         x = Math.max(after, placeMini(stage, x, width, when) + 16);
-        if (when !== "future") solidTo = x;
-        return;
+      } else {
+        let end = placeBody(stage.children, after, when === "future");
+        const claws = when === "current" ? branches.filter((n) => !isExperiment(n)) : branches;
+        end = placeBranches(claws, end, when === "future");
+        if (when !== "current") out.markers.push({ key: `se:${stage.id}`, kind: "stage-end", x: end, y: 0, tone: "main", filled: stage.state === "done" });
+        x = end + 26;
       }
-      let end = placeRibs(stage.children, after, when === "future");
-      const branches = [...stage.branches, ...collectBranches(stage), ...(when === "current" ? spine.branches : [])];
-      end = placeBranches(branches, end, when === "future");
-      out.markers.push({ key: `se:${stage.id}`, kind: "stage-end", x: end, y: 0, tone: "main", filled: stage.state === "done" });
-      if (when !== "future") solidTo = end;
-      x = end + 26;
+      if (when === "current") {
+        x = placeHead(x - 16, open ? branches.filter(isExperiment) : []) + 16;
+        solidTo = out.head;
+      } else if (when === "past") solidTo = x;
     });
+    if (Number.isNaN(out.head)) {
+      // Everything is walked: the dragon has reached its pearl.
+      x = placeHead(x - 10, []) + 10;
+      solidTo = out.head;
+    }
   }
 
-  const goalX = x + 24;
+  const goalX = x + 40;
   out.goal = { x: goalX, y: 0 };
-  out.spine = { from: HEAD_W + 2, solidTo: Math.min(solidTo, goalX - 12), to: goalX - 12 };
+  out.spine = { from: HEAD_W + 2, solidTo: Math.min(solidTo, goalX - 24), to: goalX - 24 };
   grow(-10, -70);
   grow(goalX + 70, 70);
   return out;
