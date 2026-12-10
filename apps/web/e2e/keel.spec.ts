@@ -29,10 +29,13 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "龙骨视图冒烟", author: "human-owner" } });
   expect(res.ok()).toBe(true);
 
-  // A card without payload.keel lands on the "当前任务" rib, folded behind the demo's current milestone.
-  // The camera frames "now", so that rib sits past the head (under the rail): reach it by keyboard.
-  await page.getByRole("button", { name: /^当前任务，.*展开这一段$/ }).focus();
+  // A card without payload.keel lands on the "当前任务" rib, folded past the demo's head.
+  // The rail counts such cards; its entry brings that stage in, opens it and focuses it.
+  const entry = page.getByRole("button", { name: /^还有 \d+ 张卡没挂到龙骨上/ });
+  await expect(entry).toBeVisible({ timeout: 5_000 });
+  await entry.focus();
   await page.keyboard.press("Enter");
+  await expect(page.getByRole("button", { name: /^当前任务，.*收起这一段$/ })).toBeFocused();
   const vertebra = page.getByRole("button", { name: `${title}：待认领` });
   await expect(vertebra).toBeVisible({ timeout: 5_000 });
 

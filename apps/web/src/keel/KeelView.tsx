@@ -8,7 +8,7 @@ import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
 import { api } from "../lib/api";
 import { findPath, type KeelNode, type KeelTree } from "./model";
-import { deriveFromBoard, snapshotAt } from "./source";
+import { CURRENT_ID, deriveFromBoard, snapshotAt } from "./source";
 import { sampleKeel } from "./sample";
 import { SKULL, layoutKeel, type KeelLayout, type LLane, type LStage, type LVertebra } from "./layout";
 import { BoneDefs, DragonHead, KeyVertebra, Knuckle, Pearl, Spine, boneLook } from "./bones";
@@ -221,6 +221,34 @@ export function KeelView() {
     [layout, tree, goTo],
   );
 
+  // "Cards not on the keel": go to the top level, open the "当前任务" stage and bring it in.
+  // Runs after the framing above, so it wins over a re-frame caused by climbing to the root.
+  const [reveal, setReveal] = useState<string | null>(null);
+  const revealLoose = useCallback(() => {
+    if (focus.id !== tree.root.id) goTo(tree.root.id);
+    setReveal(CURRENT_ID);
+  }, [focus.id, tree.root.id, goTo]);
+  useLayoutEffect(() => {
+    if (!reveal || look !== "structure") return;
+    const s = layout.stages.find((st) => st.node.id === reveal);
+    if (!s) return; // still climbing to the level that has it
+    if (s.folded) {
+      setToggled((prev) => {
+        const next = new Set(prev);
+        if (next.has(reveal)) next.delete(reveal);
+        else next.add(reveal);
+        return next;
+      });
+      return;
+    }
+    setReveal(null);
+    const el = stageRef.current;
+    // Its capsule near the left edge, its ribs opening to the right of it.
+    if (el) setCam((c) => ({ ...c, x: 60 - (s.x - 40) * c.k }));
+    // Keyboard users land on the stage, so Tab walks on into its ribs.
+    el?.querySelector<HTMLButtonElement>(`[data-stage="${CSS.escape(reveal)}"] button`)?.focus({ preventScroll: true });
+  }, [reveal, layout, look]);
+
   useEffect(() => {
     if (highlight.size === 0) return;
     const t = setTimeout(() => setHighlight(new Set()), 2400);
@@ -422,7 +450,7 @@ export function KeelView() {
           )}
         </div>
 
-        <KeelRail tree={tree} focus={focus} onLocate={locate} width={RAIL_W} />
+        <KeelRail tree={tree} focus={focus} onLocate={locate} onRevealLoose={revealLoose} width={RAIL_W} />
       </div>
 
       <ReplayBar disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
@@ -494,6 +522,7 @@ function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live:
       initial={false}
       animate={{ x: s.x, y: -12 }}
       transition={transition}
+      data-stage={s.node.id}
       className={`absolute top-0 left-0 flex h-6 items-center rounded-[7px] text-[12px] whitespace-nowrap ${look}`}
       style={{ width: s.width }}
     >

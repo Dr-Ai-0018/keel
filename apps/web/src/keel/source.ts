@@ -19,7 +19,8 @@ function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState 
   return "todo";
 }
 
-const CURRENT_ID = "keel:current";
+/** The stage that collects cards with no (usable) place on the keel. */
+export const CURRENT_ID = "keel:current";
 
 /**
  * Keep only parent links that point at a card on the keel and do not loop back.

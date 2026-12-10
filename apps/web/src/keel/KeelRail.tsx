@@ -4,12 +4,28 @@ import { SecretaryDock } from "../secretary/SecretaryDock";
 import { agentColor, initialsOf } from "../lib/labels";
 import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
 import { describeNode } from "./describe";
+import { CURRENT_ID } from "./source";
 
 const SHOWN = 5;
 
 /** The human's side of the keel view: how far the spine has come and what is in hand. */
-export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; focus: KeelNode; onLocate(id: string): void; width: number }) {
+export function KeelRail({
+  tree,
+  focus,
+  onLocate,
+  onRevealLoose,
+  width,
+}: {
+  tree: KeelTree;
+  focus: KeelNode;
+  onLocate(id: string): void;
+  onRevealLoose(): void;
+  width: number;
+}) {
   const ribs = focus.children;
+  // Cards that named no usable place collect on the "当前任务" stage, which sits past the head.
+  const loose = tree.root.children.find((n) => n.id === CURRENT_ID);
+  const looseCount = loose ? loose.children.length + loose.branches.length : 0;
   const ci = currentIndex(focus);
   const current = ribs[ci];
   const { busy, waiting } = useMemo(() => {
@@ -80,6 +96,19 @@ export function KeelRail({ tree, focus, onLocate, width }: { tree: KeelTree; foc
           ) : ribs.length > 0 || focus.kind === "root" ? (
             <p className="text-[12px] text-ink-2">这一段已经走完。</p>
           ) : null}
+          {looseCount > 0 && (
+            <button
+              type="button"
+              onClick={onRevealLoose}
+              title="把镜头移到「当前任务」那一段并展开"
+              className="mt-1.5 flex w-full items-center justify-between rounded-[6px] border border-dashed border-ink-3/50 px-2 py-1 text-left text-[12px] text-ink-2 hover:border-ink-3 hover:text-ink"
+            >
+              <span>
+                还有 <b className="font-semibold text-ink tabular-nums">{looseCount}</b> 张卡没挂到龙骨上
+              </span>
+              <span className="text-[11px] text-ink-3">去看 ›</span>
+            </button>
+          )}
           {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">方向稿 D 的示意，不是真实进度。去掉地址里的 ?keel=sample 看真实黑板。</p>}
         </div>
 
