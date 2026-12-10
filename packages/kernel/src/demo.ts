@@ -292,7 +292,8 @@ export function createDemoKernel(options: { simulateThinking?: boolean } = {}): 
       maxAutoWakeHops: 2,
       mockHandler: async (agent, packet) => {
         if (simulateThinking) {
-          await new Promise((resolve) => setTimeout(resolve, 600 + Math.random() * 900));
+          // Long enough that a running member stays visibly running for a few seconds.
+          await new Promise((resolve) => setTimeout(resolve, 3500 + Math.random() * 2500));
         }
         return `[${agent.name}] 已阅读构想「${packet.intent?.title ?? "无"}」，收件 ${packet.inbox.length} 封`;
       },
