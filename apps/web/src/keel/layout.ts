@@ -28,6 +28,7 @@ export interface LVertebra {
   label?: { text: string; width: number; side: "left" | "right" | "below"; muted: boolean };
   /** A leaf rib's own node: its rib label already names it, so it stays out of the tab order. */
   self?: boolean;
+  order: number;
 }
 export interface LPath {
   key: string;
@@ -36,6 +37,9 @@ export interface LPath {
   depth: number;
   /** A bone is a filled, tapering shape; anything else is a stroked line. */
   bone?: boolean;
+  /** Where it grows from, and its turn in the stage: bones grow out one after another. */
+  origin: [number, number];
+  order: number;
 }
 export interface LStage {
   key: string;
@@ -55,6 +59,7 @@ export interface LLane {
   y: number;
   depth: number;
   anchor: "above" | "below" | "right";
+  order: number;
 }
 export interface LMarker {
   key: string;
@@ -241,6 +246,7 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     markers: [],
     bounds: { minX: -10, minY: -80, maxX: 0, maxY: 80 },
   };
+  let order = 0;
   const grow = (x: number, y: number) => {
     const b = out.bounds;
     b.minX = Math.min(b.minX, x);
@@ -253,9 +259,9 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const spur = (node: KeelNode, x0: number, y0: number, x1: number, y1: number, depth: number, side: "left" | "right" | "below", tone: Tone, bow = 0.12) => {
     const a: Pt = [x0, y0];
     const b: Pt = [x1, y1];
-    out.paths.push({ key: `sp:${node.id}`, d: taper(a, bowed(a, b, bow), b, depth <= 2 ? 2 : 1.5, 0.7), tone, depth: depth + 1, bone: true });
+    out.paths.push({ key: `sp:${node.id}`, d: taper(a, bowed(a, b, bow), b, depth <= 2 ? 2 : 1.5, 0.7), tone, depth: depth + 1, bone: true, origin: a, order });
     const width = spurLabelW(node);
-    out.vertebrae.push({ key: `v:${node.id}`, node, x: x1, y: y1, depth, label: { text: node.title, width, side, muted: isFinished(node) } });
+    out.vertebrae.push({ key: `v:${node.id}`, node, x: x1, y: y1, depth, label: { text: node.title, width, side, muted: isFinished(node) }, order });
     grow(side === "left" ? x1 - width - 14 : x1 - 10, y1 - 12);
     grow(side === "left" ? x1 + 10 : x1 + width + 14, y1 + (side === "below" ? 28 : 12));
   };
@@ -271,15 +277,15 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
     const T: Pt = [tx, ty];
     const C: Pt = [bx + ux * p.length * 0.18, uy * p.length * 0.72];
     const at = (s: number): Pt => quad(B, C, T, Math.min(1, s / p.length));
-    out.paths.push({ key: `r:${p.node.id}`, d: taper(B, C, T, p.depth === 1 ? 5 : 3, 1.1), tone, depth: p.depth, bone: true });
+    out.paths.push({ key: `r:${p.node.id}`, d: taper(B, C, T, p.depth === 1 ? 5 : 3, 1.1), tone, depth: p.depth, bone: true, origin: B, order });
     out.markers.push({ key: `j:${p.node.id}`, kind: "joint", x: bx, y: 0, tone: "main", filled: true, r: 4.2 });
     // A leaf rib ends in its own node, so its name stands clear of it.
     const lift = p.items.length === 0 ? 10 : 0;
-    out.lanes.push({ key: `lh:${p.node.id}`, node: p.node, x: tx, y: ty - p.side * lift, depth: p.depth, anchor: p.side === 1 ? "above" : "below" });
+    out.lanes.push({ key: `lh:${p.node.id}`, node: p.node, x: tx, y: ty - p.side * lift, depth: p.depth, anchor: p.side === 1 ? "above" : "below", order });
     grow(tx - p.tipW / 2, ty - p.side * (TIP_LABEL_H + 6));
     grow(tx + p.tipW / 2, ty);
     if (p.items.length === 0) {
-      out.vertebrae.push({ key: `v:${p.node.id}`, node: p.node, x: tx, y: ty, depth: p.depth, self: true });
+      out.vertebrae.push({ key: `v:${p.node.id}`, node: p.node, x: tx, y: ty, depth: p.depth, self: true, order });
       return;
     }
     for (const { node, s, sub } of p.items) {
@@ -297,9 +303,9 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       // The twig bows away from the spine, like a branch reaching out.
       const Q = bowed(P, E, -p.side * 0.1);
       const on = (h: number): Pt => quad(P, Q, E, Math.min(1, h / sub.length));
-      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 2.8, 0.9), tone: childTone, depth: p.depth + 1, bone: true });
+      out.paths.push({ key: `r:${node.id}`, d: taper(P, Q, E, 2.8, 0.9), tone: childTone, depth: p.depth + 1, bone: true, origin: P, order });
       out.markers.push({ key: `j:${node.id}`, kind: "joint", x: px, y: py, tone: "main", filled: true, r: 2.4 });
-      out.lanes.push({ key: `lh:${node.id}`, node, x: ex + 6, y: ey, depth: p.depth + 1, anchor: "right" });
+      out.lanes.push({ key: `lh:${node.id}`, node, x: ex + 6, y: ey, depth: p.depth + 1, anchor: "right", order });
       grow(ex + 8 + sub.tipW, ey - 12);
       node.children.forEach((c, i) => {
         const [sx, sy] = on(sub.spurs[i]!);
@@ -332,11 +338,47 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       bx = Math.max(bx, prevBase + 52);
       prevBase = bx;
       placeRib(p, bx, planned);
+      order++;
       cursor.set(side, bx);
       last.set(side, p);
       end = Math.max(end, bx + p.length * RIB.cos + Math.max(p.tipW / 2, p.right * 0.4), bx + 40);
     });
     return end + 18;
+  };
+
+  /**
+   * A folded stage keeps its shape in miniature: one short, unlabelled rib per direction,
+   * alternating up and down, longer where there is more work, with a twig or two.
+   */
+  const placeMini = (stage: KeelNode, x0: number, when: "past" | "current" | "future"): number => {
+    const tone: Tone = when === "future" ? "rib-plan" : stage.state === "done" ? "rib-done" : "rib";
+    const nodes = [...stage.children, ...stage.branches];
+    let x = x0 + 6;
+    let reach = x0;
+    nodes.forEach((node, i) => {
+      const side: Side = i % 2 === 0 ? 1 : -1;
+      const size = node.children.length;
+      const len = 64 + 14 * Math.min(size, 4) + (i % 3) * 8;
+      // Walked stages sweep back like a wake; stages ahead lean forward like the open ribs.
+      const lean = when === "future" ? 1 : -1;
+      const B: Pt = [x, 0];
+      const T: Pt = [x + lean * len * 0.62, -side * len * 0.78];
+      const C: Pt = [x + lean * len * 0.24, -side * len * 0.45];
+      const branchTone: Tone = node.lane === "side" ? "side" : node.lane === "experiment" ? "experiment" : tone;
+      out.paths.push({ key: `mini:${node.id}`, d: taper(B, C, T, 4, 1), tone: branchTone, depth: 2, bone: true, origin: B, order });
+      // A twig for each of its first sub-tasks, so heavy directions read heavier.
+      for (let k = 0; k < Math.min(size, 2); k++) {
+        const P = quad(B, C, T, 0.45 + k * 0.25);
+        const E: Pt = [P[0] + lean * 16, P[1] - side * 6];
+        out.paths.push({ key: `mini:${node.id}:${k}`, d: taper(P, bowed(P, E, 0.15 * side), E, 1.6, 0.5), tone: branchTone, depth: 3, bone: true, origin: P, order });
+      }
+      reach = Math.max(reach, T[0], x);
+      grow(Math.min(x, T[0]) - 10, -len - 6);
+      grow(Math.max(x, T[0]) + 10, len + 6);
+      x += 24;
+      order++;
+    });
+    return Math.max(x, reach) + 10;
   };
 
   /** Side quests come back to the spine; experiments go and do not return. */
@@ -360,13 +402,16 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
           : `M${a} 0 C${a + 44} 0,${a + 26} ${depthY},${flat} ${depthY} H${flatEnd} C${flatEnd + 44} ${depthY},${flatEnd + 26} 0,${flatEnd + 70} 0`,
         tone,
         depth: 1,
+        origin: [a, 0],
+        order,
       });
-      out.lanes.push({ key: `lh:${node.id}`, node, x: flat + 4, y: depthY, depth: 1, anchor: side === 1 ? "below" : "above" });
+      out.lanes.push({ key: `lh:${node.id}`, node, x: flat + 4, y: depthY, depth: 1, anchor: side === 1 ? "below" : "above", order });
       let sx = flat + 30;
       node.children.forEach((c, j) => {
         spur(c, sx, depthY, sx, depthY - side * SUB_SPUR, 2, "right", ribTone(c, planned), 0.18 * side);
         sx += spurs[j]!;
       });
+      order++;
       if (experiment) {
         out.markers.push({ key: `m:${node.id}`, kind: node.state === "abandoned" ? "cross" : "open", x: flatEnd, y: depthY, tone: "experiment", filled: false });
         x = flatEnd + 30;
@@ -396,12 +441,13 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
       const defaultOpen = i === ci || i === ci + 1;
       const open = stage.children.length + stage.branches.length > 0 && defaultOpen !== opts.toggled.has(stage.id);
       const label = `${stage.tag ?? ""} ${stage.title}`;
-      const width = textWidth(label, 12.5) + (when === "current" ? 92 : 58);
+      const width = textWidth(label, 12.5) + (when === "current" ? 92 : 58) + (stage.children.length ? 22 : 0);
       out.stages.push({ key: `s:${stage.id}`, node: stage, x, width, done: countDone(stage.children), total: stage.children.length, when, folded: !open });
+      order = 0;
       if (when === "current") out.now = x;
       const after = x + width + 16;
       if (!open) {
-        x = after;
+        x = placeMini(stage, when === "future" ? after - 8 : after + 40, when);
         if (when !== "future") solidTo = x;
         return;
       }

@@ -10,7 +10,7 @@ test("sample keel draws the spine, drills into a milestone and climbs back with 
   await expect(page.getByText("示例数据", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /成员身份：Codex · 2\/4/ })).toBeVisible();
 
-  await page.getByRole("button", { name: /^M5\.1 视觉打磨/ }).click();
+  await page.getByRole("button", { name: "钻进 M5.1 视觉打磨" }).click();
   const crumbs = page.getByRole("navigation", { name: "龙骨层级" });
   await expect(crumbs).toContainText("M5.1 视觉打磨");
   // One level down, the milestone's tasks are the ribs and the busy one opens its steps.

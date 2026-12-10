@@ -21,7 +21,7 @@ const LANE_WIDTH = [3, 2.4, 1.6, 1.1, 1];
 const TONE: Record<Tone, { stroke: string; dash?: string; opacity?: number }> = {
   "spine-future": { stroke: "var(--color-ink-3)", dash: "6 6" },
   rib: { stroke: "var(--color-ink)" },
-  "rib-done": { stroke: "var(--color-ink)", opacity: 0.45 },
+  "rib-done": { stroke: "var(--color-ink)", opacity: 0.55 },
   "rib-plan": { stroke: "var(--color-ink-3)", dash: "5 5" },
   side: { stroke: "var(--color-side)" },
   "side-plan": { stroke: "var(--color-side)", dash: "5 5" },
@@ -29,6 +29,9 @@ const TONE: Record<Tone, { stroke: string; dash?: string; opacity?: number }> = 
 };
 const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
 const NODE_SIZE = [22, 18, 15, 12, 11];
+/** Bones grow out of the spine one after another, then their twigs, then the names. */
+const GROW_EASE = [0.22, 1, 0.36, 1] as const;
+const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.07 + Math.max(0, depth - 1) * 0.22;
 
 function useSampleMode(): boolean {
   return useMemo(() => new URLSearchParams(window.location.search).get("keel") === "sample", []);
@@ -216,15 +219,15 @@ export function KeelView() {
     else if (node.itemId) ui.openItem(node.itemId, { returnFocus: el });
     else setHighlight(new Set([node.id]));
   };
+  /** A stage capsule folds and unfolds its ribs; its chevron drills in. */
   const onStage = (s: LStage) => {
-    if (s.folded && s.node.children.length > 0) {
-      setToggled((prev) => {
-        const next = new Set(prev);
-        if (next.has(s.node.id)) next.delete(s.node.id);
-        else next.add(s.node.id);
-        return next;
-      });
-    } else drill(s.node);
+    if (s.node.children.length + s.node.branches.length === 0) return;
+    setToggled((prev) => {
+      const next = new Set(prev);
+      if (next.has(s.node.id)) next.delete(s.node.id);
+      else next.add(s.node.id);
+      return next;
+    });
   };
 
   const t = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 170, damping: 26 };
@@ -266,34 +269,33 @@ export function KeelView() {
                 viewBox={`${minX} ${minY} ${maxX - minX} ${maxY - minY}`}
               >
                 <Spine from={layout.spine.from} solidTo={layout.spine.solidTo} to={layout.spine.to} />
-                {layout.paths.map((p) => {
-                  const s = TONE[p.tone];
-                  if (p.bone)
+                <AnimatePresence>
+                  {layout.paths.map((p) => {
+                    const s = TONE[p.tone];
+                    const look = p.bone
+                      ? { fill: s.dash ? "var(--color-ink-3)" : s.stroke, opacity: s.dash ? 0.42 : (s.opacity ?? 0.92) }
+                      : {
+                          fill: "none",
+                          stroke: s.stroke,
+                          strokeWidth: LANE_WIDTH[Math.min(p.depth, LANE_WIDTH.length - 1)],
+                          strokeDasharray: s.dash,
+                          strokeLinecap: "round" as const,
+                          opacity: s.opacity ?? (p.depth >= 3 ? 0.8 : 1),
+                        };
                     return (
-                      <motion.path
+                      <motion.g
                         key={p.key}
-                        initial={false}
-                        animate={{ d: p.d }}
-                        transition={t}
-                        fill={s.dash ? "var(--color-ink-3)" : s.stroke}
-                        opacity={s.dash ? 0.42 : (s.opacity ?? 0.92)}
-                      />
+                        style={{ transformBox: "view-box", originX: `${p.origin[0] - minX}px`, originY: `${p.origin[1] - minY}px` }}
+                        initial={reduce ? false : { scale: 0, opacity: 0 }}
+                        animate={{ scale: 1, opacity: 1 }}
+                        exit={reduce ? undefined : { scale: 0, opacity: 0, transition: { duration: 0.3, ease: [0.55, 0, 0.75, 0.2] } }}
+                        transition={{ duration: 0.6, ease: GROW_EASE, delay: growDelay(p.order, p.depth) }}
+                      >
+                        <motion.path initial={false} animate={{ d: p.d }} transition={t} {...look} />
+                      </motion.g>
                     );
-                  return (
-                    <motion.path
-                      key={p.key}
-                      initial={false}
-                      animate={{ d: p.d }}
-                      transition={t}
-                      fill="none"
-                      stroke={s.stroke}
-                      strokeWidth={LANE_WIDTH[Math.min(p.depth, LANE_WIDTH.length - 1)]}
-                      strokeDasharray={s.dash}
-                      strokeLinecap="round"
-                      opacity={s.opacity ?? (p.depth >= 3 ? 0.8 : 1)}
-                    />
-                  );
-                })}
+                  })}
+                </AnimatePresence>
                 {layout.markers.map((m) => {
                   const color = MARK[m.tone];
                   if (m.kind === "cross")
@@ -314,16 +316,34 @@ export function KeelView() {
               <HeadCard focus={focus} isRoot={isRoot} onOpen={(el) => focus.itemId && ui.openItem(focus.itemId, { returnFocus: el })} />
 
               {layout.stages.map((s) => (
-                <StageBone key={s.key} s={s} live={live} transition={t} onPress={() => onStage(s)} />
+                <StageBone key={s.key} s={s} live={live} transition={t} onPress={() => onStage(s)} onDrill={() => drill(s.node)} />
               ))}
 
-              {layout.lanes.map((l) => (
-                <LaneLabel key={l.key} l={l} transition={t} highlighted={highlight.has(l.node.id)} onPress={(el) => press(l.node, el)} />
-              ))}
+              <AnimatePresence>
+                {layout.lanes.map((l) => (
+                  <LaneLabel
+                    key={l.key}
+                    l={l}
+                    transition={t}
+                    appear={reduce ? null : growDelay(l.order, l.depth) + 0.35}
+                    highlighted={highlight.has(l.node.id)}
+                    onPress={(el) => press(l.node, el)}
+                  />
+                ))}
+              </AnimatePresence>
 
-              {layout.vertebrae.map((v) => (
-                <Vertebra key={v.key} v={v} transition={t} highlighted={highlight.has(v.node.id)} onPress={(el) => press(v.node, el)} />
-              ))}
+              <AnimatePresence>
+                {layout.vertebrae.map((v) => (
+                  <Vertebra
+                    key={v.key}
+                    v={v}
+                    transition={t}
+                    appear={reduce ? null : growDelay(v.order, v.depth) + 0.3}
+                    highlighted={highlight.has(v.node.id)}
+                    onPress={(el) => press(v.node, el)}
+                  />
+                ))}
+              </AnimatePresence>
 
               <div className="pointer-events-none absolute" style={{ left: layout.goal.x - 9, top: -9 }}>
                 <div className="size-[18px] rotate-45 rounded-[3px] border-[1.5px] border-dashed border-ink-3 bg-surface" />
@@ -391,38 +411,56 @@ function Spine({ from, solidTo, to }: { from: number; solidTo: number; to: numbe
   );
 }
 
-function StageBone({ s, live, transition, onPress }: { s: LStage; live: boolean; transition: object; onPress(): void }) {
+function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live: boolean; transition: object; onPress(): void; onDrill(): void }) {
   const look =
     s.when === "current"
       ? "bg-intent text-white shadow-[0_0_0_4px_rgb(67_56_202/0.12)]"
       : s.when === "past"
         ? "border border-write/45 bg-surface text-ink-2"
         : "border border-dashed border-ink-3/60 bg-surface text-ink-2";
-  const hint = s.folded ? "展开这一段" : "钻进这一段";
+  const deep = s.node.children.length > 0;
+  const name = `${s.node.tag ?? ""} ${s.node.title}`.trim();
+  const hint = s.folded ? "展开这一段" : "收起这一段";
   return (
-    <motion.button
-      type="button"
+    <motion.div
       initial={false}
       animate={{ x: s.x, y: -12 }}
       transition={transition}
-      onClick={onPress}
-      title={hint}
-      aria-label={`${s.node.tag ?? ""} ${s.node.title}，${s.done}/${s.total}，${hint}`}
-      className={`absolute top-0 left-0 flex h-6 items-center justify-center gap-1.5 rounded-[7px] px-2.5 text-[12px] whitespace-nowrap ${look}`}
+      className={`absolute top-0 left-0 flex h-6 items-center rounded-[7px] text-[12px] whitespace-nowrap ${look}`}
       style={{ width: s.width }}
     >
-      {s.when === "past" && <Check size={12} strokeWidth={2.6} className="text-write" aria-hidden="true" />}
-      {s.when === "current" && <span className="text-[10.5px] font-semibold opacity-85">{live ? "现在" : "回放"}</span>}
-      <b className="font-semibold">{s.node.tag}</b>
-      <span>{s.node.title}</span>
-      <span className={`text-[10.5px] tabular-nums ${s.when === "current" ? "opacity-75" : "text-ink-3"}`}>
-        {s.done}/{s.total}
-      </span>
-    </motion.button>
+      <button
+        type="button"
+        onClick={onPress}
+        title={hint}
+        aria-expanded={deep ? !s.folded : undefined}
+        aria-label={`${name}，${s.done}/${s.total}，${hint}`}
+        className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-[7px] pl-2.5"
+      >
+        {s.when === "past" && <Check size={12} strokeWidth={2.6} className="text-write" aria-hidden="true" />}
+        {s.when === "current" && <span className="text-[10.5px] font-semibold opacity-85">{live ? "现在" : "回放"}</span>}
+        <b className="font-semibold">{s.node.tag}</b>
+        <span>{s.node.title}</span>
+        <span className={`text-[10.5px] tabular-nums ${s.when === "current" ? "opacity-75" : "text-ink-3"}`}>
+          {s.done}/{s.total}
+        </span>
+      </button>
+      {deep && (
+        <button
+          type="button"
+          onClick={onDrill}
+          title="钻进这一段"
+          aria-label={`钻进 ${name}`}
+          className={`grid h-full w-[22px] shrink-0 place-items-center rounded-r-[7px] ${s.when === "current" ? "hover:bg-white/15" : "hover:bg-ink/5"}`}
+        >
+          <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+        </button>
+      )}
+    </motion.div>
   );
 }
 
-function LaneLabel({ l, transition, highlighted, onPress }: { l: LLane; transition: object; highlighted: boolean; onPress(el: HTMLElement): void }) {
+function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; transition: object; appear: number | null; highlighted: boolean; onPress(el: HTMLElement): void }) {
   const node = l.node;
   const color = node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : node.state === "todo" ? "text-ink-2" : "text-ink";
   const prefix = node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : "";
@@ -430,9 +468,10 @@ function LaneLabel({ l, transition, highlighted, onPress }: { l: LLane; transiti
   return (
     <motion.button
       type="button"
-      initial={false}
-      animate={{ x: l.x, y: l.y }}
-      transition={transition}
+      initial={appear === null ? false : { opacity: 0, x: l.x, y: l.y }}
+      animate={{ opacity: 1, x: l.x, y: l.y }}
+      exit={appear === null ? undefined : { opacity: 0, transition: { duration: 0.15 } }}
+      transition={{ ...transition, opacity: { duration: 0.35, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
       aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       title={node.caption ?? (deep ? "钻进这条龙骨" : undefined)}
@@ -496,7 +535,7 @@ function HeadCard({ focus, isRoot, onOpen }: { focus: KeelNode; isRoot: boolean;
   );
 }
 
-function Vertebra({ v, transition, highlighted, onPress }: { v: LVertebra; transition: object; highlighted: boolean; onPress(el: HTMLElement): void }) {
+function Vertebra({ v, transition, appear, highlighted, onPress }: { v: LVertebra; transition: object; appear: number | null; highlighted: boolean; onPress(el: HTMLElement): void }) {
   const node = v.node;
   const size = NODE_SIZE[Math.min(v.depth, NODE_SIZE.length - 1)]!;
   const label = v.label;
@@ -510,9 +549,10 @@ function Vertebra({ v, transition, highlighted, onPress }: { v: LVertebra; trans
   return (
     <motion.button
       type="button"
-      initial={false}
-      animate={{ x: v.x - size / 2, y: v.y - size / 2 }}
-      transition={transition}
+      initial={appear === null ? false : { opacity: 0, scale: 0.4, x: v.x - size / 2, y: v.y - size / 2 }}
+      animate={{ opacity: 1, scale: 1, x: v.x - size / 2, y: v.y - size / 2 }}
+      exit={appear === null ? undefined : { opacity: 0, scale: 0.4, transition: { duration: 0.15 } }}
+      transition={{ ...transition, opacity: { duration: 0.3, delay: appear ?? 0 }, scale: { type: "spring", stiffness: 260, damping: 18, delay: appear ?? 0 } }}
       onClick={(e) => onPress(e.currentTarget)}
       aria-label={`${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
       aria-hidden={v.self || undefined}
