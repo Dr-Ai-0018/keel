@@ -169,6 +169,7 @@ export class MockKernel {
     // b69b87d: the brain is its own secretary-role instance, apart from the working pi-member.
     secretaryBrainAgentId: this.brain === "off" ? null : "pi-secretary",
     secretaryBrainTimeoutMs: 60_000,
+    conflictEscalation: ["human"],
   };
   private worktreeConfig: WorktreeConfig = { enabled: true, baseDir: null, keepOnDone: false, targetBranch: "main", commitMessageTemplate: "chore: {title}（keel {itemId}）" };
   private budgetLimits: BudgetLimits = { maxTokens: null, maxCostUsd: null, maxRuns: null, maxWallMs: null };

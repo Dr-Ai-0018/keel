@@ -3,6 +3,7 @@ import type {
   AgentDescriptor,
   AutonomyConfig,
   BoardItem,
+  ConflictEscalationOption,
   DivergencePayload,
   ItemAutonomy,
   PeerReviewVerdict,
@@ -18,6 +19,35 @@ import type { BudgetService } from "./budget.ts";
 import type { KernelEventBus } from "./event-bus.ts";
 import type { RuntimeService } from "./runtime.ts";
 import type { WorktreeService } from "./worktree.ts";
+
+const VALID_CONFLICT_ESCALATIONS = new Set<ConflictEscalationOption>(["human", "peer_arbiter", "all_vote"]);
+
+function normalizeConflictEscalation(raw: unknown): ConflictEscalationOption[] {
+  if (!Array.isArray(raw)) {
+    throw new KernelError(
+      "conflictEscalation must be an array of escalation options (human, peer_arbiter, all_vote).",
+      400,
+      "INVALID_CONFLICT_ESCALATION",
+    );
+  }
+  const seen = new Set<ConflictEscalationOption>();
+  const result: ConflictEscalationOption[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string" || !VALID_CONFLICT_ESCALATIONS.has(item as ConflictEscalationOption)) {
+      throw new KernelError(
+        `Invalid conflictEscalation option: ${String(item)}. Expected one of: human, peer_arbiter, all_vote.`,
+        400,
+        "INVALID_CONFLICT_ESCALATION",
+      );
+    }
+    const opt = item as ConflictEscalationOption;
+    if (!seen.has(opt)) {
+      seen.add(opt);
+      result.push(opt);
+    }
+  }
+  return result;
+}
 
 interface MemberStats {
   completedRuns: number;
@@ -92,16 +122,27 @@ export class AutonomyService {
     this.runtime = runtime;
     this.budget = budget;
     this.worktree = worktree;
-    this.config = { ...DEFAULT_AUTONOMY_CONFIG, ...config };
+    this.config = {
+      ...DEFAULT_AUTONOMY_CONFIG,
+      ...config,
+      conflictEscalation:
+        config.conflictEscalation !== undefined
+          ? normalizeConflictEscalation(config.conflictEscalation)
+          : [...DEFAULT_AUTONOMY_CONFIG.conflictEscalation],
+    };
     this.attachListeners();
   }
 
   getConfig(): AutonomyConfig {
-    return { ...this.config };
+    return { ...this.config, conflictEscalation: [...this.config.conflictEscalation] };
   }
 
   updateConfig(patch: Partial<AutonomyConfig>): AutonomyConfig {
-    this.config = { ...this.config, ...patch };
+    const nextConflictEscalation =
+      patch.conflictEscalation !== undefined
+        ? normalizeConflictEscalation(patch.conflictEscalation)
+        : this.config.conflictEscalation;
+    this.config = { ...this.config, ...patch, conflictEscalation: nextConflictEscalation };
     if (this.config.enabled) {
       this.scheduleSwarmCheck();
     } else if (this.swarmRecheckTimer) {
@@ -144,6 +185,275 @@ export class AutonomyService {
         }),
       );
     }
+
+    this.unsubscribers.push(
+      this.bus.subscribe("divergence.opened", (event) => {
+        if (!this.config.enabled || this.disposed || !event.refId) return;
+        const divergence = this.board.getItem(event.refId) as BoardItem<DivergencePayload> | null;
+        if (divergence && divergence.zone === "divergences" && divergence.payload.reason === "worktree_merge_conflict") {
+          this.handleMergeConflictOpened(divergence);
+        }
+      }),
+      this.bus.subscribe("worktree.merged", (event) => {
+        if (!this.config.enabled || this.disposed) return;
+        const itemId = typeof event.payload.itemId === "string" ? event.payload.itemId : event.refId;
+        if (itemId) {
+          this.resolveMergeConflictsOnMerged(itemId);
+        }
+      }),
+      this.bus.subscribe("run.finished", (event) => {
+        if (!this.config.enabled || this.disposed || !event.refId) return;
+        const runId = typeof event.payload.runId === "string" ? event.payload.runId : null;
+        const state = typeof event.payload.state === "string" ? event.payload.state : "";
+        if (!runId || state === "cancelled") return;
+        const item = this.board.getItem(event.refId);
+        if (!item || item.payload.activeConflictRunId !== runId) return;
+        if (event.payload.ok === false || event.payload.submitted === false) {
+          const divId =
+            typeof item.payload.activeConflictDivergenceId === "string" ? item.payload.activeConflictDivergenceId : null;
+          const divergence = divId ? (this.board.getItem(divId) as BoardItem<DivergencePayload> | null) : null;
+          if (divergence && divergence.status === "active") {
+            this.escalateMergeConflict(
+              item,
+              divergence,
+              `成员 ${event.actor} 处理合并冲突的运行未提交或失败（state=${state || "failed"}）。`,
+            );
+          }
+        }
+      }),
+      this.bus.subscribe("task.blocked", (event) => {
+        if (!this.config.enabled || this.disposed || !event.refId) return;
+        if (event.actor === "tianqing-secretary") return;
+        const item = this.board.getItem(event.refId);
+        const divId =
+          typeof item?.payload.activeConflictDivergenceId === "string" ? item.payload.activeConflictDivergenceId : null;
+        if (!item || !divId) return;
+        const divergence = this.board.getItem(divId) as BoardItem<DivergencePayload> | null;
+        if (divergence && divergence.status === "active") {
+          const reason = typeof event.payload.reason === "string" ? event.payload.reason : "成员标记阻塞";
+          this.escalateMergeConflict(item, divergence, `成员 ${event.actor} 在解决合并冲突时标记阻塞：${reason}`);
+        }
+      }),
+    );
+  }
+
+  private findLatestOwnerForConflict(item: BoardItem): string | null {
+    if (item.owner && this.runtime.getAgent(item.owner)?.role === "member") {
+      return item.owner;
+    }
+    const lastSub = item.payload.lastSubmission as { by?: unknown } | undefined;
+    if (typeof lastSub?.by === "string" && this.runtime.getAgent(lastSub.by)?.role === "member") {
+      return lastSub.by;
+    }
+    const claimed = this.board
+      .listEvents()
+      .findLast((evt) => evt.kind === "owner.claimed" && evt.refId === item.id);
+    const ownerFromLedger = typeof claimed?.payload.owner === "string" ? claimed.payload.owner : claimed?.actor;
+    if (ownerFromLedger && this.runtime.getAgent(ownerFromLedger)?.role === "member") {
+      return ownerFromLedger;
+    }
+    return null;
+  }
+
+  private handleMergeConflictOpened(divergence: BoardItem<DivergencePayload>): void {
+    const refItemId = typeof divergence.payload.refItemId === "string" ? divergence.payload.refItemId : null;
+    if (!refItemId) return;
+    const item = this.board.getItem(refItemId);
+    if (!item || item.status !== "active") return;
+
+    const ownerId = this.findLatestOwnerForConflict(item);
+    const prevAttempts = Number(item.payload.conflictAttempts ?? 0);
+    const maxAttempts = Math.max(1, this.config.maxRejectionsBeforeEscalate);
+
+    if (!ownerId) {
+      this.escalateMergeConflict(item, divergence, "找不到该卡最近的成员持有人，无法自动唤醒解决合并冲突。");
+      return;
+    }
+    if (prevAttempts >= maxAttempts) {
+      this.escalateMergeConflict(
+        item,
+        divergence,
+        `合并冲突已尝试由成员自行解决 ${prevAttempts} 次仍未合回，达到上限。`,
+      );
+      return;
+    }
+    if (this.budget.isExhausted()) {
+      this.escalateMergeConflict(item, divergence, "预算已耗尽，无法自动唤醒成员解决合并冲突。");
+      return;
+    }
+
+    const targetBranch =
+      typeof divergence.payload.targetBranch === "string" && divergence.payload.targetBranch.trim().length > 0
+        ? divergence.payload.targetBranch.trim()
+        : this.worktree.getConfig().targetBranch?.trim() || "main";
+    const conflictFiles = Array.isArray(divergence.payload.conflictFiles)
+      ? divergence.payload.conflictFiles.map(String)
+      : [];
+    const fileList = conflictFiles.length > 0 ? conflictFiles.join(", ") : "(see git status)";
+    const escalationHint = this.config.conflictEscalation.includes("human")
+      ? '若确实存在无法自行裁决的冲突，可使用 keel block "<原因>" 阻塞并升级给用户拍板。'
+      : "当前未开启任何冲突退路，请务必在工作副本中自行解决冲突并重新提交。";
+
+    const prompt = [
+      `任务 [${item.id}]「${item.title}」合并到主分支 ${targetBranch} 时发生合并冲突（涉及文件：${fileList}）。`,
+      `请在当前保留的工作副本中拉取/合并最新本地 ${targetBranch} 分支（如执行 git merge --no-edit ${targetBranch}），保留主线已有改动与本卡改动，解决冲突并完成 Git 合并提交。`,
+      `运行本卡验收通过后，请用 keel submit "<简明总结>" 重新提交，随后照常进入复核流程。`,
+      escalationHint,
+    ].join("\n");
+
+    const nextAttempts = prevAttempts + 1;
+    this.board.claimOwner(item.id, ownerId, "editing", { reason: "merge-conflict-auto-resolve" });
+    let queuedRunId: string;
+    try {
+      const queued = this.runtime.enqueueRun(ownerId, prompt, {
+        sliceId: item.id,
+        purpose: "task",
+        useWorktree: true,
+        requireSubmission: true,
+      });
+      queuedRunId = queued.runId;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      this.board.flagBlocked(item.id, "tianqing-secretary", `自动唤醒 ${ownerId} 解决合并冲突失败：${msg}`);
+      this.escalateMergeConflict(item, divergence, `自动唤醒成员 ${ownerId} 失败：${msg}`);
+      return;
+    }
+
+    this.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: {
+        activeConflictDivergenceId: divergence.id,
+        activeConflictRunId: queuedRunId,
+        conflictAttempts: nextAttempts,
+      },
+      reason: "conflict:auto_wake_owner",
+    });
+    this.board.amendItem({
+      itemId: divergence.id,
+      actor: "tianqing-secretary",
+      payloadPatch: {
+        autoWokeOwner: ownerId,
+        conflictAttempt: nextAttempts,
+        conflictRunId: queuedRunId,
+      },
+      reason: "conflict:auto_wake_owner",
+    });
+  }
+
+  private resolveMergeConflictsOnMerged(itemId: string): void {
+    const item = this.board.getItem(itemId);
+    const activeConflicts = this.board
+      .listItems({ zone: "divergences", status: "active" })
+      .filter(
+        (div) =>
+          div.payload.reason === "worktree_merge_conflict" && div.payload.refItemId === itemId,
+      ) as Array<BoardItem<DivergencePayload>>;
+    if (activeConflicts.length === 0) return;
+
+    const lastSub = item?.payload.lastSubmission as { by?: unknown } | undefined;
+    const resolvedBy =
+      (typeof lastSub?.by === "string" && lastSub.by) ||
+      (item?.owner && item.owner) ||
+      "tianqing-secretary";
+    const decidedAt = new Date().toISOString();
+
+    for (const div of activeConflicts) {
+      const resolution = {
+        action: "adopt" as const,
+        decidedBy: resolvedBy,
+        chosenOptionId: "opt-rework",
+        note: `成员 ${resolvedBy} 已在最新主线上解决合并冲突并成功合回。`,
+        decidedAt,
+        resolutionPath: "member_self" as const,
+      };
+      this.board.amendItem({
+        itemId: div.id,
+        actor: resolvedBy,
+        status: "resolved",
+        payloadPatch: { resolution },
+        reason: "conflict:resolved_by_member",
+      });
+      this.db
+        .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
+        .run(div.id);
+      this.board.appendEvent(
+        resolvedBy,
+        "divergence.resolved",
+        { ...resolution, divergenceId: div.id, refItemId: itemId },
+        div.id,
+      );
+    }
+
+    if (item) {
+      this.board.amendItem({
+        itemId: item.id,
+        actor: "tianqing-secretary",
+        payloadPatch: {
+          activeConflictDivergenceId: null,
+          activeConflictRunId: null,
+          conflictAttempts: 0,
+        },
+        reason: "conflict:resolved_by_member",
+      });
+    }
+  }
+
+  private escalateMergeConflict(
+    item: BoardItem,
+    divergence: BoardItem<DivergencePayload>,
+    reason: string,
+  ): void {
+    const canEscalateToHuman = this.config.conflictEscalation.includes("human");
+    if (canEscalateToHuman) {
+      this.board.amendItem({
+        itemId: item.id,
+        actor: "tianqing-secretary",
+        payloadPatch: { activeConflictRunId: null },
+        reason: "conflict:escalated_to_human",
+      });
+      this.board.amendItem({
+        itemId: divergence.id,
+        actor: "tianqing-secretary",
+        payloadPatch: {
+          escalationPath: "human",
+          escalationReason: reason,
+        },
+        reason: "conflict:escalated_to_human",
+      });
+      this.board.flagHighlight(
+        item.id,
+        "tianqing-secretary",
+        `合并冲突未能由成员自动解决，已按冲突退路（上诉给人）升级等待拍板：${reason}`,
+      );
+      return;
+    }
+
+    // No active fallback configured (e.g. conflictEscalation: [] or only reserved options):
+    // do not escalate to human; mark card as blocked/stalled with no escalation path.
+    this.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: {
+        activeConflictRunId: null,
+        conflictExhausted: true,
+        conflictEscalationPath: "none",
+      },
+      reason: "conflict:no_escalation",
+    });
+    this.board.amendItem({
+      itemId: divergence.id,
+      actor: "tianqing-secretary",
+      payloadPatch: {
+        escalationPath: "none",
+        escalationReason: reason,
+        configuredEscalation: [...this.config.conflictEscalation],
+      },
+      reason: "conflict:no_escalation",
+    });
+    this.db
+      .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
+      .run(divergence.id);
   }
 
   resolveItemAutonomy(item: BoardItem): {

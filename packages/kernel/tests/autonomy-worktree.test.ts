@@ -836,3 +836,299 @@ test("M6a: sovereign decision on peer_review_escalated divergence resolves & mer
     fs.rmSync(repoDir, { recursive: true, force: true });
   }
 });
+
+test("conflict escalation config: default human, multi-select, empty [], and validation", async () => {
+  const kernel = createKernel({ dbPath: ":memory:", port: 0 }, { autoWake: false });
+  const server = createHttpServer(kernel);
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${port}`;
+
+    // Default is ["human"]
+    const initial = (await (await fetch(`${base}/api/config/autonomy`)).json()) as {
+      autonomy: { conflictEscalation: string[] };
+    };
+    assert.deepEqual(initial.autonomy.conflictEscalation, ["human"]);
+
+    // Multi-select with deduplication (reserved names accepted)
+    const multiRes = await fetch(`${base}/api/config/autonomy`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conflictEscalation: ["human", "peer_arbiter", "all_vote", "human"] }),
+    });
+    assert.equal(multiRes.status, 200);
+    const multiBody = (await multiRes.json()) as { autonomy: { conflictEscalation: string[] } };
+    assert.deepEqual(multiBody.autonomy.conflictEscalation, ["human", "peer_arbiter", "all_vote"]);
+
+    // Empty array [] ("none")
+    const emptyRes = await fetch(`${base}/api/config/autonomy`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conflictEscalation: [] }),
+    });
+    assert.equal(emptyRes.status, 200);
+    const emptyBody = (await emptyRes.json()) as { autonomy: { conflictEscalation: string[] } };
+    assert.deepEqual(emptyBody.autonomy.conflictEscalation, []);
+
+    // Invalid option rejected with 400
+    const badRes = await fetch(`${base}/api/config/autonomy`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ conflictEscalation: ["unknown_path"] }),
+    });
+    assert.equal(badRes.status, 400);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+  }
+});
+
+test("autonomous merge conflict auto-wakes owner to merge main, preserve both edits, re-submit, peer review, and record member_self resolution", async () => {
+  const repoDir = createTempGitRepo();
+  const worktreesBase = fs.mkdtempSync(path.join(os.tmpdir(), "keel-wt-auto-conflict-"));
+  let conflictWokeCount = 0;
+
+  const kernel = createKernel(
+    { dbPath: ":memory:", port: 0, workspaceDir: repoDir },
+    {
+      autoWake: false,
+      mockHandler: async (agent, packet, options) => {
+        const env = options.envOverrides ?? {};
+        const url = env.KEEL_URL!;
+        const token = env.KEEL_RUN_TOKEN!;
+        const runId = env.KEEL_RUN_ID!;
+        const headers = { "Content-Type": "application/json", Authorization: `Bearer ${token}` };
+
+        if (packet.prompt.includes("You are reviewing a teammate's submission")) {
+          const res = await fetch(`${url}/api/runs/${runId}/review`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ verdict: "approve", comment: "LGTM" }),
+          });
+          assert.equal(res.status, 200);
+          return "approved";
+        }
+
+        if (packet.prompt.includes("合并冲突")) {
+          conflictWokeCount += 1;
+          // Merge latest main, preserve both edits, commit, and resubmit
+          const mergeRes = spawnSync("git", ["merge", "--no-edit", "main"], { cwd: options.cwd, encoding: "utf8" });
+          if (mergeRes.status !== 0) {
+            const mainContent = spawnSync("git", ["show", "main:shared.txt"], { cwd: options.cwd, encoding: "utf8" }).stdout.trim();
+            fs.writeFileSync(path.join(options.cwd, "shared.txt"), `${mainContent}\nfrom-task-b\n`, "utf8");
+            spawnSync("git", ["add", "shared.txt"], { cwd: options.cwd, encoding: "utf8" });
+            spawnSync("git", ["commit", "--no-edit"], { cwd: options.cwd, encoding: "utf8" });
+          }
+          const subRes = await fetch(`${url}/api/runs/${runId}/submit`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ summary: "Resolved merge conflict keeping both edits" }),
+          });
+          assert.equal(subRes.status, 200);
+          return "resolved conflict";
+        }
+
+        return "noop";
+      },
+    },
+  );
+  const server = createHttpServer(kernel);
+
+  try {
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+    kernel.runtime.setKeelUrl(`http://127.0.0.1:${port}`);
+    kernel.worktree.updateConfig({ enabled: true, baseDir: worktreesBase, keepOnDone: false, targetBranch: "main" });
+    kernel.autonomy.updateConfig({
+      enabled: true,
+      defaultSelfClaim: false,
+      defaultReview: "peer",
+      conflictEscalation: ["human"],
+      swarmCooldownMs: 60_000,
+    });
+
+    kernel.db.prepare(`DELETE FROM agents WHERE id NOT IN ('tianqing-secretary', 'pi-secretary')`).run();
+    kernel.runtime.registerAgent({
+      id: "member-a",
+      name: "Member A",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+    kernel.runtime.registerAgent({
+      id: "member-b",
+      name: "Member B",
+      adapter: "mock",
+      role: "member",
+      capabilities: ["coding"],
+      status: "idle",
+    });
+
+    fs.writeFileSync(path.join(repoDir, "shared.txt"), "base\n", "utf8");
+    spawnSync("git", ["add", "shared.txt"], { cwd: repoDir });
+    spawnSync("git", ["commit", "-m", "add shared.txt"], { cwd: repoDir });
+
+    const taskA = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Task A",
+      summary: "Edit shared.txt",
+      author: "human-owner",
+      payload: { autonomy: { review: "peer" } },
+    });
+    const taskB = kernel.board.createItem({
+      zone: "tasks",
+      kind: "task",
+      title: "Task B",
+      summary: "Also edit shared.txt",
+      author: "human-owner",
+      payload: { autonomy: { review: "peer" } },
+    });
+
+    // Both worktrees branch from base
+    const wtA = kernel.worktree.ensureWorktree(taskA, repoDir)!;
+    const wtB = kernel.worktree.ensureWorktree(taskB, repoDir)!;
+    fs.writeFileSync(path.join(wtA.path, "shared.txt"), "base\nfrom-task-a\n", "utf8");
+    fs.writeFileSync(path.join(wtB.path, "shared.txt"), "base\nfrom-task-b\n", "utf8");
+
+    // Task A merges cleanly first
+    kernel.board.claimOwner(taskA.id, "member-a", "editing");
+    kernel.board.submitItem(taskA.id, "member-a", "Task A done");
+    const mergeA = kernel.autonomy.submitPeerReview(taskA.id, "member-b", "approve", "ok");
+    assert.equal(mergeA.mergeConflict, undefined);
+    assert.equal(kernel.board.getItem(taskA.id)?.status, "resolved");
+
+    // Task B conflicts on peer review approve -> auto-wakes member-b -> resolves -> resubmits -> peer approves -> merges
+    kernel.board.claimOwner(taskB.id, "member-b", "editing");
+    kernel.board.submitItem(taskB.id, "member-b", "Task B initial");
+    const mergeB = kernel.autonomy.submitPeerReview(taskB.id, "member-a", "approve", "ok");
+    assert.equal(mergeB.mergeConflict, true);
+
+    await kernel.runtime.waitIdle();
+
+    assert.equal(conflictWokeCount, 1, "Should auto-wake member-b once to resolve conflict");
+    assert.equal(kernel.board.getItem(taskB.id)?.status, "resolved");
+    const finalShared = fs.readFileSync(path.join(repoDir, "shared.txt"), "utf8");
+    assert.match(finalShared, /from-task-a/);
+    assert.match(finalShared, /from-task-b/);
+
+    const events = kernel.board.listEvents(0, 500);
+    const resolvedEvt = events.find((e) => e.kind === "divergence.resolved");
+    assert.ok(resolvedEvt, "Expected divergence.resolved event in ledger");
+    assert.equal(resolvedEvt.actor, "member-b");
+    assert.equal(resolvedEvt.payload.decidedBy, "member-b");
+    assert.equal(resolvedEvt.payload.resolutionPath, "member_self");
+    assert.equal(
+      events.some((e) => e.kind === "sovereign.decided"),
+      false,
+      "Human should not be invoked when member resolves conflict",
+    );
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+    fs.rmSync(worktreesBase, { recursive: true, force: true });
+    fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("conflict escalation fallback: human escalates and records human path; empty [] stays blocked without escalating", async () => {
+  for (const mode of ["human", "none"] as const) {
+    const repoDir = createTempGitRepo();
+    const worktreesBase = fs.mkdtempSync(path.join(os.tmpdir(), `keel-wt-esc-${mode}-`));
+
+    const kernel = createKernel(
+      { dbPath: ":memory:", workspaceDir: repoDir },
+      {
+        autoWake: false,
+        mockHandler: async () => "cannot resolve without submitting",
+      },
+    );
+    try {
+      kernel.worktree.updateConfig({ enabled: true, baseDir: worktreesBase, keepOnDone: false, targetBranch: "main" });
+      kernel.autonomy.updateConfig({
+        enabled: true,
+        defaultSelfClaim: false,
+        defaultReview: "peer",
+        conflictEscalation: mode === "human" ? ["human"] : [],
+        swarmCooldownMs: 60_000,
+      });
+
+      kernel.db.prepare(`DELETE FROM agents WHERE id NOT IN ('tianqing-secretary', 'pi-secretary')`).run();
+      kernel.runtime.registerAgent({
+        id: "member-x",
+        name: "Member X",
+        adapter: "mock",
+        role: "member",
+        capabilities: ["coding"],
+        status: "idle",
+      });
+
+      fs.writeFileSync(path.join(repoDir, "conflict.txt"), "v0\n", "utf8");
+      spawnSync("git", ["add", "conflict.txt"], { cwd: repoDir });
+      spawnSync("git", ["commit", "-m", "add conflict.txt"], { cwd: repoDir });
+
+      const item = kernel.board.createItem({
+        zone: "tasks",
+        kind: "task",
+        title: `Conflict fallback ${mode}`,
+        summary: "Test fallback",
+        author: "human-owner",
+        payload: { autonomy: { review: "peer" } },
+      });
+      const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+      fs.writeFileSync(path.join(wt.path, "conflict.txt"), "from-branch\n", "utf8");
+      fs.writeFileSync(path.join(repoDir, "conflict.txt"), "from-main\n", "utf8");
+      spawnSync("git", ["add", "conflict.txt"], { cwd: repoDir });
+      spawnSync("git", ["commit", "-m", "main change"], { cwd: repoDir });
+
+      kernel.board.claimOwner(item.id, "member-x", "editing");
+      kernel.board.submitItem(item.id, "member-x", "initial");
+      const merge = kernel.autonomy.submitPeerReview(item.id, "human-owner", "approve", "ok");
+      assert.equal(merge.mergeConflict, true);
+
+      await kernel.runtime.waitIdle();
+
+      const div = kernel.board
+        .listItems({ zone: "divergences" })
+        .find((d) => d.payload.reason === "worktree_merge_conflict" && d.payload.refItemId === item.id)!;
+      assert.ok(div);
+
+      if (mode === "human") {
+        assert.equal(div.payload.escalationPath, "human");
+        const escalationHighlights = kernel.board
+          .listEvents(0, 500)
+          .filter((e) => e.kind === "highlight.flagged" && e.refId === item.id && String(e.payload.note ?? "").includes("冲突退路"));
+        assert.equal(escalationHighlights.length, 1, "Expected conflict escalation highlight to human");
+
+        // Human decides -> divergence.resolved records human path
+        kernel.secretary.applySovereignDecision({
+          divergenceId: div.id,
+          action: "adopt",
+          chosenOptionId: "opt-manual",
+          note: "人工接管",
+          actor: "human-owner",
+        });
+        const resolvedEvt = kernel.board
+          .listEvents(0, 500)
+          .find((e) => e.kind === "divergence.resolved" && e.refId === div.id);
+        assert.equal(resolvedEvt?.payload.decidedBy, "human-owner");
+        assert.equal(resolvedEvt?.payload.resolutionPath, "human");
+      } else {
+        assert.equal(div.payload.escalationPath, "none");
+        assert.equal(kernel.board.getItem(item.id)?.payload.conflictExhausted, true);
+        const escalationHighlights = kernel.board
+          .listEvents(0, 500)
+          .filter((e) => e.kind === "highlight.flagged" && e.refId === item.id && String(e.payload.note ?? "").includes("冲突退路"));
+        assert.equal(escalationHighlights.length, 0, "Empty conflictEscalation must not escalate to human");
+        const openDivBriefings = kernel.secretary.listBriefings("open").filter((b) => b.refItemId === div.id);
+        assert.equal(openDivBriefings.length, 0, "Empty conflictEscalation should not leave an open escalation briefing");
+      }
+    } finally {
+      kernel.close();
+      fs.rmSync(worktreesBase, { recursive: true, force: true });
+      fs.rmSync(repoDir, { recursive: true, force: true });
+    }
+  }
+});

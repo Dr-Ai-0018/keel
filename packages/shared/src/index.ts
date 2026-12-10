@@ -60,6 +60,10 @@ export type PeerReviewVerdict = ReviewVerdict | "escalate";
 
 export type ReviewPolicy = "human" | "peer" | "none";
 
+export type ConflictEscalationOption = "human" | "peer_arbiter" | "all_vote";
+
+export type ConflictResolutionPath = "member_self" | ConflictEscalationOption | "none";
+
 export interface ItemAutonomy {
   selfClaim?: boolean;
   review?: ReviewPolicy;
@@ -78,6 +82,7 @@ export interface AutonomyConfig {
   swarmOfferTimeoutMs: number;
   secretaryBrainAgentId: string | null;
   secretaryBrainTimeoutMs: number;
+  conflictEscalation: ConflictEscalationOption[];
 }
 
 export interface BudgetLimits {
@@ -470,6 +475,7 @@ export interface DivergencePayload extends Record<string, unknown> {
     note: string;
     decidedAt: string;
     experimentTaskId?: string;
+    resolutionPath?: ConflictResolutionPath;
   };
 }
 

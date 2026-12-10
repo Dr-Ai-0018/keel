@@ -226,6 +226,7 @@ export class SecretaryService {
       note: input.note,
       decidedAt: new Date().toISOString(),
       experimentTaskId: experimentTask?.id,
+      resolutionPath: "human" as const,
     };
 
     const nextStatus = input.action === "debate" ? "active" : "resolved";

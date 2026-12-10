@@ -10,7 +10,8 @@
     "swarmReofferMs": 180000,
     "swarmOfferTimeoutMs": 60000,
     "secretaryBrainAgentId": "pi-secretary",
-    "secretaryBrainTimeoutMs": 60000
+    "secretaryBrainTimeoutMs": 60000,
+    "conflictEscalation": ["human"]
   },
   "budget": {
     "maxTokens": null,

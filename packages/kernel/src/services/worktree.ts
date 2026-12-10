@@ -306,6 +306,7 @@ export class WorktreeService {
           conflictFiles,
           worktreePath: info.path,
           branch: info.branch,
+          targetBranch: info.targetBranch,
           links: { derivedFrom: [item.id] },
         },
       );

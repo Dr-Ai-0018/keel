@@ -27,6 +27,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   swarmOfferTimeoutMs: 60_000,
   secretaryBrainAgentId: "pi-secretary",
   secretaryBrainTimeoutMs: 60_000,
+  conflictEscalation: ["human"],
 };
 
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
@@ -147,6 +148,9 @@ export function loadProjectConfig(
   const autonomy: AutonomyConfig = {
     ...DEFAULT_AUTONOMY_CONFIG,
     ...(parsed.autonomy ?? {}),
+    conflictEscalation: Array.isArray(parsed.autonomy?.conflictEscalation)
+      ? [...parsed.autonomy.conflictEscalation]
+      : [...DEFAULT_AUTONOMY_CONFIG.conflictEscalation],
   };
   const budget: BudgetLimits = {
     ...DEFAULT_BUDGET_LIMITS,

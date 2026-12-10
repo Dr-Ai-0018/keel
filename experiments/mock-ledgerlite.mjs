@@ -223,7 +223,9 @@ export async function mockLedgerlite(agent, packet, options) {
   const deliberateFailure = key === "record" && !packet.lastReviewComment && !omitSubmission;
   if (!deliberateFailure) {
     if (hasExtension(key)) {
-      if (isGuide(key) && packet.prompt.startsWith(mergeConflictFeedback)) await resolveGuideConflict(key, options);
+      const isConflictRetry =
+        packet.prompt.startsWith(mergeConflictFeedback) || /合并冲突|merge conflict/i.test(packet.prompt);
+      if (isGuide(key) && isConflictRetry) await resolveGuideConflict(key, options);
       await writeExtension(key, options.cwd);
     }
     else {

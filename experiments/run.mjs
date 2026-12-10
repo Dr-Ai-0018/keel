@@ -227,6 +227,7 @@ async function configure(api, options) {
     defaultReview: swarm ? "peer" : "human",
     autoApproveSubtasks: options.condition === "C3",
     secretaryBrainAgentId: options.condition === "C1" ? secretaryId : null,
+    conflictEscalation: options.condition === "C3" ? [] : ["human"],
   });
   return autonomy;
 }
