@@ -1,0 +1,55 @@
+import { expect, test, type Page } from "@playwright/test";
+
+async function waitLive(page: Page) {
+  await expect(page.getByRole("status")).toHaveText(/实时/, { timeout: 15_000 });
+}
+
+test("sample keel draws the spine, drills into a milestone and climbs back with Esc", async ({ page }) => {
+  await page.goto("/?keel=sample");
+  await expect(page.getByRole("region", { name: "龙骨视图：主线清单" })).toBeVisible();
+  await expect(page.getByText("示例数据", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: /成员身份：Codex · 2\/4/ })).toBeVisible();
+
+  await page.getByRole("button", { name: /^M5\.1 视觉打磨/ }).click();
+  const crumbs = page.getByRole("navigation", { name: "龙骨层级" });
+  await expect(crumbs).toContainText("M5.1 视觉打磨");
+  // One level down, the milestone's tasks are the ribs and the busy one opens its steps.
+  // The previous level fades out first; once it is gone exactly one copy remains.
+  await expect(page.getByRole("button", { name: /运行光圈：/ })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: /运行光圈：/ })).toBeVisible();
+
+  await page.keyboard.press("Escape");
+  await expect(crumbs).toHaveCount(0);
+});
+
+test("a real task shows on the keel, opens its card, and replay rewinds past it", async ({ page, request }) => {
+  const title = `龙骨冒烟 ${Date.now()}`;
+  await page.goto("/?keel=live");
+  await waitLive(page);
+  const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "龙骨视图冒烟", author: "human-owner" } });
+  expect(res.ok()).toBe(true);
+
+  const vertebra = page.getByRole("button", { name: `${title}：待认领` });
+  await expect(vertebra).toBeVisible({ timeout: 5_000 });
+
+  await vertebra.click();
+  const drawer = page.getByRole("dialog");
+  await expect(drawer).toContainText(title);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(vertebra).toBeFocused();
+
+  // Rewind to the very first event: the task did not exist yet.
+  await page.locator('footer[aria-label="回放"]').hover();
+  const scrub = page.getByLabel("拖动倒带到账本中的某一刻");
+  await expect(scrub).toBeEnabled({ timeout: 5_000 });
+  await scrub.evaluate((el: HTMLInputElement) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, el.min);
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await expect(page.getByText("回放中", { exact: true })).toBeVisible();
+  await expect(vertebra).toHaveCount(0);
+
+  await page.getByRole("button", { name: "回到现在", exact: true }).click();
+  await expect(vertebra).toBeVisible();
+});
