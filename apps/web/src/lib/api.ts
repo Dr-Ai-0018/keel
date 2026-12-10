@@ -43,16 +43,23 @@ export class ApiError extends Error {
 
 export const UNSUPPORTED_HINT = "内核尚未支持";
 
-const NOT_FOUND_TEXT: Record<string, string> = {
+/** Kernel reasons whose English message a person should not have to read. */
+const CODE_TEXT: Record<string, string> = {
   ITEM_NOT_FOUND: "这张卡在内核里找不到了，可能已被替代或删除，刷新一下看看",
   RUN_NOT_FOUND: "这次运行在内核里找不到了",
   AGENT_NOT_FOUND: "内核里没有这名成员，检查 keel.agents.json",
+  // 409s from review: the page was behind the kernel (another tab, or the card moved on meanwhile).
+  ITEM_NOT_REVIEWING: "这张卡现在不在待复核，可能已经被处理或又跑起来了，看一眼最新状态再说",
+  ITEM_NO_OWNER: "这张卡没有持有人，打回没人接，请重新派活",
+  ITEM_ALREADY_RESOLVED: "这张卡已经完成了",
+  SLICE_ALREADY_OWNED: "这张卡已经被别的成员认领，先让它放下再派",
+  RUN_NOT_CANCELLABLE: "这次运行已经结束，不用再取消",
 };
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
 export function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.unsupported) return `${UNSUPPORTED_HINT}：这个操作要等内核闭环（P1）上线`;
-  if (err instanceof ApiError && err.code && NOT_FOUND_TEXT[err.code]) return NOT_FOUND_TEXT[err.code]!;
+  if (err instanceof ApiError && err.code && CODE_TEXT[err.code]) return CODE_TEXT[err.code]!;
   return err instanceof Error ? err.message : fallback;
 }
 

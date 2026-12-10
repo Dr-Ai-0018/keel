@@ -115,8 +115,12 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       return p.queued === false ? `${who}接到「${title}」` : `${who}排队等着做「${title}」`;
     case "run.progress":
       return `${who}：${String(p.text ?? "")}`;
-    case "run.cancelled":
-      return `${who}的运行被取消${title ? `（「${title}」）` : ""}`;
+    case "run.cancelled": {
+      // Since 8fdb835 the actor is whoever cancelled (human-owner) and the member is in payload.agentId.
+      const member = typeof p.agentId === "string" && p.agentId !== event.actor ? actorName(p.agentId, agents) : null;
+      const what = title ? `（「${title}」）` : "";
+      return member ? `${who}取消了${member}的运行${what}` : `${who}的运行被取消${what}`;
+    }
     case "artifact.added":
       return `${who}交了产物「${String(p.title ?? "")}」`;
     case "item.submitted":

@@ -4,7 +4,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, Eye, Hourglass, Play, Square 
 import { toast } from "sonner";
 import { ApiError, UNSUPPORTED_HINT, api, errorText } from "../lib/api";
 import { actorName, relativeTime } from "../lib/labels";
-import { DEFAULT_TIMEOUT_MS, artifactRunId, lastReview, needsApproval, type RunDetail, type RunState, type RunSummary } from "../lib/loop-types";
+import { DEFAULT_TIMEOUT_MS, artifactRunId, lastReview, needsApproval, usageParts, usageTag, type RunDetail, type RunState, type RunSummary } from "../lib/loop-types";
 import { society, useSociety } from "../store/society";
 import { Chip, type ChipTone } from "../canvas/nodes/parts";
 import { useLatestRuns, useQueueLengths } from "./hooks";
@@ -426,6 +426,7 @@ function RunHistory({ item }: { item: BoardItem }) {
           {runs.map((run) => {
             const expanded = open === run.runId;
             const state = RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const };
+            const usage = usageTag(run.usage);
             return (
               <li key={run.runId}>
                 <button
@@ -438,6 +439,11 @@ function RunHistory({ item }: { item: BoardItem }) {
                   <span className="shrink-0 font-medium">{actorName(run.agentId)}</span>
                   <Chip tone={state.tone}>{state.text}</Chip>
                   <span className="min-w-0 flex-1 truncate text-ink-3">{run.summary ?? ""}</span>
+                  {usage && (
+                    <span className="shrink-0 font-mono text-[11px] text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={`用量 ${usage}`}>
+                      {usage}
+                    </span>
+                  )}
                   <span className="shrink-0 text-[11px] text-ink-3">{run.startedAt ? relativeTime(run.startedAt) : ""}</span>
                 </button>
                 {expanded && <RunDetailView runId={run.runId} state={run.state} />}
@@ -482,6 +488,7 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11.5px] text-ink-3">
         <span className="font-mono">{runId}</span>
         {detail?.durationMs != null && <span>用时 {Math.max(1, Math.round(detail.durationMs / 1000))} 秒</span>}
+        {usageParts(detail?.usage).length > 0 && <span aria-label="用量">{usageParts(detail?.usage).join(" · ")}</span>}
         {detail?.error && <span className="text-danger">{detail.error}</span>}
       </div>
 

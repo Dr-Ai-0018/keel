@@ -5,7 +5,7 @@
  * will move its own versions into `@keel/shared`. When that lands these should be replaced
  * by the shared ones; until then nothing here is imported by the kernel.
  */
-import type { BoardItem, KeelPayload, LedgerEvent } from "@keel/shared";
+import type { BoardItem, KeelPayload, LedgerEvent, RunUsage } from "@keel/shared";
 
 export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
 
@@ -25,6 +25,8 @@ export interface RunSummary {
   summary: string | null;
   error?: string | null;
   submitted?: boolean;
+  /** Token use as the member's CLI reported it; null / missing when it reported none (or older kernel). */
+  usage?: RunUsage | null;
 }
 
 export type ArtifactKind = "diff" | "doc" | "test" | "note";
@@ -116,6 +118,37 @@ export function lastReview(item: Pick<BoardItem, "payload">): ReviewNote | null 
   const raw = item.payload.lastReview as Partial<ReviewNote> | undefined;
   if (!raw || typeof raw !== "object" || (raw.verdict !== "approve" && raw.verdict !== "changes")) return null;
   return { verdict: raw.verdict, comment: typeof raw.comment === "string" ? raw.comment : "", by: raw.by, at: raw.at };
+}
+
+function tokens(n: number): string {
+  return n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : n.toLocaleString("zh-CN");
+}
+
+function usd(n: number): string {
+  return `$${n.toFixed(n < 0.01 ? 4 : 2)}`;
+}
+
+/**
+ * The usage fields as reported, one label each. The CLIs count differently (Claude's input excludes
+ * cache reads, Codex's includes them), so nothing is summed here.
+ */
+export function usageParts(usage: RunUsage | null | undefined): string[] {
+  if (!usage) return [];
+  const parts: string[] = [];
+  if (usage.inputTokens != null) parts.push(`输入 ${tokens(usage.inputTokens)}`);
+  if (usage.cachedInputTokens) parts.push(`缓存读 ${tokens(usage.cachedInputTokens)}`);
+  if (usage.cacheCreationTokens) parts.push(`缓存写 ${tokens(usage.cacheCreationTokens)}`);
+  if (usage.outputTokens != null) parts.push(`输出 ${tokens(usage.outputTokens)}`);
+  if (usage.totalCostUsd != null) parts.push(`费用 ${usd(usage.totalCostUsd)}`);
+  return parts;
+}
+
+/** Short tag for the run row: the cost when known, else the output tokens. */
+export function usageTag(usage: RunUsage | null | undefined): string | null {
+  if (!usage) return null;
+  if (usage.totalCostUsd != null) return usd(usage.totalCostUsd);
+  if (usage.outputTokens != null) return `出 ${tokens(usage.outputTokens)} token`;
+  return null;
 }
 
 /** Artifact cards point at their run through `payload.runId`. */

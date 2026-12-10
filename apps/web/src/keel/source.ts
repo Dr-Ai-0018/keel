@@ -191,9 +191,12 @@ export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[]
         if (id && cur && changes?.status) state.set(id, { ...cur, resolved: changes.status === "resolved" });
         break;
       }
-      case "run.cancelled":
-        if (running[event.actor]?.runId === event.payload.runId) delete running[event.actor];
+      case "run.cancelled": {
+        // Filed by whoever cancelled; the member is in payload.agentId.
+        const agent = typeof event.payload.agentId === "string" ? event.payload.agentId : event.actor;
+        if (running[agent]?.runId === event.payload.runId) delete running[agent];
         break;
+      }
     }
     switch (event.kind) {
       case "owner.claimed":

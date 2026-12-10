@@ -80,6 +80,10 @@ test("assign → run → submit → send back → re-run → approve → ticked 
   await expect(detail).toContainText("结果块");
   await expect(detail).toContainText("测试结果");
   await expect(detail.getByRole("heading", { name: "进度" })).toBeVisible();
+  // Usage as the CLI reported it: the cost on the row, the breakdown in the detail.
+  await expect(runRows(drawer).first().getByLabel(/^用量 /)).toHaveText(/^\$0\.04$/);
+  await expect(detail.getByLabel("用量")).toContainText("缓存读 4.8 万");
+  await expect(detail.getByLabel("用量")).toContainText("费用 $0.04");
 
   await review.getByRole("button", { name: "通过" }).click();
   await expect(review).toHaveCount(0);
@@ -102,6 +106,32 @@ test("skip review: a submit is a finish", async ({ page }) => {
   await expect(drawer).toContainText("已完成，已释放", { timeout: 10_000 });
   await expect(drawer.getByRole("group", { name: "复核" })).toHaveCount(0);
   await expect(runRows(drawer).first()).toContainText("已提交");
+  // No cost reported: the row falls back to output tokens.
+  await expect(runRows(drawer).first().getByLabel(/^用量 /)).toHaveText(/^出 [\d,]+ token$/);
+});
+
+test("review guard: reviewing a card that is not awaiting review is a readable 409", async ({ page }) => {
+  await open(page, "/?loop=mock&tick=5000");
+  const title = `复核守卫 ${Date.now()}`;
+  const drawer = await createCard(page, title);
+  await assign(drawer, "Claude");
+  await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
+  // The page only offers review buttons while reviewing, so go behind it, like a stale tab would.
+  const result = await page.evaluate(async (t) => {
+    // Same URL the app imports, so this is the app's module instance (and its mock kernel).
+    const mod = "/src/lib/api.ts";
+    const { api, errorText, ApiError } = await import(/* @vite-ignore */ mod);
+    const item = (await api.board()).find((i: { title: string }) => i.title === t);
+    try {
+      await api.review(item.id, "approve");
+      return null;
+    } catch (err) {
+      const e = err instanceof ApiError ? (err as { status: number; code: string | null }) : null;
+      return { status: e?.status ?? 0, code: e?.code ?? null, text: errorText(err, "") as string };
+    }
+  }, title);
+  expect(result).toEqual({ status: 409, code: "ITEM_NOT_REVIEWING", text: expect.stringContaining("不在待复核") });
+  await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
 });
 
 test("a kernel without the loop routes: controls grey out with a hint, nothing breaks", async ({ page }) => {

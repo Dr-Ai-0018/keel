@@ -66,8 +66,10 @@ function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {
         sliceId: ((event.payload.itemId ?? event.payload.sliceId) as string | null) ?? null,
         startedAt: event.at,
       };
-    } else if ((event.kind === "run.finished" || (event.kind as string) === "run.cancelled") && running[event.actor]?.runId === event.payload.runId) {
-      delete running[event.actor];
+    } else if (event.kind === "run.finished" || (event.kind as string) === "run.cancelled") {
+      // run.cancelled is filed by whoever cancelled; the member is in payload.agentId.
+      const agent = typeof event.payload.agentId === "string" ? event.payload.agentId : event.actor;
+      if (running[agent]?.runId === event.payload.runId) delete running[agent];
     }
   }
   return running;

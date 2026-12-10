@@ -13,7 +13,7 @@
  *   「受阻」     marks the card blocked and stops
  * `&tick=<ms>` sets the pace (default 1200 ms per step); `&legacy=1` plays a kernel without §12.
  */
-import type { AgentDescriptor, BoardItem, LedgerEvent, SecretaryBriefing } from "@keel/shared";
+import type { AgentDescriptor, BoardItem, LedgerEvent, RunUsage, SecretaryBriefing } from "@keel/shared";
 import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
 import { DEFAULT_TIMEOUT_MS } from "../lib/loop-types";
 
@@ -49,6 +49,7 @@ interface MockRun {
   summary: string;
   submitted: boolean;
   error?: string;
+  usage?: RunUsage;
   timers: Array<ReturnType<typeof setTimeout>>;
   /** Review comment this run is answering, if it is a re-run. */
   answering?: string;
@@ -337,11 +338,16 @@ export class MockKernel {
     run.state = !result.ok ? "failed" : result.submitted || result.blocked ? "finished" : "unsubmitted";
     run.error = result.error;
     if (result.error) run.summary = result.error;
+    // Like 8fdb835: the CLI's own count. Claude-style reports a cost and cache writes; Codex-style only tokens.
+    const outputTokens = 120 * run.output.length;
+    run.usage = run.agentId === "claude-member"
+      ? { inputTokens: 12, cachedInputTokens: 48_000, cacheCreationTokens: 2_400, outputTokens, totalCostUsd: 0.0412 }
+      : { inputTokens: 52_000, cachedInputTokens: 40_000, outputTokens };
     // Not submitted (or failed): the card simply stays claimed ("editing", §4.3); a blocked one keeps "waiting".
     this.append(
       run.agentId,
       "run.finished",
-      { runId: run.runId, itemId: run.itemId, ok: result.ok, state: run.state, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run) },
+      { runId: run.runId, itemId: run.itemId, ok: result.ok, state: run.state, submitted: Boolean(result.submitted), summary: run.summary.slice(0, 200), error: result.error, durationMs: this.duration(run), usage: run.usage },
       run.itemId,
     );
     this.release(run.agentId, run.runId);
@@ -383,6 +389,7 @@ export class MockKernel {
       summary: run.summary || null,
       error: run.error ?? null,
       submitted: run.submitted,
+      usage: run.usage ?? null,
     };
   }
 
@@ -443,7 +450,9 @@ export class MockKernel {
     const verdict = body.verdict;
     const comment = typeof body.comment === "string" ? body.comment.trim() : "";
     if (verdict !== "approve" && verdict !== "changes") throw new HttpError(400, "verdict 只能是 approve 或 changes");
-    if (item.ownerState !== "reviewing" || item.status !== "active") throw new HttpError(409, "这张卡不在待复核");
+    // Same order and codes as the kernel's reviewItem (8fdb835).
+    if (item.status === "resolved") throw new HttpError(409, `Slice ${itemId} is already resolved.`, "ITEM_ALREADY_RESOLVED");
+    if (item.ownerState !== "reviewing") throw new HttpError(409, `Slice ${itemId} is not awaiting review (current ownerState=${item.ownerState}).`, "ITEM_NOT_REVIEWING");
     const previousOwner = item.owner;
     const lastReview = { verdict, comment, by: HUMAN, at: now() };
     if (verdict === "approve") {
@@ -452,9 +461,9 @@ export class MockKernel {
       const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
       return { status: 200, body: { item: this.items.get(itemId), event } };
     }
-    if (!comment) throw new HttpError(400, "打回要附上意见");
     const agentId = previousOwner;
-    if (!agentId) throw new HttpError(409, "这张卡没有持有人，无法打回重跑");
+    if (!agentId) throw new HttpError(409, `Slice ${itemId} has no owner to request changes from.`, "ITEM_NO_OWNER");
+    if (!comment) throw new HttpError(400, "打回要附上意见");
     this.update(itemId, { ownerState: "editing", payload: { ...item.payload, lastReview } });
     const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner }, itemId);
     const run = this.launch(itemId, agentId, comment);
