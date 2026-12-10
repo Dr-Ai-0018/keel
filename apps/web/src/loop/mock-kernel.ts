@@ -13,7 +13,7 @@
  *   「受阻」     marks the card blocked and stops
  * `&tick=<ms>` sets the pace (default 1200 ms per step); `&legacy=1` plays a kernel without §12.
  */
-import type { AgentDescriptor, BoardItem, LedgerEvent, RunUsage, SecretaryBriefing } from "@keel/shared";
+import { defaultKeelNodeFields, keelPayloadFromNode, readKeelNodeFields, validateKeelNodeLinks, type AgentDescriptor, type BoardItem, type KeelNodeMeta, type LedgerEvent, type RunUsage, type SecretaryBriefing } from "@keel/shared";
 import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
 import { DEFAULT_TIMEOUT_MS } from "../lib/loop-types";
 
@@ -83,6 +83,7 @@ function tickFromUrl(): number {
 
 export class MockKernel {
   private items = new Map<string, BoardItem>();
+  private nodes = new Map<string, KeelNodeMeta>();
   private events: LedgerEvent[] = [];
   private briefings: SecretaryBriefing[] = [];
   private runs = new Map<string, MockRun>();
@@ -145,9 +146,31 @@ export class MockKernel {
       createdAt: at,
       updatedAt: at,
     };
+    const raw = item.payload.keel ?? (item.kind === "milestone" ? {} : null);
+    const node = raw === null ? null : this.prepareNode(item, raw);
     this.items.set(item.id, item);
     this.append(item.author, item.zone === "intent" ? "intent.set" : "item.created", { zone: item.zone, kind: item.kind, title: item.title }, item.id);
+    if (node) this.recordNode(item.id, node, item.author);
     return item;
+  }
+
+  private prepareNode(item: BoardItem, raw: unknown, base?: KeelNodeMeta): KeelNodeMeta {
+    const { fields, issues } = readKeelNodeFields(raw);
+    const node = { ...defaultKeelNodeFields(item.kind), ...base, ...fields, itemId: item.id, updatedAt: now() };
+    const issue = issues[0] ?? validateKeelNodeLinks(node, (id) => id === item.id || this.items.has(id), (id) => this.nodes.get(id)?.parentId ?? null);
+    if (issue) throw new HttpError(400, `Invalid keel field: ${issue.field}`, issue.code);
+    return node;
+  }
+
+  private recordNode(itemId: string, after: KeelNodeMeta | null, actor = HUMAN): KeelNodeMeta | null {
+    const before = this.nodes.get(itemId) ?? null;
+    if (before && after && Object.entries(after).every(([key, value]) =>
+      key === "updatedAt" || before[key as keyof KeelNodeMeta] === value)) return before;
+    if (after) this.nodes.set(itemId, after);
+    else if (before) this.nodes.delete(itemId);
+    else return null;
+    if (!this.legacy) this.append(actor, after ? "keel.node.set" : "keel.node.removed", { itemId, before, after }, itemId);
+    return after;
   }
 
   private update(itemId: string, patch: Partial<BoardItem>): BoardItem {
@@ -170,11 +193,10 @@ export class MockKernel {
   /* ───────── runs ───────── */
 
   private isLeaf(item: BoardItem): boolean {
-    const keel = item.payload.keel as Record<string, unknown> | undefined;
-    if (keel?.kind === "milestone") return false;
+    if (item.kind === "milestone" || this.nodes.get(item.id)?.spineKind === "milestone") return false;
     for (const other of this.items.values()) {
-      if (other.status === "superseded") continue;
-      if ((other.payload.keel as Record<string, unknown> | undefined)?.parent === item.id) return false;
+      if (other.zone !== "tasks" || other.status === "superseded" || other.status === "archived") continue;
+      if (this.nodes.get(other.id)?.parentId === item.id) return false;
     }
     return true;
   }
@@ -485,10 +507,28 @@ export class MockKernel {
     const patch: Partial<BoardItem> = {};
     if (typeof body.title === "string" && body.title.trim()) patch.title = body.title.trim();
     if (typeof body.summary === "string") patch.summary = body.summary;
-    if (body.keel && typeof body.keel === "object") patch.payload = { ...item.payload, keel: { ...((item.payload.keel as object) ?? {}), ...(body.keel as object) } };
+    const payload = body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+      ? { ...(body.payload as Record<string, unknown>) }
+      : {};
+    const raw = body.keel !== undefined ? body.keel : payload.keel;
+    const node = raw == null ? raw : this.prepareNode(item, raw, body.keel !== undefined ? this.nodes.get(itemId) : undefined);
+    if (node && body.keel !== undefined) payload.keel = keelPayloadFromNode(node, item.payload.keel, raw);
+    if (raw !== undefined || Object.keys(payload).length) patch.payload = { ...item.payload, ...payload };
+    if (node === null) delete patch.payload?.keel;
     this.update(itemId, patch);
-    this.append(HUMAN, "item.amended", { reason: "patch", changes: { title: patch.title } }, itemId);
+    this.append(HUMAN, "item.amended", { reason: "patch", changes: { title: patch.title, summary: patch.summary } }, itemId);
+    if (node !== undefined) this.recordNode(itemId, node);
     return { status: 200, body: { item: this.items.get(itemId) } };
+  }
+
+  private replaceNode(itemId: string, body: Record<string, unknown> | null) {
+    const item = this.mustItem(itemId);
+    const node = this.recordNode(itemId, body === null ? null : this.prepareNode(item, body));
+    const payload = { ...item.payload };
+    if (node) payload.keel = keelPayloadFromNode(node, body);
+    else delete payload.keel;
+    this.update(item.id, { payload });
+    return { status: 200, body: { node } };
   }
 
   private route(method: string, url: URL, body: Record<string, unknown>): { status: number; body: unknown } {
@@ -509,12 +549,16 @@ export class MockKernel {
         },
       };
     }
+    if (method === "GET" && path === "/api/keel" && !this.legacy) return { status: 200, body: { nodes: [...this.nodes.values()] } };
     if (method === "GET" && path === "/api/board") return { status: 200, body: { items: [...this.items.values()] } };
     if (method === "GET" && path === "/api/briefings") return { status: 200, body: { briefings: this.briefings } };
     if (method === "GET" && path === "/api/events") {
       const after = Number(q.get("afterSeq") ?? 0);
       const limit = Math.min(Number(q.get("limit") ?? 100), 500);
       return { status: 200, body: { events: this.events.filter((e) => e.seq > after).slice(0, limit) } };
+    }
+    if ((method === "PUT" || method === "DELETE") && (m = path.match(/^\/api\/items\/([^/]+)\/keel$/))) {
+      return this.replaceNode(decodeURIComponent(m[1]!), method === "PUT" ? body : null);
     }
     if (method === "POST" && path === "/api/board/items") {
       const item = this.card({

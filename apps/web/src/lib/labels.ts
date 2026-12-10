@@ -9,6 +9,8 @@ export const LEDGER_KINDS = [
   "item.created",
   "item.amended",
   "item.superseded",
+  "keel.node.set",
+  "keel.node.removed",
   "owner.claimed",
   "owner.released",
   "divergence.opened",
@@ -110,6 +112,10 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
   const p = event.payload;
   const title = itemTitle(items, event.refId) || String(p.title ?? "");
   switch (event.kind as string) {
+    case "keel.node.set":
+      return `${who}设置了「${title}」的龙骨结构`;
+    case "keel.node.removed":
+      return `${who}移除了「${title}」的龙骨结构`;
     case "run.queued":
       // The kernel files every run through the queue; `queued: false` means it starts right away.
       return p.queued === false ? `${who}接到「${title}」` : `${who}排队等着做「${title}」`;

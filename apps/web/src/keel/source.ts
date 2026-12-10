@@ -1,7 +1,31 @@
-import { readItemLinks, readKeelPayload, type BoardItem, type DivergencePayload, type KeelPayload, type LedgerEvent, type OwnerState } from "@keel/shared";
+import { keelParentCycles, readItemLinks, readKeelPayload, type BoardItem, type DivergencePayload, type KeelNodeChange, type KeelNodeMeta, type KeelPayload, type LedgerEvent, type OwnerState } from "@keel/shared";
 import { awaitingReview } from "../lib/loop-types";
 import type { AgentRun } from "../store/society";
 import { rollUp, type KeelLane, type KeelNode, type KeelState, type KeelTree } from "./model";
+
+/** A board and its optional authoritative structure, kept together through live updates and replay. */
+export type KeelBoard = Map<string, BoardItem> & { keelNodes?: ReadonlyMap<string, KeelNodeMeta> | null };
+
+function nodeChange(event: LedgerEvent): KeelNodeChange | undefined {
+  if (event.kind !== "keel.node.set" && event.kind !== "keel.node.removed") return;
+  return event.payload as KeelNodeChange;
+}
+
+function updateNode(nodes: Map<string, KeelNodeMeta>, id: string, node: KeelNodeMeta | null): void {
+  if (node) nodes.set(id, node);
+  else nodes.delete(id);
+}
+
+export function applyKeelEvents(nodes: ReadonlyMap<string, KeelNodeMeta>, events: LedgerEvent[]): ReadonlyMap<string, KeelNodeMeta> {
+  let next: Map<string, KeelNodeMeta> | undefined;
+  for (const event of events) {
+    const change = nodeChange(event);
+    if (!change) continue;
+    next ??= new Map(nodes);
+    updateNode(next, change.itemId, change.after);
+  }
+  return next ?? nodes;
+}
 
 /**
  * Reads the `payload.keel` convention from `@keel/shared`.
@@ -41,27 +65,14 @@ export const CURRENT_ID = "keel:current";
 function resolveParents(wanted: Map<string, string | undefined>, nodes: Map<string, KeelNode>): Map<string, string> {
   const parentOf = new Map<string, string>();
   for (const [id, parentId] of wanted) if (parentId && nodes.has(parentId)) parentOf.set(id, parentId);
-  const settled = new Set<string>();
-  for (const start of parentOf.keys()) {
-    const path: string[] = [];
-    let at: string | undefined = start;
-    while (at && !settled.has(at)) {
-      const seen = path.indexOf(at);
-      if (seen !== -1) {
-        for (const id of path.slice(seen)) parentOf.delete(id);
-        break;
-      }
-      path.push(at);
-      at = parentOf.get(at);
-    }
-    for (const id of path) settled.add(id);
-  }
+  for (const id of keelParentCycles(parentOf)) parentOf.delete(id);
   return parentOf;
 }
 
-export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<string, AgentRun>): KeelTree {
+export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentRun>): KeelTree {
   const all = [...items.values()];
   const intent = all.find((i) => i.zone === "intent" && i.status === "active");
+  const structure = items.keelNodes;
 
   // Experiment tasks are known from the divergence that spawned them.
   const experimentOf = new Map<string, BoardItem>();
@@ -71,14 +82,26 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
     if (taskId) experimentOf.set(taskId, item);
   }
 
-  const cards = all.filter(
-    (i) => (i.zone === "tasks" || experimentOf.has(i.id) || hints(i).kind === "milestone") && i.status !== "superseded" && !(i.status === "archived" && !experimentOf.has(i.id) && !hints(i).lane),
-  );
+  const placement = new Map<string, KeelPayload>();
+  const cards = all.filter((item) => {
+    if (item.status === "superseded") return false;
+    const node = structure?.get(item.id);
+    const h: KeelPayload = structure
+      ? { kind: node?.spineKind, parent: node?.parentId ?? undefined, order: node?.order ?? undefined, lane: node?.lane, tag: node?.tag ?? undefined }
+      : hints(item);
+    const legacyExperiment = !structure && experimentOf.has(item.id);
+    const visible = item.zone === "tasks" || h.kind === "milestone" || legacyExperiment || h.lane === "experiment";
+    if (!visible || (item.status === "archived" && !legacyExperiment && !h.lane)) return false;
+    placement.set(item.id, h);
+    return true;
+  });
   const nodes = new Map<string, KeelNode>();
   const order = new Map<string, number>();
   for (const item of cards) {
-    const h = hints(item);
-    const lane: KeelLane = h.lane ?? (experimentOf.has(item.id) ? "experiment" : "main");
+    const h = placement.get(item.id)!;
+    const lane: KeelLane = h.lane ?? (!structure && experimentOf.has(item.id) ? "experiment" : "main");
+    const sourceId = item.payload.sourceDivergenceId;
+    const divergence = experimentOf.get(item.id) ?? (typeof sourceId === "string" ? items.get(sourceId) : undefined);
     nodes.set(item.id, {
       id: item.id,
       kind: h.kind === "milestone" ? "milestone" : "task",
@@ -90,7 +113,7 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
       itemId: item.id,
       caption:
         lane === "experiment"
-          ? `来自分歧「${experimentOf.get(item.id)?.title ?? ""}」· 不汇回即放弃`
+          ? `来自分歧「${divergence?.title ?? ""}」· 不汇回即放弃`
           : lane === "side"
             ? "支线 · 做完汇回主线"
             : undefined,
@@ -104,9 +127,9 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
   // divergence was raised: the divergence's keel parent, else the first card it derives from.
   const wanted = new Map<string, string | undefined>();
   for (const item of cards) {
-    let parentId = hints(item).parent;
+    let parentId = placement.get(item.id)?.parent;
     const divergence = experimentOf.get(item.id);
-    if (!parentId && divergence) {
+    if (!structure && !parentId && divergence) {
       parentId = hints(divergence).parent ?? readItemLinks(divergence).derivedFrom?.find((id) => nodes.has(id) && id !== item.id);
     }
     wanted.set(item.id, parentId);
@@ -150,13 +173,13 @@ export function deriveFromBoard(items: Map<string, BoardItem>, running: Record<s
     children: ribs,
     branches: [],
   };
-  return { root: rollUp(root), goal: { title: "目标", caption: "主线清单尚未入内核" }, sample: false };
+  return { root: rollUp(root), goal: { title: "目标", caption: structure?.size ? "主线清单" : "主线清单尚未入内核" }, sample: false };
 }
 
 /* ───────── Replay: the board as it stood after event #seq ───────── */
 
 export interface Snapshot {
-  items: Map<string, BoardItem>;
+  items: KeelBoard;
   running: Record<string, AgentRun>;
 }
 
@@ -165,12 +188,21 @@ export interface Snapshot {
  * Titles and payloads come from the current board; existence, ownership, supersession
  * and runs come from the events, which is all the keel needs.
  */
-export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[], seq: number): Snapshot {
+export function snapshotAt(items: KeelBoard, history: LedgerEvent[], seq: number): Snapshot {
   const createdAt = new Map<string, number>();
+  const structure = items.keelNodes ? new Map(items.keelNodes) : null;
+  const seenNodes = new Set<string>();
   for (const event of history) {
     if ((event.kind === "item.created" || event.kind === "intent.set" || event.kind === "divergence.opened" || event.kind === "proposal.submitted") && event.refId && !createdAt.has(event.refId)) {
       createdAt.set(event.refId, event.seq);
     }
+    const change = nodeChange(event);
+    if (!structure || !change) continue;
+    if (!seenNodes.has(change.itemId)) {
+      updateNode(structure, change.itemId, change.migrated ? change.after : change.before);
+      seenNodes.add(change.itemId);
+    }
+    if (event.seq <= seq) updateNode(structure, change.itemId, change.after);
   }
   const state = new Map<string, { owner: string | null; ownerState: OwnerState; superseded: boolean; resolution: boolean; resolved: boolean }>();
   const running: Record<string, AgentRun> = {};
@@ -245,5 +277,5 @@ export function snapshotAt(items: Map<string, BoardItem>, history: LedgerEvent[]
       payload: item.zone === "divergences" && !s?.resolution && payload.resolution ? { ...payload, resolution: undefined } : item.payload,
     });
   }
-  return { items: past, running };
+  return { items: Object.assign(past, { keelNodes: structure }), running };
 }

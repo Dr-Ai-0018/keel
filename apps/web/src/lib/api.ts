@@ -2,6 +2,7 @@ import type {
   AgentDescriptor,
   BoardItem,
   LedgerEvent,
+  KeelNodeMeta,
   RunResult,
   SecretaryBriefing,
   SovereignDecisionInput,
@@ -54,6 +55,12 @@ const CODE_TEXT: Record<string, string> = {
   ITEM_ALREADY_RESOLVED: "这张卡已经完成了",
   SLICE_ALREADY_OWNED: "这张卡已经被别的成员认领，先让它放下再派",
   RUN_NOT_CANCELLABLE: "这次运行已经结束，不用再取消",
+  INVALID_KEEL_NODE: "龙骨结构字段有误",
+  INVALID_KEEL_KIND: "请选择里程碑或任务",
+  INVALID_KEEL_LANE: "请选择主线、支线或试验",
+  KEEL_PARENT_NOT_FOUND: "父卡找不到了，刷新后再选",
+  KEEL_PARENT_CYCLE: "这会让卡片的父子关系成环，请换一张父卡",
+  KEEL_MERGE_TARGET_NOT_FOUND: "汇回目标找不到了，刷新后再选",
 };
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
@@ -94,6 +101,14 @@ function query(params: Record<string, string | number | undefined>): string {
 export const api = {
   agents: () => request<{ agents: AgentDescriptor[] }>("/api/agents").then((r) => r.agents),
   board: () => request<{ items: BoardItem[] }>("/api/board").then((r) => r.items),
+  async keel(): Promise<KeelNodeMeta[] | null> {
+    try {
+      return (await request<{ nodes: KeelNodeMeta[] }>("/api/keel")).nodes;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404 && err.unsupported) return null;
+      throw err;
+    }
+  },
   briefings: () => request<{ briefings: SecretaryBriefing[] }>("/api/briefings").then((r) => r.briefings),
   events: (afterSeq: number, limit = 500) =>
     request<{ events: LedgerEvent[] }>(`/api/events?afterSeq=${afterSeq}&limit=${limit}`).then((r) => r.events),

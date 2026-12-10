@@ -4,6 +4,7 @@ import { ApiError, api } from "../lib/api";
 import { LEDGER_KINDS } from "../lib/labels";
 import { LOOP_EVENT_KINDS } from "../lib/loop-types";
 import { openStream, type StreamLike } from "../lib/transport";
+import { applyKeelEvents, type KeelBoard } from "../keel/source";
 import { foldRuns, type LedgerRun } from "./loop-runs";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
@@ -21,7 +22,7 @@ export interface SocietyState {
   connection: ConnectionState;
   loaded: boolean;
   error: string | null;
-  items: Map<string, BoardItem>;
+  items: KeelBoard;
   agents: AgentDescriptor[];
   briefings: SecretaryBriefing[];
   /** Most recent ledger events, ascending by seq. */
@@ -45,6 +46,8 @@ const BOARD_KINDS = new Set<string>([
   "item.created",
   "item.amended",
   "item.superseded",
+  "keel.node.set",
+  "keel.node.removed",
   "owner.claimed",
   "owner.released",
   "divergence.opened",
@@ -56,6 +59,10 @@ const BRIEFING_KINDS = new Set<string>(["briefing.created", "briefing.handled", 
 
 type Listener = () => void;
 type FxListener = (event: LedgerEvent) => void;
+
+function boardSnapshot(items: BoardItem[], keelNodes: KeelBoard["keelNodes"]): KeelBoard {
+  return Object.assign(new Map(items.map((item) => [item.id, item])), { keelNodes });
+}
 
 function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {}): Record<string, AgentRun> {
   const running = { ...base };
@@ -177,7 +184,7 @@ export class SocietyStore {
 
   private async bootstrap(): Promise<void> {
     try {
-      const [agents, items, briefings] = await Promise.all([api.agents(), api.board(), api.briefings()]);
+      const [agents, items, briefings, nodes] = await Promise.all([api.agents(), api.board(), api.briefings(), api.keel()]);
       const history: LedgerEvent[] = [];
       let after = 0;
       for (;;) {
@@ -187,19 +194,22 @@ export class SocietyStore {
         after = page[page.length - 1]!.seq;
       }
       const lastSeq = history.at(-1)?.seq ?? 0;
+      const structure = nodes ? applyKeelEvents(new Map(nodes.map((node) => [node.itemId, node])), history) : null;
+      const board = boardSnapshot(items, structure);
       this.bootstrapped = true;
       this.set({
         loaded: true,
         error: null,
         connection: "live",
         agents,
-        items: new Map(items.map((item) => [item.id, item])),
+        items: board,
         briefings,
         events: history.slice(-EVENT_WINDOW),
         lastSeq,
         running: deriveRunning(history),
         runs: foldRuns(history),
       });
+      if (structure && [...structure.keys()].some((itemId) => !board.has(itemId))) this.scheduleBoard();
       this.flushPending();
       void this.probeLoop();
     } catch (err) {
@@ -258,8 +268,11 @@ export class SocietyStore {
         if (page.length < 500) break;
       }
       if (refreshSnapshots) {
-        const [agents, items, briefings] = await Promise.all([api.agents(), api.board(), api.briefings()]);
-        this.set({ agents, items: new Map(items.map((item) => [item.id, item])), briefings });
+        const [agents, items, briefings, nodes] = await Promise.all([
+          api.agents(), api.board(), api.briefings(), this.state.items.keelNodes ? undefined : api.keel(),
+        ]);
+        const structure = nodes ? new Map(nodes.map((node) => [node.itemId, node])) : this.state.items.keelNodes;
+        this.set({ agents, items: boardSnapshot(items, structure), briefings });
       }
       this.set({ connection: "live", error: null });
     } catch (err) {
@@ -274,7 +287,10 @@ export class SocietyStore {
     const fresh = batch.filter((event) => event.seq > this.state.lastSeq).sort((a, b) => a.seq - b.seq);
     if (fresh.length === 0) return;
     const events = [...this.state.events, ...fresh].slice(-EVENT_WINDOW);
+    const board = this.state.items;
+    const structure = board.keelNodes && applyKeelEvents(board.keelNodes, fresh);
     this.set({
+      items: structure === board.keelNodes ? board : Object.assign(new Map(board), { keelNodes: structure }),
       events,
       lastSeq: fresh.at(-1)!.seq,
       running: deriveRunning(fresh, this.state.running),
@@ -295,7 +311,7 @@ export class SocietyStore {
       this.boardTimer = null;
       try {
         const items = await api.board();
-        this.set({ items: new Map(items.map((item) => [item.id, item])) });
+        this.set({ items: boardSnapshot(items, this.state.items.keelNodes) });
       } catch {
         /* keep the last snapshot; the next event retries */
       }
