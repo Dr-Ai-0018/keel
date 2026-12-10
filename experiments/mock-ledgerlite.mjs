@@ -132,11 +132,16 @@ test("CLI saves and reports an expense", async (t) => {
 
 export async function mockLedgerlite(agent, packet, options) {
   const { KEEL_URL, KEEL_RUN_ID, KEEL_RUN_TOKEN } = options.envOverrides ?? {};
+  const mockResult = (output) => ({
+    output, sessionId: options.resumeSessionId ?? `mock_${agent.id}`,
+    usage: { inputTokens: 800, outputTokens: 200, cachedInputTokens: 100, cacheCreationTokens: 50,
+      ...(agent.id === "claude-member" ? { totalCostUsd: 0.0001 } : {}) },
+  });
   if (agent.id === secretaryId) {
     const members = JSON.parse(packet.prompt.split("\n").at(-1).slice("Members: ".length));
     const title = /^Task \[[^\]]+\]: (.+)$/m.exec(packet.prompt)?.[1] ?? "";
     const index = [...title].reduce((sum, char) => sum + char.codePointAt(0), 0);
-    return JSON.stringify({ candidates: [{ agentId: members[index % members.length].agentId, score: 0.9 }] });
+    return mockResult(JSON.stringify({ candidates: [{ agentId: members[index % members.length].agentId, score: 0.9 }] }));
   }
   if (!KEEL_RUN_ID) return "Mock 没有运行上下文";
   const runRoute = `/api/runs/${KEEL_RUN_ID}`;
@@ -163,7 +168,7 @@ export async function mockLedgerlite(agent, packet, options) {
     };
   }
   if (run.purpose === "swarm_offer") {
-    if (process.argv.includes("--mock-decline-offers")) return "Mock 按场景明确不领";
+    if (process.argv.includes("--mock-decline-offers")) return mockResult("Mock 按场景明确不领");
     const { items } = await json("/api/board?zone=tasks&status=active");
     const byId = new Map(items.map((item) => [item.id, item]));
     for (const match of packet.prompt.matchAll(/^\s*- \[([^\]]+)\]/gm)) {
@@ -172,7 +177,7 @@ export async function mockLedgerlite(agent, packet, options) {
       if (!item || item.owner || !item.payload.autonomy?.selfClaim || !(Object.hasOwn(steps, key) || hasExtension(key))) continue;
       try {
         await keel("claim", item.id, "Mock 自领实验卡");
-        return "Mock 已认领";
+        return mockResult("Mock 已认领");
       } catch (error) {
         const code = /"code":"([A-Z_]+)"/.exec(error.stderr ?? "")?.[1];
         if (!["SLICE_ALREADY_OWNED", "ITEM_NOT_ACTIVE", "SELF_CLAIM_DISABLED"].includes(code)) {
@@ -180,7 +185,7 @@ export async function mockLedgerlite(agent, packet, options) {
         }
       }
     }
-    return "Mock 未认领";
+    return mockResult("Mock 未认领");
   }
   const experiment = packet.slice?.payload.exp;
   if (run.purpose === "review" && experiment) {
@@ -195,7 +200,7 @@ export async function mockLedgerlite(agent, packet, options) {
     const { passed, output } = await runAcceptance(experiment, cwd);
     const verdict = passed ? "approve" : "changes";
     await keel("review", verdict, tailFeedback(output) || "Mock 验收无输出");
-    return `Mock 互审 ${verdict}`;
+    return mockResult(`Mock 互审 ${verdict}`);
   }
   const key = experiment?.key;
   if (!Object.hasOwn(steps, key) && !hasExtension(key)) return "Mock 没有需要修改的实验卡";
@@ -209,7 +214,7 @@ export async function mockLedgerlite(agent, packet, options) {
     }
   }
   const summary = deliberateFailure ? "Mock 提交初稿，校验接口仍待完成" : `Mock 完成 ${key}`;
-  if (omitSubmission) return `Mock 完成 ${key}，按场景跳过提交`;
+  if (omitSubmission) return mockResult(`Mock 完成 ${key}，按场景跳过提交`);
   await keel("submit", summary);
-  return summary;
+  return mockResult(summary);
 }

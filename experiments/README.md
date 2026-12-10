@@ -15,7 +15,11 @@ node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 
 运行目录由脚本在 Keel 同级的 `keel-exp-runs/` 下创建。各轮独立初始化 Git，并在相同模板和 Git 提交身份下生成相同初始提交。可用 `out/run.json` 的 `initialTree` 跨本机身份核对起始内容。临时成员配置和全新的 SQLite 数据库放在只用于本轮的 `.keel-exp/`，内核在本机回环的独立端口启动。结束后导出 `events.json`（按 seq 分页）、`runs.json`（列表触顶时按账本 run ID 补齐）、`board.json`、题目快照、点名记录和运行日志，再等待内核退出。运行产物可能保留成员输出、会话标识和本机路径，应留在本地。
 
-默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式使用各 CLI 自己的默认模型，不改根配置；`--budget-usd` 是内核按回报停派的额度，不是外部扣费硬上限。
+默认执行成员为 `codex-member`、`claude-member`、`agy-member`、`grok-member`、`dsh-member`、`pi-member`，可用 `--agents` 显式指定子集。C1 临时配置另有 `pi-secretary`（真实模式为 `pi-cli`），其 `secretary` 角色不是任务候选。真实模式使用各 CLI 自己的默认模型。
+
+用 `--prices <file>` 或 `KEEL_EXP_PRICES` 提供 USD 每百万 Token 的价格表，命令行优先。每次运行优先用上报美元，其次按成员映射、输入、输出、缓存读取和缓存写入估算。`perCall` 为可选的每运行固定费，`null` 表示没有这一项。需要的价格为 `null` 或成员无模型映射时记为无价格。未传价格表时只使用上报美元。价格快照随该轮写入 `out/prices.json`，重生成报告使用同一份快照。`test/fixtures/prices.json` 是 mock 专用假数据。
+
+`--budget-usd` 同时设置内核额度，并由实验台逐轮检查已知上报与估算的累计费用。超限时停止接收新任务，等已派运行结束后标记为 `budget_exhausted`。额度依据已经观察到的费用，可能受缺价、缺用量和在途运行影响。未提供价表的 mock 可用 `--budget-usd 0` 关闭美元限额。
 
 `--stall-min` 默认 2 分钟。若内核配置了定时重邀且仍有可领卡，静默窗口至少覆盖重邀间隔并留 5 秒余量；总时限仍以 `--timeout-min` 为准。遇到静默停止时，`run.log` 与报告列出最后事件、活跃运行、可领卡和仍未收口的卡或分歧。探测只读账本，不发心跳或重邀。C2/C3 的 `--mock-decline-offers` 让所有 mock 明确拒领，用于观察定时重邀或静默退出。
 
@@ -50,7 +54,7 @@ node experiments/smoke.mjs
 | 完成卡数 | 最终黑板上 `zone=tasks` 且 `status=resolved`。同时列出种子完成数和含新增任务的总数。 |
 | 总耗时 | 从启动实验内核前到导出及进程退出确认。 |
 | 任务并发峰值 | 账本中同时已开始、尚未结束的 `purpose=task` 运行数，含打回续跑。 |
-| Token、费用 | 按 run ID 合并 `runs.usage` 与 `run.finished.usage`，同字段以结束事件为准。Token 为输入、输出、单独计量的缓存读取和缓存写入之和，输入已包含缓存读取时只算一次。费用使用 `totalCostUsd`。统计覆盖不完整时对应总量为 `null`。 |
+| Token、费用 | 按 run ID 合并 `runs.usage` 与 `run.finished.usage`，同字段以结束事件为准。Token 为输入、输出、单独计量的缓存读取和缓存写入之和，输入已包含缓存读取时只算一次。报告列出上报及估算小计、已知合计、运行覆盖和无价格运行数。 |
 | 返工 | `item.reviewed` 的 `changes` 次数，加上达到阈值直接升级且仅记录 `peer-review:rejection-threshold` 的打回。 |
 | 未提交次数、转派次数 | 分别统计标记为 `unsubmitted` 的运行及因漏交而换成员的成功点名。补派、转派都计入用户出场。 |
 | 最终验收 | 在合回后的运行目录重跑每张种子卡的 `acceptance`，全部退出码为 0 才通过。 |

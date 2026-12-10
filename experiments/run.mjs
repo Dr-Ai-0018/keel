@@ -10,10 +10,11 @@ import {
 import { defaultMembers, prepareAgents, secretaryId } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
+import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const conditions = ["C0", "C1", "C2", "C3"];
 const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
-  + "[--agents <ids>] --budget-usd <n> --timeout-min <n> [--stall-min <n>] "
+  + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
   + "[--dry-run [--mock-decline-offers] [--mock-no-submit <agentId>]]";
 const pollMs = 200;
 const runsLimit = 200;
@@ -26,6 +27,7 @@ function optionsFromArgs(args) {
     options: {
       project: { type: "string" }, condition: { type: "string" }, rep: { type: "string" },
       agents: { type: "string" }, "budget-usd": { type: "string" }, "timeout-min": { type: "string" },
+      prices: { type: "string" },
       "stall-min": { type: "string", default: "2" },
       "dry-run": { type: "boolean", default: false },
       "mock-decline-offers": { type: "boolean", default: false },
@@ -50,7 +52,8 @@ function optionsFromArgs(args) {
       || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))) {
     throw new Error(usage);
   }
-  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers, mockNoSubmit };
+  return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers,
+    mockNoSubmit, pricesFile: values.prices };
 }
 
 function git(cwd, ...args) {
@@ -286,16 +289,53 @@ export async function dispatchReadyTasks({ tasks, agentIds, idle, cursor, recomm
   return cursor;
 }
 
-async function supervise({ api, cwd, tasks, metadata, log, events, actions, recovery, deadline }) {
-  const { condition, agentIds, itemIds, stallMs } = metadata;
+export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, log, events, actions, recovery, deadline }) {
+  const { condition, agentIds, itemIds, stallMs, budgetUsd } = metadata;
   const swarm = condition === "C2" || condition === "C3";
   const assigned = new Set();
   const claimable = new Set();
   const mergeConflicts = new Set();
+  const metered = budgetUsd > 0 || prices !== undefined;
+  const usageRuns = new Map();
+  let usageSeq;
   let cursor = 0;
   let budgetReached = false;
   let lastEventAt = Date.now();
   let lastSeq;
+  async function stopDispatch() {
+    if (budgetReached) return;
+    budgetReached = true;
+    // Use the kernel's admission control to stop automatic peer reviews and offers during the drain.
+    await api("PATCH", "/api/budget", { maxRuns: 0 });
+    await quiesce();
+    await log("预算耗尽，停止派活，等待已开始的运行");
+  }
+
+  async function checkBudget() {
+    if (budgetReached) return true;
+    await readEvents(api, events);
+    const budget = await api("GET", "/api/budget");
+    let costExceeded = false;
+    if (metered) {
+      const seq = events.at(-1)?.seq ?? 0;
+      if (usageSeq !== seq) {
+        const { runs } = await api("GET", `/api/runs?limit=${runsLimit}`);
+        for (const run of runs) usageRuns.set(run.runId, run);
+        usageSeq = seq;
+      }
+      costExceeded = summarizeRunCosts(events, usageRuns.values(), prices).knownCostUsd > budgetUsd;
+    }
+    if (costExceeded || budget.exhausted === true || events.some(({ kind }) => kind === "budget.exhausted")) {
+      await stopDispatch();
+    }
+    return budgetReached;
+  }
+
+  async function guardDispatch() {
+    if (Date.now() >= deadline) throw new DOMException("派活时限已到", "TimeoutError");
+    if (await checkBudget()) throw Object.assign(new Error("实验预算耗尽"), { code: "BUDGET_EXHAUSTED" });
+  }
+
   async function recover(byId) {
     trackUnsubmitted(events, recovery, actions);
     const active = [...activeRuns(events).values()];
@@ -303,7 +343,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
     const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
     await recoverSubmissions({ recovery, byId, activeItems: new Set(active.map(({ itemId }) => itemId)), idle,
       assign: async (item, agentId, source, feedback) => {
-        if (Date.now() >= deadline) throw new DOMException("补派时限已到", "TimeoutError");
+        await guardDispatch();
         const key = item.payload.exp?.key ?? item.id;
         if (source === "transfer") {
           if (swarm && item.payload.autonomy?.selfClaim !== false) {
@@ -325,6 +365,13 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
   }
   for (;;) {
     await readEvents(api, events);
+    if (budgetReached) {
+      if (activeRuns(events).size === 0) return "budget_exhausted";
+      await pause(pollMs);
+      continue;
+    }
+    if (Date.now() >= deadline) return "timeout";
+    if (await checkBudget()) continue;
     if (events.at(-1)?.seq !== lastSeq) {
       lastEventAt = Date.now();
       lastSeq = events.at(-1)?.seq;
@@ -337,18 +384,6 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
       && items.filter((item) => item.zone === "tasks").every((item) => item.status === "resolved")
       && (!swarm || !items.some((item) => item.zone === "divergences" && item.status === "active"));
     if (allResolved && active.size === 0) return "resolved";
-    if (Date.now() >= deadline) return budgetReached ? "budget_exhausted" : "timeout";
-    if (!budgetReached) {
-      const budget = await api("GET", "/api/budget");
-      budgetReached = budget.exhausted === true
-        || events.some((event) => event.kind === "budget.exhausted");
-      if (budgetReached) await log("预算耗尽，停止派活，等待已开始的运行");
-    }
-    if (budgetReached) {
-      if (active.size === 0) return "budget_exhausted";
-      await pause(pollMs);
-      continue;
-    }
     const ready = (task) => task.dependsOn.every((key) => byId.get(itemIds[key])?.status === "resolved");
     const pending = tasks.filter((task) => byId.get(itemIds[task.key])?.status !== "resolved");
     const claimableKeys = pending.filter((task) => {
@@ -375,54 +410,58 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
       await log(`账本停滞 ${JSON.stringify(metadata.stall)}`);
       return "stalled";
     }
-    if (swarm) {
-      await recover(byId);
-      for (const task of tasks) {
-        const id = itemIds[task.key];
-        if (claimable.has(id) || !ready(task) || byId.get(id)?.status !== "active") continue;
-        await api("PATCH", itemPath(id), { actor: "experiment-harness", payload: { autonomy: { selfClaim: true, review: "peer" } } });
-        claimable.add(id);
-      }
-      for (const item of items) {
-        if (item.zone !== "divergences" || item.status !== "active"
-            || item.payload.reason === "worktree_merge_conflict") continue;
-        const first = item.payload.options?.[0];
-        if (!first?.id) throw new Error("升级分歧缺少可选方案");
-        await api("POST", "/api/sovereign/decide", {
-          divergenceId: item.id, actor: human, action: "adopt", chosenOptionId: first.id,
-          note: "实验按预先约定采纳第一个选项。",
-        });
-        await log(`分歧 ${item.id} 已选第一个方案 ${first.id}`);
-      }
-    } else {
-      for (const task of pending) {
-        const id = itemIds[task.key];
-        if (byId.get(id)?.ownerState !== "reviewing" || mergeConflicts.has(id)) continue;
-        await readEvents(api, events);
-        const result = await runAcceptance(task, acceptanceWorkspace(cwd, events, id),
-          Math.min(60_000, deadline - Date.now()));
-        if (Date.now() >= deadline) return "timeout";
-        const verdict = result.passed ? "approve" : "changes";
-        try {
-          const { item } = await api("POST", `${itemPath(id)}/review`, {
-            actor: human, verdict,
-            comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
-          });
-          byId.set(id, item);
-          await log(`复核 ${task.key} → ${verdict}`);
-        } catch (error) {
-          if (error.code !== "WORKTREE_CONFLICT") throw error;
-          mergeConflicts.add(id);
-          actions.push({ kind: "review_conflict", itemId: id });
-          await log(`复核 ${task.key} → 合并冲突，保留副本待处理`);
+    try {
+      if (swarm) {
+        await recover(byId);
+        for (const task of tasks) {
+          const id = itemIds[task.key];
+          if (claimable.has(id) || !ready(task) || byId.get(id)?.status !== "active") continue;
+          await guardDispatch();
+          await api("PATCH", itemPath(id), { actor: "experiment-harness", payload: { autonomy: { selfClaim: true, review: "peer" } } });
+          claimable.add(id);
         }
-      }
-      await readEvents(api, events);
-      const idle = await recover(byId);
-      try {
+        for (const item of items) {
+          if (item.zone !== "divergences" || item.status !== "active"
+              || item.payload.reason === "worktree_merge_conflict") continue;
+          const first = item.payload.options?.[0];
+          if (!first?.id) throw new Error("升级分歧缺少可选方案");
+          await guardDispatch();
+          await api("POST", "/api/sovereign/decide", {
+            divergenceId: item.id, actor: human, action: "adopt", chosenOptionId: first.id,
+            note: "实验按预先约定采纳第一个选项。",
+          });
+          await log(`分歧 ${item.id} 已选第一个方案 ${first.id}`);
+        }
+      } else {
+        for (const task of pending) {
+          const id = itemIds[task.key];
+          if (byId.get(id)?.ownerState !== "reviewing" || mergeConflicts.has(id)) continue;
+          await readEvents(api, events);
+          const result = await runAcceptance(task, acceptanceWorkspace(cwd, events, id),
+            Math.min(60_000, deadline - Date.now()));
+          if (Date.now() >= deadline) return "timeout";
+          const verdict = result.passed ? "approve" : "changes";
+          await guardDispatch();
+          try {
+            const { item } = await api("POST", `${itemPath(id)}/review`, {
+              actor: human, verdict,
+              comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
+            });
+            byId.set(id, item);
+            await log(`复核 ${task.key} → ${verdict}`);
+          } catch (error) {
+            if (error.code !== "WORKTREE_CONFLICT") throw error;
+            mergeConflicts.add(id);
+            actions.push({ kind: "review_conflict", itemId: id });
+            await log(`复核 ${task.key} → 合并冲突，保留副本待处理`);
+          }
+        }
+        await readEvents(api, events);
+        const idle = await recover(byId);
         cursor = await dispatchReadyTasks({
           tasks: tasks.filter((task) => !assigned.has(task.key) && ready(task)), agentIds, idle, cursor,
           recommend: condition === "C1" ? async (task) => {
+            await guardDispatch();
             if (deadline - Date.now() < 2_000) throw new DOMException("推荐时限已到", "TimeoutError");
             await api("PATCH", "/api/config/autonomy", {
               secretaryBrainTimeoutMs: Math.min(60_000, deadline - Date.now() - 1500),
@@ -431,7 +470,7 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
               Math.min(65_000, Math.max(1, deadline - Date.now())));
           } : undefined,
           assign: async (task, agentId, source) => {
-            if (Date.now() >= deadline) throw new DOMException("派活时限已到", "TimeoutError");
+            await guardDispatch();
             const id = itemIds[task.key];
             const { runId } = await api("POST", `${itemPath(id)}/assign`, {
               agentId, skipReview: false, timeoutMs: Math.max(500, deadline - Date.now()),
@@ -441,16 +480,21 @@ async function supervise({ api, cwd, tasks, metadata, log, events, actions, reco
             await log(`派活 ${task.key} → ${agentId}`);
           },
         });
-      } catch (error) {
-        if (error.name === "TimeoutError" && deadline - Date.now() < 2_000) return "timeout";
-        throw error;
       }
+    } catch (error) {
+      if (error.code === "BUDGET_EXHAUSTED") {
+        await stopDispatch();
+        continue;
+      }
+      if (error.name === "TimeoutError" && deadline - Date.now() < 2_000) return "timeout";
+      throw error;
     }
     await pause(pollMs);
   }
 }
 
-export async function runExperiment(options) {
+export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, ...options }) {
+  const prices = pricesFile === undefined ? undefined : await loadPrices(pricesFile);
   const projectDir = path.join(experimentsDir, "projects", options.project);
   const tasks = sortTasks(await readJson(path.join(projectDir, "tasks.json")));
   const runsDir = path.join(path.dirname(repoDir), "keel-exp-runs");
@@ -466,9 +510,11 @@ export async function runExperiment(options) {
   const configPath = path.join(stateDir, "keel.agents.json");
   await prepareAgents(configPath, { ...options, secretary: options.condition === "C1" });
   await writeJson(path.join(out, "tasks.json"), tasks);
+  if (prices) await writeJson(path.join(out, "prices.json"), prices);
   const startedAt = new Date();
   const deadline = startedAt.getTime() + options.timeoutMs;
-  const metadata = { stallMs: 120_000, ...options, ...initial, startedAt: startedAt.toISOString(), itemIds: {} };
+  const metadata = { stallMs: 120_000, ...options, ...initial, pricingEnabled: Boolean(prices),
+    startedAt: startedAt.toISOString(), itemIds: {} };
   const events = [];
   const actions = [];
   const recovery = { offset: 0, missed: new Map(), pending: new Map() };
@@ -485,7 +531,8 @@ export async function runExperiment(options) {
     await log(`内核已启动，PID ${child.pid}，端口 ${address.port}`);
     metadata.autonomy = await configure(api, options);
     metadata.itemIds = await seed(api, tasks, options);
-    metadata.outcome = await supervise({ api, cwd, tasks, metadata, log, events, actions, recovery, deadline });
+    metadata.outcome = await supervise({ api, quiesce: child.quiesce, cwd, tasks, metadata, prices,
+      log, events, actions, recovery, deadline });
   } catch (error) {
     if (error.code === "BUDGET_EXHAUSTED") metadata.outcome = "budget_exhausted";
     else if (Date.now() >= deadline && error.name === "TimeoutError") metadata.outcome = "timeout";

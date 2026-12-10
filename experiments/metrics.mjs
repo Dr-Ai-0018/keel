@@ -2,10 +2,10 @@ import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
 import { memberModels, secretaryId } from "./members.mjs";
+import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
 const itemRef = (event) => event.payload.itemId ?? event.refId;
-const number = (value) => typeof value === "number" && Number.isFinite(value);
 
 export function divisionIndex(claims) {
   const counts = new Map();
@@ -26,30 +26,6 @@ export function divisionIndex(claims) {
     sameCategoryPairs,
     observed: ratio(sameMemberPairs, sameCategoryPairs),
     randomExpected: sameCategoryPairs ? ratio(randomMatches, count * (count - 1)) : null,
-  };
-}
-
-function usageTotals(events, runs) {
-  const observed = new Map();
-  for (const run of runs) {
-    if (run.usage || ["finished", "failed", "unsubmitted"].includes(run.state)) observed.set(run.runId, run.usage ?? {});
-  }
-  for (const event of events) {
-    if (event.kind !== "run.started" && event.kind !== "run.finished") continue;
-    const { runId, usage } = event.payload;
-    if (runId) observed.set(runId, { ...observed.get(runId), ...usage });
-  }
-  const details = [...observed.values()];
-  const tokenRows = details.filter((usage) => number(usage.inputTokens) && number(usage.outputTokens));
-  const costRows = details.filter((usage) => number(usage.totalCostUsd));
-  const tokenSum = tokenRows.reduce((sum, usage) => sum + usage.inputTokens + usage.outputTokens
-    + (usage.inputTokensIncludesCache === true ? 0 : (usage.cachedInputTokens ?? 0))
-    + (usage.cacheCreationTokens ?? 0), 0);
-  const costSum = costRows.reduce((sum, usage) => sum + usage.totalCostUsd, 0);
-  return {
-    tokens: tokenRows.length === details.length ? tokenSum : null,
-    costUsd: costRows.length === details.length ? Number(costSum.toFixed(8)) : null,
-    coverage: { runs: details.length, tokens: tokenRows.length, costUsd: costRows.length },
   };
 }
 
@@ -129,7 +105,7 @@ function peakTaskConcurrency(events) {
   return peak;
 }
 
-export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance }) {
+export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices }) {
   const members = new Set(metadata.agentIds);
   const categories = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.payload?.keel?.tag]));
   const seen = new Set();
@@ -169,7 +145,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     completedCards: resolved.size, completedSeedCards: seeded, seedCards: tasks.length,
     durationMs: Date.parse(metadata.finishedAt) - Date.parse(metadata.startedAt),
     peakTaskConcurrency: peakTaskConcurrency(events),
-    ...usageTotals(events, runs),
+    ...summarizeRunCosts(events, runs, prices, [...metadata.agentIds, ...(metadata.condition === "C1" ? [secretaryId] : [])]),
     unsubmittedCount: new Set([
       ...runs.filter(({ state }) => state === "unsubmitted").map(({ runId }) => runId),
       ...actions.filter(({ kind }) => kind === "unsubmitted").map(({ runId }) => runId),
@@ -199,14 +175,16 @@ function percentage(value) {
 export function formatReport(results) {
   const report = [
     "# Keel EXP 实验报告", "",
-    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 费用（USD） | 返工 | 未提交次数 | 转派次数 | 最终验收 | 用户出场 |",
+    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 返工 | 未提交次数 | 转派次数 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
   const label = (m) => `${m.condition} r${m.rep}${m.dryRun ? (m.mockDeclineOffers ? "（mock 全拒领）" : "（mock）") : ""}`;
   const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
   const value = (metric) => metric ?? "内核未提供";
+  const cost = (metric) => metric ?? "—";
   for (const m of results) {
-    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${value(m.costUsd)} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
+    const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
+    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
   report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 同文件跨成员改动 | 分工（实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
@@ -224,6 +202,16 @@ export function formatReport(results) {
   if (results.some(({ condition }) => condition === "C1")) {
     report.push(`C1 秘书大脑：${secretaryId}（${memberModels["pi-member"]}，仅推荐）。`);
   }
+  report.push("", "| 轮次 | 成员 | 已计 Token | 上报 USD | 估算 USD | 已知合计 USD | 费用覆盖 | 无价格 |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |");
+  for (const m of results) {
+    for (const member of m.memberUsage) {
+      const { agentId, observedTokens, reportedCostUsd, estimatedCostUsd, knownCostUsd, coverage } = member;
+      const total = coverage.costUsd > 0 ? knownCostUsd : null;
+      report.push(`| ${label(m)} | ${agentId} | ${value(observedTokens)} | ${cost(reportedCostUsd)} | ${cost(estimatedCostUsd)} | ${cost(total)} | ${coverage.costUsd}/${coverage.runs} | ${coverage.noPrice} |`);
+    }
+  }
+  report.push("");
   for (const m of results) {
     const { assignments, reviews, decisions, budget } = m.interventions;
     const { runs, tokens, costUsd } = m.coverage;
@@ -245,12 +233,13 @@ export async function analyze(dir) {
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
     ["run", "tasks", "events", "runs", "board", "actions"].map((name) => readJson(path.join(out, `${name}.json`))),
   );
+  const prices = metadata.pricingEnabled ? await loadPrices(path.join(out, "prices.json")) : undefined;
   const acceptance = [];
   for (const task of tasks) {
     const { passed, timedOut } = await runAcceptance(task, dir);
     acceptance.push({ key: task.key, command: task.acceptance, passed, timedOut });
   }
-  const metrics = calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance });
+  const metrics = calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices });
   await writeJson(path.join(out, "metrics.json"), metrics);
   await writeFile(path.join(out, "report.md"), formatReport([metrics]), "utf8");
   return metrics;

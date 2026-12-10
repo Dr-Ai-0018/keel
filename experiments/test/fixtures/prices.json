@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "unit": "per_1M_tokens",
+  "models": {
+    "mock-token": { "input": 1, "output": 3, "cacheRead": 0.2, "cacheWrite": 2, "perCall": null }
+  },
+  "members": {
+    "codex-member": "mock-token",
+    "claude-member": "mock-token",
+    "agy-member": "mock-token",
+    "grok-member": "mock-token",
+    "dsh-member": "mock-token",
+    "pi-member": "mock-token",
+    "pi-secretary": "mock-token"
+  }
+}
