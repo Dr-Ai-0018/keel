@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type {
+  ArtifactKind,
   BoardItem,
   BoardZone,
   DivergenceOption,
@@ -9,8 +10,31 @@ import type {
   LedgerEvent,
   LedgerEventKind,
   OwnerState,
+  ReviewVerdict,
 } from "@keel/shared";
+import { KernelError } from "../infrastructure/errors.ts";
 import type { KernelEventBus } from "./event-bus.ts";
+
+const VALID_OWNER_STATES = new Set<OwnerState>(["idle", "editing", "waiting", "reviewing", "done"]);
+const VALID_ARTIFACT_KINDS = new Set<ArtifactKind>(["diff", "doc", "test", "note"]);
+
+function assertValidOwnerState(state: string, fieldName: string): asserts state is OwnerState {
+  if (!VALID_OWNER_STATES.has(state as OwnerState)) {
+    throw new KernelError(`Invalid ${fieldName}: ${state}`, 400);
+  }
+}
+
+function isPrivilegedReleaser(actor: string): boolean {
+  return actor === "human-owner" || actor === "human" || actor === "tianqing-secretary" || actor.endsWith("-secretary");
+}
+
+function getKeelMeta(item: BoardItem): Record<string, unknown> | null {
+  const raw = item.payload.keel;
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null;
+  }
+  return raw as Record<string, unknown>;
+}
 
 export interface CreateItemInput {
   zone: BoardZone;
@@ -206,7 +230,7 @@ export class BlackboardService {
   amendItem(input: AmendItemInput): BoardItem {
     const existing = this.getItem(input.itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${input.itemId}`);
+      throw new KernelError(`Board item not found: ${input.itemId}`, 400, "ITEM_NOT_FOUND");
     }
     const mergedPayload = input.payloadPatch
       ? { ...existing.payload, ...input.payloadPatch }
@@ -240,7 +264,7 @@ export class BlackboardService {
   supersedeItem(oldId: string, newId: string, actor: string, reason: string): BoardItem {
     const existing = this.getItem(oldId);
     if (!existing) {
-      throw new Error(`Board item not found: ${oldId}`);
+      throw new KernelError(`Board item not found: ${oldId}`, 400, "ITEM_NOT_FOUND");
     }
     this.db
       .prepare(
@@ -252,14 +276,53 @@ export class BlackboardService {
     return this.getItem(oldId)!;
   }
 
+  hasActiveChildren(itemId: string): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM board_items
+         WHERE zone = 'tasks'
+           AND status != 'archived' AND status != 'superseded'
+           AND (json_extract(payload, '$.keel.parent') = ? OR json_extract(payload, '$.keel.parentId') = ?)
+         LIMIT 1`,
+      )
+      .get(itemId, itemId) as Record<string, unknown> | undefined;
+    return Boolean(row);
+  }
+
+  assertClaimableLeaf(item: BoardItem): void {
+    if (item.status === "resolved") {
+      throw new KernelError(`Slice ${item.id} is already resolved and cannot be claimed.`, 409);
+    }
+    if (item.status === "archived" || item.status === "superseded") {
+      throw new KernelError(`Slice ${item.id} is ${item.status} and cannot be claimed.`, 409);
+    }
+    const keel = getKeelMeta(item);
+    const isMilestone =
+      item.kind === "milestone" ||
+      keel?.kind === "milestone" ||
+      keel?.spineKind === "milestone";
+    if (isMilestone) {
+      throw new KernelError(`Milestone ${item.id} cannot be claimed directly; claim a leaf task instead.`, 409);
+    }
+    if (this.hasActiveChildren(item.id)) {
+      throw new KernelError(`Parent task ${item.id} has child tasks and cannot be claimed directly.`, 409);
+    }
+    if (item.payload.needsApproval === true) {
+      throw new KernelError(`Subtask ${item.id} requires human approval before it can be claimed.`, 409);
+    }
+  }
+
   claimOwner(itemId: string, owner: string, state: OwnerState = "editing"): BoardItem {
+    assertValidOwnerState(state, "state");
     const existing = this.getItem(itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${itemId}`);
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
+    this.assertClaimableLeaf(existing);
     if (existing.owner && existing.owner !== owner && existing.ownerState !== "done") {
-      throw new Error(
+      throw new KernelError(
         `Slice ${itemId} is already owned by ${existing.owner} (${existing.ownerState}). Hand off before claiming.`,
+        409,
       );
     }
     this.db
@@ -271,9 +334,16 @@ export class BlackboardService {
   }
 
   releaseOwner(itemId: string, actor: string, nextState: OwnerState = "done"): BoardItem {
+    assertValidOwnerState(nextState, "nextState");
     const existing = this.getItem(itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${itemId}`);
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    if (existing.owner && existing.owner !== actor && !isPrivilegedReleaser(actor)) {
+      throw new KernelError(
+        `Only current owner (${existing.owner}), human, or secretary can release slice ${itemId}.`,
+        403,
+      );
     }
     this.db
       .prepare(`UPDATE board_items SET owner = NULL, owner_state = ?, updated_at = ? WHERE id = ?`)
@@ -283,11 +353,287 @@ export class BlackboardService {
     return this.getItem(itemId)!;
   }
 
+  submitItem(
+    itemId: string,
+    actor: string,
+    summary: string,
+    options: { skipReview?: boolean; runId?: string } = {},
+  ): { item: BoardItem; event: LedgerEvent } {
+    const existing = this.getItem(itemId);
+    if (!existing) {
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    if (existing.status === "resolved") {
+      throw new KernelError(`Slice ${itemId} is already resolved.`, 409, "ITEM_ALREADY_RESOLVED");
+    }
+    if (existing.owner && existing.owner !== actor && !isPrivilegedReleaser(actor)) {
+      throw new KernelError(`Slice ${itemId} is owned by ${existing.owner}, not ${actor}.`, 403, "NOT_SLICE_OWNER");
+    }
+
+    const skipReview = options.skipReview ?? existing.payload.skipReview === true;
+    const now = nowIso();
+    const nextPayload: Record<string, unknown> = {
+      ...existing.payload,
+      lastSubmission: {
+        by: actor,
+        summary,
+        runId: options.runId ?? null,
+        at: now,
+      },
+    };
+
+    if (skipReview) {
+      nextPayload.lastReview = {
+        verdict: "approve",
+        comment: "skipReview enabled",
+        by: "auto",
+        at: now,
+      };
+      this.db
+        .prepare(
+          `UPDATE board_items
+           SET status = 'resolved', owner = NULL, owner_state = 'done', payload = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(JSON.stringify(nextPayload), now, itemId);
+    } else {
+      this.db
+        .prepare(
+          `UPDATE board_items
+           SET owner = ?, owner_state = 'reviewing', payload = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(actor, JSON.stringify(nextPayload), now, itemId);
+    }
+
+    const event = this.appendEvent(
+      actor,
+      "item.submitted",
+      { summary, runId: options.runId ?? null, skipReview },
+      itemId,
+    );
+
+    if (skipReview) {
+      this.appendEvent(
+        "human-owner",
+        "owner.released",
+        { previousOwner: existing.owner ?? actor, nextState: "done" },
+        itemId,
+      );
+      this.appendEvent(
+        "human-owner",
+        "item.reviewed",
+        { verdict: "approve", comment: "skipReview enabled", auto: true },
+        itemId,
+      );
+    }
+
+    return { item: this.getItem(itemId)!, event };
+  }
+
+  reviewItem(
+    itemId: string,
+    verdict: ReviewVerdict,
+    comment = "",
+    actor = "human-owner",
+  ): { item: BoardItem; event: LedgerEvent; previousOwner: string | null } {
+    if (verdict !== "approve" && verdict !== "changes") {
+      throw new KernelError(`Invalid review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
+    }
+    const existing = this.getItem(itemId);
+    if (!existing) {
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    if (existing.status === "resolved") {
+      throw new KernelError(`Slice ${itemId} is already resolved.`, 409, "ITEM_ALREADY_RESOLVED");
+    }
+
+    const previousOwner = existing.owner;
+    const now = nowIso();
+    const nextPayload: Record<string, unknown> = {
+      ...existing.payload,
+      lastReview: {
+        verdict,
+        comment,
+        by: actor,
+        at: now,
+      },
+    };
+
+    if (verdict === "approve") {
+      this.db
+        .prepare(
+          `UPDATE board_items
+           SET status = 'resolved', owner = NULL, owner_state = 'done', payload = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(JSON.stringify(nextPayload), now, itemId);
+      if (previousOwner) {
+        this.appendEvent(actor, "owner.released", { previousOwner, nextState: "done" }, itemId);
+      }
+    } else {
+      this.db
+        .prepare(
+          `UPDATE board_items
+           SET status = 'active', owner_state = 'editing', payload = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(JSON.stringify(nextPayload), now, itemId);
+    }
+
+    const event = this.appendEvent(
+      actor,
+      "item.reviewed",
+      { verdict, comment, previousOwner },
+      itemId,
+    );
+
+    return { item: this.getItem(itemId)!, event, previousOwner };
+  }
+
+  approveSubtask(itemId: string, actor = "human-owner"): BoardItem {
+    const existing = this.getItem(itemId);
+    if (!existing) {
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    return this.amendItem({
+      itemId,
+      actor,
+      payloadPatch: { needsApproval: false },
+      reason: "approve-subtask",
+    });
+  }
+
+  addArtifact(input: {
+    itemId: string;
+    actor: string;
+    title: string;
+    kind?: ArtifactKind;
+    body?: string;
+    path?: string;
+    runId?: string;
+  }): { artifact: BoardItem; event: LedgerEvent } {
+    const parent = this.getItem(input.itemId);
+    if (!parent) {
+      throw new KernelError(`Board item not found: ${input.itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    const artifactKind = input.kind ?? "note";
+    if (!VALID_ARTIFACT_KINDS.has(artifactKind)) {
+      throw new KernelError(`Invalid artifact kind: ${String(artifactKind)}`, 400, "INVALID_ARTIFACT_KIND");
+    }
+    const artifact = this.createItem({
+      zone: "artifacts",
+      kind: artifactKind,
+      title: input.title,
+      summary: input.body ?? (input.path ? `File: ${input.path}` : ""),
+      author: input.actor,
+      filePath: input.path ?? null,
+      payload: {
+        artifactKind,
+        body: input.body ?? null,
+        runId: input.runId ?? null,
+        links: { derivedFrom: [input.itemId] },
+      },
+    });
+    const event = this.appendEvent(
+      input.actor,
+      "artifact.added",
+      {
+        artifactId: artifact.id,
+        title: artifact.title,
+        kind: artifactKind,
+        path: input.path ?? null,
+        runId: input.runId ?? null,
+      },
+      input.itemId,
+    );
+    return { artifact, event };
+  }
+
+  createSubtask(parentItemId: string, actor: string, title: string, body = ""): BoardItem {
+    const parent = this.getItem(parentItemId);
+    if (!parent) {
+      throw new KernelError(`Parent item not found: ${parentItemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    return this.createItem({
+      zone: "tasks",
+      kind: "task",
+      title,
+      summary: body,
+      author: actor,
+      payload: {
+        needsApproval: true,
+        keel: { parent: parentItemId, kind: "task" },
+        links: { derivedFrom: [parentItemId] },
+      },
+    });
+  }
+
+  /** One-time idempotent migration: legacy tasks marked ownerState='done' before review loop become resolved. */
+  migrateLegacyDoneTasks(): number {
+    const legacy = this.db
+      .prepare(
+        `SELECT id, owner FROM board_items
+         WHERE zone = 'tasks' AND status = 'active' AND owner_state = 'done'`,
+      )
+      .all() as Array<{ id: string; owner: string | null }>;
+    const now = nowIso();
+    for (const row of legacy) {
+      this.db
+        .prepare(`UPDATE board_items SET status = 'resolved', owner = NULL, updated_at = ? WHERE id = ?`)
+        .run(now, row.id);
+      this.appendEvent(
+        "keel-migration",
+        "item.reviewed",
+        { verdict: "approve", comment: "Migrated legacy completed task", auto: true, migrated: true },
+        row.id,
+      );
+    }
+    return legacy.length;
+  }
+
+  getArtifactsForItem(itemId: string): BoardItem[] {
+    const allArtifacts = this.listItems({ zone: "artifacts" });
+    return allArtifacts.filter((item) => {
+      const links = item.payload.links as { derivedFrom?: unknown } | undefined;
+      return Array.isArray(links?.derivedFrom) && links.derivedFrom.includes(itemId);
+    });
+  }
+
+  getKeelContext(item: BoardItem): { parentTitle: string | null; siblingTitles: string[] } {
+    const keel = getKeelMeta(item);
+    const parentId =
+      typeof keel?.parent === "string"
+        ? keel.parent
+        : typeof keel?.parentId === "string"
+          ? keel.parentId
+          : null;
+    if (!parentId) {
+      return { parentTitle: null, siblingTitles: [] };
+    }
+    const parent = this.getItem(parentId);
+    const rows = this.db
+      .prepare(
+        `SELECT title FROM board_items
+         WHERE id != ? AND status != 'archived' AND status != 'superseded'
+           AND (json_extract(payload, '$.keel.parent') = ? OR json_extract(payload, '$.keel.parentId') = ?)
+         ORDER BY created_at ASC LIMIT 20`,
+      )
+      .all(item.id, parentId, parentId) as Array<{ title: string }>;
+    return {
+      parentTitle: parent?.title ?? null,
+      siblingTitles: rows.map((r) => String(r.title)),
+    };
+  }
+
   flagBlocked(itemId: string, actor: string, reason: string): LedgerEvent {
     const existing = this.getItem(itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${itemId}`);
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
+    this.db
+      .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ? WHERE id = ?`)
+      .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }
 

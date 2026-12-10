@@ -6,8 +6,15 @@ export interface KernelConfig {
   port: number;
   dbPath: string;
   workspaceDir: string;
+  agentsConfigPath: string;
   defaultRunTimeoutMs: number;
   maxBodyBytes: number;
+}
+
+const dotEnvLoadedKeys = new Set<string>();
+
+export function getDotEnvLoadedKeys(): ReadonlySet<string> {
+  return dotEnvLoadedKeys;
 }
 
 function loadDotEnvIfPresent(envFilePath: string): void {
@@ -34,6 +41,7 @@ function loadDotEnvIfPresent(envFilePath: string): void {
     }
     if (key && process.env[key] === undefined) {
       process.env[key] = value;
+      dotEnvLoadedKeys.add(key);
     }
   }
 }
@@ -47,7 +55,9 @@ export function loadConfig(overrides: Partial<KernelConfig> = {}): KernelConfig 
     port: overrides.port ?? Number(process.env.KEEL_PORT ?? 4318),
     dbPath: overrides.dbPath ?? process.env.KEEL_DB_PATH ?? path.join(rootDir, "data", "keel.sqlite"),
     workspaceDir: overrides.workspaceDir ?? process.env.KEEL_WORKSPACE_DIR ?? path.join(rootDir, "workspace"),
-    defaultRunTimeoutMs: overrides.defaultRunTimeoutMs ?? Number(process.env.KEEL_RUN_TIMEOUT_MS ?? 120_000),
+    agentsConfigPath:
+      overrides.agentsConfigPath ?? process.env.KEEL_AGENTS_CONFIG ?? path.join(rootDir, "keel.agents.json"),
+    defaultRunTimeoutMs: overrides.defaultRunTimeoutMs ?? Number(process.env.KEEL_RUN_TIMEOUT_MS ?? 10_800_000),
     maxBodyBytes: overrides.maxBodyBytes ?? Number(process.env.KEEL_MAX_BODY_BYTES ?? 1_048_576),
   };
 

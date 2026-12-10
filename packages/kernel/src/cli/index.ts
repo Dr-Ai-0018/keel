@@ -1,18 +1,57 @@
 #!/usr/bin/env node
+import fs from "node:fs";
+
 const baseUrl = process.env.KEEL_URL ?? "http://127.0.0.1:4318";
+const runToken = process.env.KEEL_RUN_TOKEN ?? "";
+const runIdEnv = process.env.KEEL_RUN_ID ?? "";
 const [command, ...rest] = process.argv.slice(2);
 
-async function request(method: string, path: string, body?: unknown): Promise<unknown> {
-  const res = await fetch(`${baseUrl}${path}`, {
+async function request(method: string, route: string, body?: unknown): Promise<unknown> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) {
+    headers["Content-Type"] = "application/json";
+  }
+  if (runToken) {
+    headers.Authorization = `Bearer ${runToken}`;
+  }
+  const res = await fetch(`${baseUrl}${route}`, {
     method,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: Object.keys(headers).length > 0 ? headers : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   const data = await res.json();
   if (!res.ok) {
     throw new Error(JSON.stringify(data));
   }
   return data;
+}
+
+function requireRunId(): string {
+  if (!runIdEnv) {
+    throw new Error("KEEL_RUN_ID is not set. This command is intended to run inside a Keel agent run.");
+  }
+  return runIdEnv;
+}
+
+function parseFlags(args: string[]): { flags: Record<string, string>; positional: string[] } {
+  const flags: Record<string, string> = {};
+  const positional: string[] = [];
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!;
+    if (arg.startsWith("--")) {
+      const key = arg.slice(2);
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith("--")) {
+        flags[key] = next;
+        i += 1;
+      } else {
+        flags[key] = "true";
+      }
+    } else {
+      positional.push(arg);
+    }
+  }
+  return { flags, positional };
 }
 
 async function main(): Promise<void> {
@@ -24,7 +63,14 @@ async function main(): Promise<void> {
         "  keel health",
         "  keel board [zone]",
         "  keel intent <title> <summary>",
-        "  keel mail <from> <to> <subject> <body>",
+        "  keel task",
+        "  keel progress <text>",
+        "  keel artifact add <pathOrText> | --title <t> --kind <diff|doc|test|note> [--body <b>] [--path <p>]",
+        "  keel mail <to> <message>   (inside run) | keel mail <from> <to> <subject> <body>",
+        "  keel diverge <topic> <optionA> <optionB> [summary]",
+        "  keel block <reason>",
+        "  keel subtask <title> [body]",
+        "  keel submit <summary>",
         "  keel propose <author> <title> <summary>",
         "  keel briefings [open|handled]",
         "  keel decide <divergenceId> <adopt|debate|override_experiment> <note>",
@@ -51,6 +97,133 @@ async function main(): Promise<void> {
     console.log(JSON.stringify(await request("POST", "/api/intent", { title, summary }), null, 2));
     return;
   }
+  if (command === "task") {
+    const runId = requireRunId();
+    const runData = (await request("GET", `/api/runs/${encodeURIComponent(runId)}`)) as {
+      run?: { itemId?: string | null };
+    };
+    const itemId = runData.run?.itemId;
+    if (!itemId) {
+      console.log(JSON.stringify({ run: runData.run ?? null, item: null }, null, 2));
+      return;
+    }
+    const boardData = (await request("GET", "/api/board")) as { items?: Array<{ id: string }> };
+    const item = boardData.items?.find((i) => i.id === itemId) ?? null;
+    console.log(JSON.stringify({ run: runData.run, item }, null, 2));
+    return;
+  }
+  if (command === "progress") {
+    const runId = requireRunId();
+    const text = rest.join(" ").trim();
+    if (!text) {
+      throw new Error('Usage: keel progress "<one-line update>"');
+    }
+    console.log(
+      JSON.stringify(await request("POST", `/api/runs/${encodeURIComponent(runId)}/progress`, { text }), null, 2),
+    );
+    return;
+  }
+  if (command === "artifact") {
+    const [sub, ...subArgs] = rest;
+    if (sub !== "add") {
+      throw new Error("Usage: keel artifact add <pathOrText> | --title <t> --kind <diff|doc|test|note> [--body <b>] [--path <p>]");
+    }
+    const runId = requireRunId();
+    const { flags, positional } = parseFlags(subArgs);
+    const rawPos = positional.join(" ").trim();
+    let title = flags.title ?? "";
+    let kind = flags.kind ?? "note";
+    let body = flags.body;
+    let filePath = flags.path;
+
+    if (!title && rawPos) {
+      if (fs.existsSync(rawPos)) {
+        filePath = filePath ?? rawPos;
+        title = rawPos;
+      } else {
+        title = rawPos.slice(0, 60);
+        body = body ?? rawPos;
+      }
+    }
+    if (!title) {
+      throw new Error("Usage: keel artifact add <pathOrText> | --title <t> --kind <diff|doc|test|note> [--body <b>] [--path <p>]");
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", `/api/runs/${encodeURIComponent(runId)}/artifacts`, {
+          title,
+          kind,
+          body,
+          path: filePath,
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "block") {
+    const runId = requireRunId();
+    const reason = rest.join(" ").trim();
+    if (!reason) {
+      throw new Error('Usage: keel block "<reason>"');
+    }
+    console.log(
+      JSON.stringify(await request("POST", `/api/runs/${encodeURIComponent(runId)}/block`, { reason }), null, 2),
+    );
+    return;
+  }
+  if (command === "subtask") {
+    const runId = requireRunId();
+    const [title, ...bodyParts] = rest;
+    if (!title) {
+      throw new Error('Usage: keel subtask "<title>" ["<body>"]');
+    }
+    console.log(
+      JSON.stringify(
+        await request("POST", `/api/runs/${encodeURIComponent(runId)}/subtasks`, {
+          title,
+          body: bodyParts.join(" ").trim() || undefined,
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+  if (command === "submit") {
+    const runId = requireRunId();
+    const summary = rest.join(" ").trim();
+    if (!summary) {
+      throw new Error('Usage: keel submit "<summary>"');
+    }
+    console.log(
+      JSON.stringify(await request("POST", `/api/runs/${encodeURIComponent(runId)}/submit`, { summary }), null, 2),
+    );
+    return;
+  }
+  if (command === "diverge") {
+    const [topic, optA, optB, ...summaryParts] = rest;
+    if (!topic || !optA || !optB) {
+      throw new Error("Usage: keel diverge <topic> <optionA> <optionB> [summary]");
+    }
+    const actor = process.env.KEEL_AGENT_ID ?? "member";
+    console.log(
+      JSON.stringify(
+        await request("POST", "/api/divergences", {
+          topic,
+          summary: summaryParts.join(" ").trim() || topic,
+          options: [
+            { id: "opt-a", proposedBy: actor, label: optA, rationale: optA },
+            { id: "opt-b", proposedBy: actor, label: optB, rationale: optB },
+          ],
+        }),
+        null,
+        2,
+      ),
+    );
+    return;
+  }
   if (command === "briefings") {
     const status = rest[0] ? `?status=${encodeURIComponent(rest[0])}` : "";
     console.log(JSON.stringify(await request("GET", `/api/briefings${status}`), null, 2));
@@ -74,8 +247,25 @@ async function main(): Promise<void> {
     );
     return;
   }
-
   if (command === "mail") {
+    if (runToken) {
+      const [to, ...bodyParts] = rest;
+      if (!to || bodyParts.length === 0) {
+        throw new Error('Usage (inside run): keel mail <to> "<message>"');
+      }
+      console.log(
+        JSON.stringify(
+          await request("POST", "/api/mail", {
+            to,
+            subject: "Agent Mail",
+            body: bodyParts.join(" "),
+          }),
+          null,
+          2,
+        ),
+      );
+      return;
+    }
     const [from, to, subject, ...bodyParts] = rest;
     if (!from || !to || !subject || bodyParts.length === 0) {
       throw new Error("Usage: keel mail <from> <to> <subject> <body>");

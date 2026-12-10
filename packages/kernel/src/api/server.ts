@@ -1,6 +1,22 @@
 import http from "node:http";
-import type { SovereignDecisionInput } from "@keel/shared";
+import type { AddressInfo } from "node:net";
+import type { ArtifactKind, ReviewVerdict, SovereignDecisionInput } from "@keel/shared";
+import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
+import type { RunTokenContext } from "../services/runtime.ts";
+
+const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
+
+function resolveCorsHeaders(req: http.IncomingMessage): Record<string, string> {
+  const origin = req.headers.origin;
+  const headers: Record<string, string> = {
+    Vary: "Origin",
+  };
+  if (typeof origin === "string" && LOCAL_ORIGIN_RE.test(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+  }
+  return headers;
+}
 
 async function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
@@ -9,7 +25,7 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promis
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buf.length;
     if (total > maxBytes) {
-      throw new Error(`Request body exceeded limit (${maxBytes} bytes)`);
+      throw new KernelError(`Request body exceeded limit (${maxBytes} bytes)`, 413);
     }
     chunks.push(buf);
   }
@@ -17,40 +33,84 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promis
   if (!raw) {
     return {};
   }
-  const parsed: unknown = JSON.parse(raw);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new KernelError("Invalid JSON request body", 400);
+  }
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    throw new Error("Request body must be a JSON object");
+    throw new KernelError("Request body must be a JSON object", 400);
   }
   return parsed as Record<string, unknown>;
 }
 
-function sendJson(res: http.ServerResponse, statusCode: number, data: unknown): void {
+function sendJson(req: http.IncomingMessage, res: http.ServerResponse, statusCode: number, data: unknown): void {
   res.writeHead(statusCode, {
     "Content-Type": "application/json; charset=utf-8",
-    "Access-Control-Allow-Origin": "*",
+    ...resolveCorsHeaders(req),
   });
   res.end(JSON.stringify(data));
 }
 
+function extractBearerToken(req: http.IncomingMessage): string | null {
+  const header = req.headers.authorization;
+  if (!header || typeof header !== "string") {
+    return null;
+  }
+  const match = header.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1]!.trim() : null;
+}
+
+function resolveAuth(req: http.IncomingMessage, kernel: KeelKernel): RunTokenContext | null {
+  const token = extractBearerToken(req);
+  if (!token) {
+    return null;
+  }
+  const ctx = kernel.runtime.verifyRunToken(token);
+  if (!ctx) {
+    throw new KernelError("Invalid or expired KEEL_RUN_TOKEN", 401);
+  }
+  return ctx;
+}
+
+function requireHuman(tokenCtx: RunTokenContext | null, action: string): void {
+  if (tokenCtx) {
+    throw new KernelError(`Agent run token is not permitted to ${action}.`, 403);
+  }
+}
+
+function requireRunOwner(tokenCtx: RunTokenContext | null, runId: string): RunTokenContext {
+  if (!tokenCtx) {
+    throw new KernelError("Missing Authorization: Bearer <KEEL_RUN_TOKEN>", 401);
+  }
+  if (tokenCtx.runId !== runId) {
+    throw new KernelError(`Run token does not match run ${runId}.`, 403);
+  }
+  return tokenCtx;
+}
+
 export function createHttpServer(kernel: KeelKernel): http.Server {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
     const pathname = url.pathname;
 
     if (method === "OPTIONS") {
       res.writeHead(204, {
-        "Access-Control-Allow-Origin": "*",
+        ...resolveCorsHeaders(req),
         "Access-Control-Allow-Methods": "GET,POST,PATCH,OPTIONS",
-        "Access-Control-Allow-Headers": "Content-Type",
+        "Access-Control-Allow-Headers": "Content-Type,Authorization",
       });
       res.end();
       return;
     }
 
     try {
+      const tokenCtx = resolveAuth(req, kernel);
+
       if (method === "GET" && pathname === "/api/health") {
-        sendJson(res, 200, { ok: true, service: "keel-kernel", version: "0.1.0" });
+        sendJson(req, res, 200, { ok: true, service: "keel-kernel", version: "0.1.0" });
         return;
       }
 
@@ -60,11 +120,12 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           status: url.searchParams.get("status") ?? undefined,
           owner: url.searchParams.get("owner") ?? undefined,
         });
-        sendJson(res, 200, { items });
+        sendJson(req, res, 200, { items });
         return;
       }
 
       if (method === "POST" && pathname === "/api/intent") {
+        requireHuman(tokenCtx, "update project intent");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const item = kernel.board.setIntent(
           String(body.actor ?? "human-owner"),
@@ -72,111 +133,376 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           String(body.summary ?? ""),
           (body.payload as Record<string, unknown> | undefined) ?? {},
         );
-        sendJson(res, 201, { item });
+        sendJson(req, res, 201, { item });
         return;
       }
 
-      if (method === "POST" && pathname === "/api/board/items") {
+      if (method === "POST" && (pathname === "/api/board/items" || pathname === "/api/items")) {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const rawPayload =
+          body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
+            ? { ...(body.payload as Record<string, unknown>) }
+            : {};
+        if (body.keel && typeof body.keel === "object" && !Array.isArray(body.keel) && !rawPayload.keel) {
+          rawPayload.keel = body.keel;
+        }
         const item = kernel.board.createItem({
           zone: String(body.zone ?? "tasks"),
           kind: String(body.kind ?? "card"),
           title: String(body.title ?? ""),
           summary: String(body.summary ?? ""),
-          author: String(body.author ?? "human-owner"),
+          author: tokenCtx ? tokenCtx.agentId : String(body.author ?? "human-owner"),
           filePath: body.filePath ? String(body.filePath) : null,
-          payload: (body.payload as Record<string, unknown> | undefined) ?? {},
+          payload: rawPayload,
         });
-        sendJson(res, 201, { item });
+        sendJson(req, res, 201, { item });
+        return;
+      }
+
+      const patchItemMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)$/);
+      if (method === "PATCH" && patchItemMatch) {
+        const itemId = decodeURIComponent(patchItemMatch[1] ?? "");
+        if (tokenCtx && tokenCtx.itemId !== itemId) {
+          throw new KernelError(`Agent run token can only modify its own slice (${tokenCtx.itemId ?? "none"}).`, 403);
+        }
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const existing = kernel.board.getItem(itemId);
+        if (!existing) {
+          throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+        }
+        let payloadPatch: Record<string, unknown> | undefined;
+        if (body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)) {
+          payloadPatch = { ...(body.payload as Record<string, unknown>) };
+        }
+        if (body.keel && typeof body.keel === "object" && !Array.isArray(body.keel)) {
+          const prevKeel =
+            existing.payload.keel && typeof existing.payload.keel === "object" && !Array.isArray(existing.payload.keel)
+              ? (existing.payload.keel as Record<string, unknown>)
+              : {};
+          payloadPatch = {
+            ...(payloadPatch ?? {}),
+            keel: { ...prevKeel, ...(body.keel as Record<string, unknown>) },
+          };
+        }
+        const item = kernel.board.amendItem({
+          itemId,
+          actor: tokenCtx ? tokenCtx.agentId : String(body.actor ?? "human-owner"),
+          title: typeof body.title === "string" ? body.title : undefined,
+          summary: typeof body.summary === "string" ? body.summary : undefined,
+          filePath:
+            body.filePath === null
+              ? null
+              : typeof body.filePath === "string"
+                ? body.filePath
+                : undefined,
+          payloadPatch,
+          reason: typeof body.reason === "string" ? body.reason : "patch",
+        });
+        sendJson(req, res, 200, { item });
+        return;
+      }
+
+      const assignMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/assign$/);
+      if (method === "POST" && assignMatch) {
+        requireHuman(tokenCtx, "assign tasks");
+        const itemId = decodeURIComponent(assignMatch[1] ?? "");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const agentId = typeof body.agentId === "string" ? body.agentId.trim() : "";
+        if (!agentId) {
+          throw new KernelError("agentId is required", 400);
+        }
+        const assigned = kernel.runtime.assignItem(itemId, agentId, {
+          skipReview: typeof body.skipReview === "boolean" ? body.skipReview : undefined,
+          timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+          prompt: typeof body.prompt === "string" ? body.prompt : undefined,
+        });
+        sendJson(req, res, 202, assigned);
+        return;
+      }
+
+      const reviewMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/review$/);
+      if (method === "POST" && reviewMatch) {
+        requireHuman(tokenCtx, "review tasks");
+        const itemId = decodeURIComponent(reviewMatch[1] ?? "");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const verdict = body.verdict as ReviewVerdict;
+        const comment = typeof body.comment === "string" ? body.comment : "";
+        const reviewed = kernel.board.reviewItem(
+          itemId,
+          verdict,
+          comment,
+          String(body.actor ?? "human-owner"),
+        );
+
+        let runId: string | undefined;
+        if (verdict === "changes" && reviewed.previousOwner) {
+          const ownerAgent = kernel.runtime.getAgent(reviewed.previousOwner);
+          if (ownerAgent) {
+            const prompt = [
+              `Your submission for [${reviewed.item.id}] "${reviewed.item.title}" received change requests from review:`,
+              comment || "(No detailed comment provided; please inspect the slice and revise.)",
+              `Please address the feedback and call \`keel submit "<summary>"\` when ready.`,
+            ].join("\n\n");
+            const queued = kernel.runtime.enqueueRun(reviewed.previousOwner, prompt, {
+              sliceId: reviewed.item.id,
+              skipReview: reviewed.item.payload.skipReview === true,
+              requireSubmission: true,
+            });
+            runId = queued.runId;
+          }
+        }
+
+        sendJson(req, res, 200, {
+          item: reviewed.item,
+          event: reviewed.event,
+          ...(runId ? { runId } : {}),
+        });
+        return;
+      }
+
+      const approveSubtaskMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/approve-subtask$/);
+      if (method === "POST" && approveSubtaskMatch) {
+        requireHuman(tokenCtx, "approve subtasks");
+        const itemId = decodeURIComponent(approveSubtaskMatch[1] ?? "");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const item = kernel.board.approveSubtask(itemId, String(body.actor ?? "human-owner"));
+        sendJson(req, res, 200, { item });
         return;
       }
 
       if (method === "POST" && pathname === "/api/divergences") {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const actor = tokenCtx ? tokenCtx.agentId : String(body.actor ?? "member");
         const item = kernel.board.openDivergence(
-          String(body.actor ?? "member"),
+          actor,
           String(body.topic ?? ""),
           String(body.summary ?? ""),
           (body.options as never) ?? [],
         );
-        sendJson(res, 201, { item });
+        if (tokenCtx?.itemId) {
+          kernel.board.amendItem({
+            itemId: item.id,
+            actor,
+            payloadPatch: {
+              refItemId: tokenCtx.itemId,
+              links: { derivedFrom: [tokenCtx.itemId] },
+            },
+            reason: "link-divergence",
+          });
+        }
+        sendJson(req, res, 201, { item: kernel.board.getItem(item.id)! });
         return;
       }
 
       if (method === "POST" && pathname === "/api/mail") {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const event = kernel.board.sendMail({
-          from: String(body.from ?? "human-owner"),
+          from: tokenCtx ? tokenCtx.agentId : String(body.from ?? "human-owner"),
           to: String(body.to ?? ""),
           subject: String(body.subject ?? ""),
           body: String(body.body ?? ""),
-          refItemId: body.refItemId ? String(body.refItemId) : null,
-          hop: typeof body.hop === "number" ? body.hop : 0,
+          refItemId: body.refItemId ? String(body.refItemId) : (tokenCtx?.itemId ?? null),
+          hop: tokenCtx ? tokenCtx.hop + 1 : (typeof body.hop === "number" ? body.hop : 0),
         });
-        sendJson(res, 201, { event });
+        sendJson(req, res, 201, { event });
         return;
       }
 
-      const claimMatch = pathname.match(/^\/api\/board\/items\/([^/]+)\/(claim|release)$/);
+      const claimMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/(claim|release)$/);
       if (method === "POST" && claimMatch) {
         const itemId = decodeURIComponent(claimMatch[1] ?? "");
         const op = claimMatch[2];
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        if (tokenCtx && tokenCtx.itemId && tokenCtx.itemId !== itemId) {
+          throw new KernelError(`Agent run token cannot ${op} another slice (${itemId}).`, 403);
+        }
+        const actor = tokenCtx ? tokenCtx.agentId : String(body.actor ?? body.owner ?? "member");
         const item =
           op === "claim"
-            ? kernel.board.claimOwner(itemId, String(body.owner ?? "member"), (body.state as never) ?? "editing")
-            : kernel.board.releaseOwner(itemId, String(body.actor ?? "member"), (body.nextState as never) ?? "done");
-        sendJson(res, 200, { item });
+            ? kernel.board.claimOwner(itemId, tokenCtx ? tokenCtx.agentId : String(body.owner ?? "member"), (body.state as never) ?? "editing")
+            : kernel.board.releaseOwner(itemId, actor, (body.nextState as never) ?? "done");
+        sendJson(req, res, 200, { item });
         return;
+      }
+
+      // Runs query & lifecycle
+      if (method === "GET" && pathname === "/api/runs") {
+        const runs = kernel.runtime.listRuns({
+          itemId: url.searchParams.get("itemId") ?? undefined,
+          agentId: url.searchParams.get("agentId") ?? undefined,
+          limit: url.searchParams.has("limit") ? Number(url.searchParams.get("limit")) : undefined,
+        });
+        sendJson(req, res, 200, { runs });
+        return;
+      }
+
+      const runDetailMatch = pathname.match(/^\/api\/runs\/([^/]+)$/);
+      if (method === "GET" && runDetailMatch) {
+        const runId = decodeURIComponent(runDetailMatch[1] ?? "");
+        const run = kernel.runtime.getRun(runId);
+        if (!run) {
+          throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
+        }
+        sendJson(req, res, 200, { run });
+        return;
+      }
+
+      const runActionMatch = pathname.match(/^\/api\/runs\/([^/]+)\/(cancel|progress|artifacts|block|subtasks|submit)$/);
+      if (method === "POST" && runActionMatch) {
+        const runId = decodeURIComponent(runActionMatch[1] ?? "");
+        const action = runActionMatch[2];
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+
+        if (action === "cancel") {
+          requireHuman(tokenCtx, "cancel runs");
+          const cancelled = kernel.runtime.cancelRun(runId);
+          sendJson(req, res, 200, cancelled);
+          return;
+        }
+
+        const auth = requireRunOwner(tokenCtx, runId);
+
+        if (action === "progress") {
+          const text = typeof body.text === "string" ? body.text.trim() : "";
+          if (!text) {
+            throw new KernelError("text is required", 400);
+          }
+          const event = kernel.board.appendEvent(
+            auth.agentId,
+            "run.progress",
+            { runId, text },
+            auth.itemId,
+          );
+          sendJson(req, res, 200, { ok: true, event });
+          return;
+        }
+
+        if (!auth.itemId) {
+          throw new KernelError(`Run ${runId} is not bound to a board item.`, 400);
+        }
+
+        if (action === "artifacts") {
+          const title = typeof body.title === "string" ? body.title.trim() : "";
+          if (!title) {
+            throw new KernelError("title is required", 400);
+          }
+          const added = kernel.board.addArtifact({
+            itemId: auth.itemId,
+            actor: auth.agentId,
+            title,
+            kind: (body.kind as ArtifactKind | undefined) ?? "note",
+            body: typeof body.body === "string" ? body.body : undefined,
+            path: typeof body.path === "string" ? body.path : undefined,
+            runId,
+          });
+          sendJson(req, res, 201, { ok: true, ...added });
+          return;
+        }
+
+        if (action === "block") {
+          const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+          if (!reason) {
+            throw new KernelError("reason is required", 400);
+          }
+          kernel.runtime.markRunBlocked(runId);
+          const event = kernel.board.flagBlocked(auth.itemId, auth.agentId, reason);
+          sendJson(req, res, 200, { ok: true, event });
+          return;
+        }
+
+        if (action === "subtasks") {
+          const title = typeof body.title === "string" ? body.title.trim() : "";
+          if (!title) {
+            throw new KernelError("title is required", 400);
+          }
+          const item = kernel.board.createSubtask(
+            auth.itemId,
+            auth.agentId,
+            title,
+            typeof body.body === "string" ? body.body : "",
+          );
+          sendJson(req, res, 201, { ok: true, item });
+          return;
+        }
+
+        if (action === "submit") {
+          const summary = typeof body.summary === "string" ? body.summary.trim() : "";
+          if (!summary) {
+            throw new KernelError("summary is required", 400);
+          }
+          kernel.runtime.markRunSubmitted(runId);
+          const submitted = kernel.board.submitItem(auth.itemId, auth.agentId, summary, {
+            skipReview: auth.skipReview,
+            runId,
+          });
+          sendJson(req, res, 200, { ok: true, ...submitted });
+          return;
+        }
       }
 
       const invokeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/invoke$/);
       if (method === "POST" && invokeMatch) {
+        requireHuman(tokenCtx, "invoke agents directly");
         const agentId = decodeURIComponent(invokeMatch[1] ?? "");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
-        const result = await kernel.runtime.invokeAgent(agentId, String(body.prompt ?? ""), {
+        const sync = url.searchParams.get("sync") === "1" || url.searchParams.get("sync") === "true";
+
+        if (sync) {
+          const result = await kernel.runtime.invokeAgent(agentId, String(body.prompt ?? ""), {
+            sliceId: body.sliceId ? String(body.sliceId) : undefined,
+            resumeSessionId: body.resumeSessionId ? String(body.resumeSessionId) : undefined,
+            timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+          });
+          sendJson(req, res, 200, { result });
+          return;
+        }
+
+        const { runId, queued } = kernel.runtime.enqueueRun(agentId, String(body.prompt ?? ""), {
           sliceId: body.sliceId ? String(body.sliceId) : undefined,
           resumeSessionId: body.resumeSessionId ? String(body.resumeSessionId) : undefined,
           timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
+          requireSubmission: false,
         });
-        sendJson(res, 200, { result });
+        sendJson(req, res, 202, { runId, queued });
         return;
       }
 
       if (method === "GET" && pathname === "/api/briefings") {
         const status = url.searchParams.get("status") as "open" | "handled" | null;
-        sendJson(res, 200, { briefings: kernel.secretary.listBriefings(status ?? undefined) });
+        sendJson(req, res, 200, { briefings: kernel.secretary.listBriefings(status ?? undefined) });
         return;
       }
 
       const ackMatch = pathname.match(/^\/api\/briefings\/([^/]+)\/ack$/);
       if (method === "POST" && ackMatch) {
+        requireHuman(tokenCtx, "acknowledge briefings");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const briefing = kernel.secretary.acknowledgeBriefing(
           decodeURIComponent(ackMatch[1] ?? ""),
           String(body.actor ?? "human-owner"),
           String(body.note ?? ""),
         );
-        sendJson(res, 200, { briefing });
+        sendJson(req, res, 200, { briefing });
         return;
       }
 
       if (method === "POST" && pathname === "/api/sovereign/decide") {
+        requireHuman(tokenCtx, "apply sovereign decisions");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const result = kernel.secretary.applySovereignDecision(body as unknown as SovereignDecisionInput);
-        sendJson(res, 200, result);
+        sendJson(req, res, 200, result);
         return;
       }
 
       if (method === "GET" && pathname === "/api/agents") {
-        sendJson(res, 200, { agents: kernel.runtime.listAgents() });
+        sendJson(req, res, 200, { agents: kernel.runtime.listAgents() });
         return;
       }
 
       if (method === "GET" && pathname === "/api/events") {
         const afterSeq = Number(url.searchParams.get("afterSeq") ?? 0);
         const limit = Math.min(Number(url.searchParams.get("limit") ?? 100), 500);
-        sendJson(res, 200, { events: kernel.board.listEvents(afterSeq, limit) });
+        sendJson(req, res, 200, { events: kernel.board.listEvents(afterSeq, limit) });
         return;
       }
 
@@ -185,7 +511,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           "Content-Type": "text/event-stream; charset=utf-8",
           "Cache-Control": "no-cache",
           Connection: "keep-alive",
-          "Access-Control-Allow-Origin": "*",
+          ...resolveCorsHeaders(req),
         });
         res.write(`event: ready\ndata: ${JSON.stringify({ ok: true })}\n\n`);
         const unsub = kernel.bus.subscribeAll((event) => {
@@ -197,10 +523,22 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
-      sendJson(res, 404, { error: `Not found: ${method} ${pathname}` });
+      sendJson(req, res, 404, { error: `Not found: ${method} ${pathname}`, code: "ROUTE_NOT_FOUND" });
     } catch (err) {
+      const statusCode = err instanceof KernelError ? err.statusCode : 400;
+      const code = err instanceof KernelError ? err.code : "KERNEL_ERROR";
       const message = err instanceof Error ? err.message : String(err);
-      sendJson(res, 400, { error: message });
+      sendJson(req, res, statusCode, { error: message, code });
     }
   });
+
+  server.on("listening", () => {
+    const addr = server.address() as AddressInfo | null;
+    if (addr && typeof addr === "object") {
+      const host = addr.address === "::" || addr.address === "0.0.0.0" ? "127.0.0.1" : addr.address;
+      kernel.runtime.setKeelUrl(`http://${host}:${addr.port}`);
+    }
+  });
+
+  return server;
 }

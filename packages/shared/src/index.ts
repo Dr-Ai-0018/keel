@@ -27,9 +27,69 @@ export type LedgerEventKind =
   | "briefing.created"
   | "briefing.handled"
   | "sovereign.decided"
+  | "run.queued"
   | "run.started"
   | "run.output"
-  | "run.finished";
+  | "run.progress"
+  | "run.cancelled"
+  | "run.finished"
+  | "artifact.added"
+  | "item.submitted"
+  | "item.reviewed";
+
+export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
+
+export type ArtifactKind = "diff" | "doc" | "test" | "note";
+
+export type ReviewVerdict = "approve" | "changes";
+
+export interface RunResultBlock {
+  submit?: string;
+  progress?: string;
+  artifacts?: Array<{
+    title: string;
+    kind?: ArtifactKind;
+    body?: string;
+    path?: string;
+  }>;
+  block?: string;
+  subtasks?: Array<{
+    title: string;
+    body?: string;
+  }>;
+  mail?: Array<{
+    to: string;
+    subject: string;
+    body: string;
+  }>;
+}
+
+export interface RunSummary {
+  runId: string;
+  agentId: string;
+  itemId: string | null;
+  state: RunState;
+  startedAt: string;
+  finishedAt: string | null;
+  durationMs: number | null;
+  summary: string | null;
+  sessionId: string | null;
+  error: string | null;
+  submitted: boolean;
+}
+
+export interface RunProgressEntry {
+  seq: number;
+  at: string;
+  text: string;
+}
+
+export interface RunDetail extends RunSummary {
+  output: string;
+  resultBlock: RunResultBlock | null;
+  progress?: RunProgressEntry[];
+  artifacts?: BoardItem[];
+}
 
 export interface BoardItem<TPayload extends Record<string, unknown> = Record<string, unknown>> {
   id: string;
@@ -195,6 +255,9 @@ export interface AgentDescriptor {
   capabilities: string[];
   status: "idle" | "running" | "error";
   command?: string;
+  extraArgs?: string[];
+  defaultTimeoutMs?: number;
+  queueLength?: number;
 }
 
 export interface ContextPacket {
@@ -203,6 +266,15 @@ export interface ContextPacket {
   inbox: LedgerEvent[];
   relatedDivergences: BoardItem<DivergencePayload>[];
   prompt: string;
+  agentId?: string;
+  runId?: string;
+  keelContext?: {
+    parentTitle?: string | null;
+    siblingTitles?: string[];
+  };
+  sliceArtifacts?: BoardItem[];
+  lastReviewComment?: string | null;
+  writebackInstructions?: string;
 }
 
 export interface RunResult {

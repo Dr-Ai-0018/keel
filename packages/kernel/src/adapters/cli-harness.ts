@@ -6,15 +6,43 @@ import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
 
 export function formatContextPrompt(packet: ContextPacket): string {
   const parts: string[] = [];
+  if (packet.agentId || packet.runId) {
+    parts.push(
+      `# Identity\nAgent: ${packet.agentId ?? "member"}\nRun: ${packet.runId ?? "adhoc"}${packet.slice ? `\nAssigned Slice: ${packet.slice.id}` : ""}`,
+    );
+  }
   if (packet.intent) {
     parts.push(`# Project Intent\n${packet.intent.title}\n${packet.intent.summary}`);
   }
   if (packet.slice) {
-    parts.push(`# Assigned Slice (${packet.slice.id})\n${packet.slice.title}\n${packet.slice.summary}`);
+    const sliceLines = [
+      `# Assigned Slice (${packet.slice.id})`,
+      `Title: ${packet.slice.title}`,
+      `Summary: ${packet.slice.summary}`,
+    ];
+    if (packet.keelContext?.parentTitle) {
+      sliceLines.push(`Parent Milestone/Task: ${packet.keelContext.parentTitle}`);
+    }
+    if (packet.keelContext?.siblingTitles && packet.keelContext.siblingTitles.length > 0) {
+      sliceLines.push(`Sibling Tasks: ${packet.keelContext.siblingTitles.join(", ")}`);
+    }
+    if (Object.keys(packet.slice.payload).length > 0) {
+      sliceLines.push(`Payload: ${JSON.stringify(packet.slice.payload)}`);
+    }
+    parts.push(sliceLines.join("\n"));
+  }
+  if (packet.lastReviewComment) {
+    parts.push(`# Previous Review Feedback (Changes Requested)\n${packet.lastReviewComment}`);
+  }
+  if (packet.sliceArtifacts && packet.sliceArtifacts.length > 0) {
+    const lines = packet.sliceArtifacts.map(
+      (a) => `- [${a.id}] (${a.kind}) ${a.title}: ${a.summary}${a.filePath ? ` (${a.filePath})` : ""}`,
+    );
+    parts.push(`# Existing Artifacts on This Slice\n${lines.join("\n")}`);
   }
   if (packet.relatedDivergences.length > 0) {
     const lines = packet.relatedDivergences.map((d) => `- [${d.id}] ${d.title}: ${d.summary}`);
-    parts.push(`# Active Divergences\n${lines.join("\n")}`);
+    parts.push(`# Related Active Divergences\n${lines.join("\n")}`);
   }
   if (packet.inbox.length > 0) {
     const lines = packet.inbox.map(
@@ -22,6 +50,9 @@ export function formatContextPrompt(packet: ContextPacket): string {
         `- From ${String(m.payload.from ?? m.actor)}: ${String(m.payload.subject ?? "")} — ${String(m.payload.body ?? "")}`,
     );
     parts.push(`# Direct Mail\n${lines.join("\n")}`);
+  }
+  if (packet.writebackInstructions) {
+    parts.push(`# Write-Back Protocol\n${packet.writebackInstructions}`);
   }
   parts.push(`# Task Prompt\n${packet.prompt}`);
   return parts.join("\n\n");
@@ -140,19 +171,23 @@ export class CodexCliAdapter implements AgentAdapter {
       "exec",
       "--json",
       "--skip-git-repo-check",
+      ...(agent.extraArgs ?? []),
       "-C",
       options.cwd,
     ];
     if (options.resumeSessionId) {
       args.push("resume", options.resumeSessionId);
     }
-    args.push("--", prompt);
+    args.push("-");
 
     const run = await runManagedJsonlProcess({
       command: launcher.command,
       args,
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
+      stdinText: prompt,
+      signal: options.signal,
+      envOverrides: options.envOverrides,
       onJsonlEvent: (evt) => {
         const parsed = evt.parsed;
         if (!parsed) {
@@ -168,6 +203,9 @@ export class CodexCliAdapter implements AgentAdapter {
       },
     });
 
+    if (run.cancelled) {
+      throw new Error("Codex CLI cancelled");
+    }
     if (run.timedOut) {
       throw new Error(`Codex CLI timed out after ${options.timeoutMs}ms`);
     }
@@ -197,15 +235,14 @@ export class ClaudeCliAdapter implements AgentAdapter {
     const prompt = formatContextPrompt(packet);
     const launcher = discoverNativeExecutable("claude", options.cwd, agent.command);
 
-    // Crucial: keep prompt immediately after -p, before any variadic options such as --tools.
     const args: string[] = [
       ...launcher.prefixArgs,
       "-p",
-      prompt,
       "--output-format",
       "stream-json",
       "--verbose",
       "--disable-slash-commands",
+      ...(agent.extraArgs ?? []),
     ];
     if (options.resumeSessionId) {
       args.push("--resume", options.resumeSessionId);
@@ -216,6 +253,9 @@ export class ClaudeCliAdapter implements AgentAdapter {
       args,
       cwd: options.cwd,
       timeoutMs: options.timeoutMs,
+      stdinText: prompt,
+      signal: options.signal,
+      envOverrides: options.envOverrides,
       onJsonlEvent: (evt) => {
         const parsed = evt.parsed;
         if (!parsed) {
@@ -243,6 +283,9 @@ export class ClaudeCliAdapter implements AgentAdapter {
       },
     });
 
+    if (run.cancelled) {
+      throw new Error("Claude CLI cancelled");
+    }
     if (run.timedOut) {
       throw new Error(`Claude CLI timed out after ${options.timeoutMs}ms`);
     }

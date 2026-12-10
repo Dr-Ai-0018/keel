@@ -8,6 +8,7 @@ import type {
   SovereignActionType,
   SovereignDecisionInput,
 } from "@keel/shared";
+import { KernelError } from "../infrastructure/errors.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { KernelEventBus } from "./event-bus.ts";
 
@@ -155,7 +156,17 @@ export class SecretaryService {
     const actor = input.actor ?? "human-owner";
     const existing = this.board.getItem(input.divergenceId) as BoardItem<DivergencePayload> | null;
     if (!existing || existing.zone !== "divergences") {
-      throw new Error(`Divergence item not found: ${input.divergenceId}`);
+      throw new KernelError(`Divergence item not found: ${input.divergenceId}`, 400, "ITEM_NOT_FOUND");
+    }
+
+    if (input.chosenOptionId !== undefined) {
+      const matched = existing.payload.options.some((opt) => opt.id === input.chosenOptionId);
+      if (!matched) {
+        throw new KernelError(
+          `Invalid chosenOptionId "${input.chosenOptionId}" for divergence ${existing.id}.`,
+          400,
+        );
+      }
     }
 
     let experimentTask: BoardItem | null = null;
@@ -201,6 +212,23 @@ export class SecretaryService {
     }
 
     this.board.appendEvent(actor, "sovereign.decided", resolution, existing.id);
+
+    const participants = new Set(
+      existing.payload.options
+        .map((opt) => opt.proposedBy)
+        .filter((id): id is string => typeof id === "string" && id.length > 0 && id !== actor),
+    );
+    for (const memberId of participants) {
+      this.board.sendMail({
+        from: this.secretaryId,
+        to: memberId,
+        subject: `分歧已拍板：${existing.title}`,
+        body: `决策动作：${input.action}${input.chosenOptionId ? `（方案 ${input.chosenOptionId}）` : ""}。说明：${input.note}`,
+        refItemId: experimentTask?.id ?? existing.id,
+        hop: 0,
+      });
+    }
+
     return { divergence: updated, experimentTask };
   }
 }

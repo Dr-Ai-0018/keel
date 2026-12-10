@@ -66,7 +66,9 @@ export function openDatabase(dbPath: string): DatabaseSync {
       role TEXT NOT NULL,
       capabilities TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'idle',
-      command TEXT
+      command TEXT,
+      extra_args TEXT,
+      default_timeout_ms INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS runs (
@@ -76,11 +78,52 @@ export function openDatabase(dbPath: string): DatabaseSync {
       session_id TEXT,
       status TEXT NOT NULL,
       output TEXT,
+      summary TEXT,
+      result_block TEXT,
       error TEXT,
+      duration_ms INTEGER,
+      submitted INTEGER NOT NULL DEFAULT 0,
+      skip_review INTEGER NOT NULL DEFAULT 0,
+      prompt TEXT,
       started_at TEXT NOT NULL,
       finished_at TEXT
     );
+
+    CREATE INDEX IF NOT EXISTS idx_runs_slice ON runs(slice_id);
+    CREATE INDEX IF NOT EXISTS idx_runs_agent ON runs(agent_id);
+
+    CREATE TABLE IF NOT EXISTS agent_sessions (
+      agent_id TEXT NOT NULL,
+      item_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      PRIMARY KEY (agent_id, item_id)
+    );
   `);
 
+  ensureColumns(db, "agents", [
+    ["extra_args", "TEXT"],
+    ["default_timeout_ms", "INTEGER"],
+  ]);
+  ensureColumns(db, "runs", [
+    ["summary", "TEXT"],
+    ["result_block", "TEXT"],
+    ["duration_ms", "INTEGER"],
+    ["submitted", "INTEGER NOT NULL DEFAULT 0"],
+    ["skip_review", "INTEGER NOT NULL DEFAULT 0"],
+    ["prompt", "TEXT"],
+  ]);
+
   return db;
+}
+
+function ensureColumns(db: DatabaseSync, table: string, columns: Array<[string, string]>): void {
+  const existing = new Set(
+    (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name),
+  );
+  for (const [name, def] of columns) {
+    if (!existing.has(name)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${def};`);
+    }
+  }
 }

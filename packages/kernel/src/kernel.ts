@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import { loadConfig, type KernelConfig } from "./config/index.ts";
+import { loadAgentsConfig } from "./config/agents.ts";
 import { openDatabase } from "./infrastructure/sqlite.ts";
 import { KernelEventBus } from "./services/event-bus.ts";
 import { BlackboardService } from "./services/blackboard.ts";
@@ -32,9 +33,19 @@ export function createKernel(
   const bus = new KernelEventBus();
   const board = new BlackboardService(db, bus);
   const secretary = new SecretaryService(db, board, bus);
-  const runtime = new RuntimeService(db, board, config.defaultRunTimeoutMs, config.workspaceDir);
+  const runtime = new RuntimeService(
+    db,
+    board,
+    config.defaultRunTimeoutMs,
+    config.workspaceDir,
+    `http://${config.host}:${config.port}`,
+  );
+  const defaultAutoWake =
+    process.env.KEEL_AUTO_WAKE !== undefined
+      ? process.env.KEEL_AUTO_WAKE !== "0" && process.env.KEEL_AUTO_WAKE !== "false"
+      : config.dbPath !== ":memory:";
   const dispatcher = new MailAutoWakeDispatcher(board, bus, runtime, {
-    enabled: options.autoWake ?? false,
+    enabled: options.autoWake ?? defaultAutoWake,
     maxAutoWakeHops: options.maxAutoWakeHops ?? 4,
   });
 
@@ -46,62 +57,12 @@ export function createKernel(
   runtime.registerAdapter(new DshCliAdapter());
   runtime.registerAdapter(new PiCliAdapter());
 
-  runtime.registerAgent({
-    id: "tianqing-secretary",
-    name: "天晴小秘书",
-    adapter: "mock",
-    role: "secretary",
-    capabilities: ["coordination", "briefing", "sovereign-handoff"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "codex-member",
-    name: "Codex",
-    adapter: "codex-cli",
-    role: "member",
-    capabilities: ["coding", "architecture", "cli-execution"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "claude-member",
-    name: "Claude Code",
-    adapter: "claude-cli",
-    role: "member",
-    capabilities: ["coding", "review", "frontend"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "agy-member",
-    name: "Antigravity CLI",
-    adapter: "agy-cli",
-    role: "member",
-    capabilities: ["research", "coding", "multimodal"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "grok-member",
-    name: "Grok",
-    adapter: "grok-cli",
-    role: "member",
-    capabilities: ["reasoning", "coding", "challenge"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "dsh-member",
-    name: "DeepSeek DSH",
-    adapter: "dsh-cli",
-    role: "member",
-    capabilities: ["reasoning", "coding", "analysis"],
-    status: "idle",
-  });
-  runtime.registerAgent({
-    id: "pi-member",
-    name: "Pi",
-    adapter: "pi-cli",
-    role: "member",
-    capabilities: ["lightweight-coding", "scripting"],
-    status: "idle",
-  });
+  const configuredAgents = loadAgentsConfig(config.agentsConfigPath, config.defaultRunTimeoutMs);
+  for (const agent of configuredAgents) {
+    runtime.registerAgent(agent);
+  }
+  board.migrateLegacyDoneTasks();
+  runtime.recoverInterruptedRuns();
 
   return {
     config,

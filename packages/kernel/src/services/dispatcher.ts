@@ -1,4 +1,4 @@
-import type { LedgerEvent, RunResult } from "@keel/shared";
+import type { LedgerEvent } from "@keel/shared";
 import type { BlackboardService } from "./blackboard.ts";
 import type { KernelEventBus } from "./event-bus.ts";
 import type { RuntimeService } from "./runtime.ts";
@@ -14,8 +14,6 @@ export class MailAutoWakeDispatcher {
   private readonly runtime: RuntimeService;
   private enabled: boolean;
   private readonly maxAutoWakeHops: number;
-  private readonly queues = new Map<string, Promise<void>>();
-  private readonly pendingPromises = new Set<Promise<void>>();
   private readonly unsub: () => void;
 
   constructor(
@@ -43,9 +41,7 @@ export class MailAutoWakeDispatcher {
   }
 
   async waitIdle(): Promise<void> {
-    while (this.pendingPromises.size > 0) {
-      await Promise.allSettled([...this.pendingPromises]);
-    }
+    await this.runtime.waitIdle();
   }
 
   private handleMailEvent(event: LedgerEvent): void {
@@ -92,26 +88,13 @@ export class MailAutoWakeDispatcher {
       `You received a direct mail from ${from} (hop=${hop}/${this.maxAutoWakeHops}).`,
       `Subject: ${subject}`,
       `Body: ${body}`,
-      `Respond concisely or update the shared blackboard as needed.`,
+      `Respond concisely or update the shared blackboard as needed. Do not claim someone else's task unless asked.`,
     ].join("\n");
 
-    const prev = this.queues.get(to) ?? Promise.resolve();
-    const next = prev
-      .catch(() => undefined)
-      .then(async (): Promise<RunResult | void> => {
-        await this.runtime.invokeAgent(to, wakePrompt, {
-          sliceId: event.refId ?? undefined,
-        });
-      });
-
-    const tracked = next.then(() => undefined, () => undefined);
-    this.queues.set(to, tracked);
-    this.pendingPromises.add(tracked);
-    tracked.finally(() => {
-      this.pendingPromises.delete(tracked);
-      if (this.queues.get(to) === tracked) {
-        this.queues.delete(to);
-      }
+    this.runtime.enqueueRun(to, wakePrompt, {
+      sliceId: event.refId ?? undefined,
+      hop: hop + 1,
+      requireSubmission: false,
     });
   }
 }

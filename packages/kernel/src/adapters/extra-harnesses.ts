@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +8,97 @@ import { discoverNativeExecutable, discoverNpmJsLauncher } from "../infrastructu
 import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
 import { formatContextPrompt, parseClaudeEvents, type ParsedProtocolOutcome } from "./cli-harness.ts";
+
+const MAX_CLI_ARG_PROMPT_CHARS = 6000;
+
+function preparePromptArg(prompt: string): { promptArg: string; cleanup: () => void } {
+  if (prompt.length <= MAX_CLI_ARG_PROMPT_CHARS) {
+    return { promptArg: prompt, cleanup: () => undefined };
+  }
+  const filePath = path.join(os.tmpdir(), `keel-prompt-${crypto.randomBytes(6).toString("hex")}.md`);
+  fs.writeFileSync(filePath, prompt, "utf8");
+  return {
+    promptArg: `Read and follow the complete task instructions stored in file: ${filePath}`,
+    cleanup: () => {
+      try {
+        fs.unlinkSync(filePath);
+      } catch {
+        // ignore cleanup failure
+      }
+    },
+  };
+}
+
+function extractAgyStreamText(parsed: Record<string, unknown>): string | undefined {
+  const stepObj = parsed.step_update as Record<string, unknown> | undefined;
+  if (stepObj && stepObj.step_type === "agent_response" && typeof stepObj.text_delta === "string") {
+    return stepObj.text_delta;
+  }
+  const resultObj = parsed.result as Record<string, unknown> | undefined;
+  if (resultObj && typeof resultObj.response === "string") {
+    return resultObj.response;
+  }
+  if (typeof parsed.content === "string") return parsed.content;
+  if (typeof parsed.text === "string") return parsed.text;
+  if (typeof parsed.delta === "string") return parsed.delta;
+  return undefined;
+}
+
+function extractClaudeStyleStreamText(parsed: Record<string, unknown>): string | undefined {
+  if (parsed.type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
+    const msg = parsed.message as Record<string, unknown>;
+    if (Array.isArray(msg.content)) {
+      const texts = msg.content
+        .filter(
+          (b): b is { type: string; text: string } =>
+            typeof b === "object" &&
+            b !== null &&
+            (b as Record<string, unknown>).type === "text" &&
+            typeof (b as Record<string, unknown>).text === "string",
+        )
+        .map((b) => b.text);
+      if (texts.length > 0) return texts.join("\n");
+    }
+  }
+  if (parsed.type === "result" && typeof parsed.result === "string") {
+    return parsed.result;
+  }
+  return undefined;
+}
+
+function extractDshStreamText(parsed: Record<string, unknown>): string | undefined {
+  if (typeof parsed.text === "string") return parsed.text;
+  if (typeof parsed.content === "string") return parsed.content;
+  if (typeof parsed.result === "string") return parsed.result;
+  if (typeof parsed.output === "string") return parsed.output;
+  if (typeof parsed.message === "object" && parsed.message !== null) {
+    const msg = parsed.message as Record<string, unknown>;
+    if (typeof msg.content === "string") return msg.content;
+  }
+  return undefined;
+}
+
+function extractPiStreamText(parsed: Record<string, unknown>): string | undefined {
+  if (parsed.type === "message_end" && typeof parsed.message === "object" && parsed.message !== null) {
+    const msg = parsed.message as Record<string, unknown>;
+    if (Array.isArray(msg.content)) {
+      const texts = msg.content
+        .filter(
+          (b): b is { type: string; text: string } =>
+            typeof b === "object" &&
+            b !== null &&
+            (b as Record<string, unknown>).type === "text" &&
+            typeof (b as Record<string, unknown>).text === "string",
+        )
+        .map((b) => b.text);
+      if (texts.length > 0) return texts.join("\n");
+    }
+  }
+  if (parsed.type === "message_update" && typeof parsed.delta === "string") {
+    return parsed.delta;
+  }
+  return undefined;
+}
 
 export function parseAgyEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
   let sessionId: string | undefined;
@@ -182,41 +274,55 @@ export class AgyCliAdapter implements AgentAdapter {
     const explicit = agent.command ?? (fs.existsSync(fallbackAgy) ? fallbackAgy : undefined);
     const launcher = discoverNativeExecutable("agy", options.cwd, explicit);
     const prompt = formatContextPrompt(packet);
+    const { promptArg, cleanup } = preparePromptArg(prompt);
 
     const args: string[] = [
       ...launcher.prefixArgs,
-      `--print=${prompt}`,
+      `--print=${promptArg}`,
       "--output-format",
       "stream-json",
       "--disable-slash-commands",
+      ...(agent.extraArgs ?? []),
     ];
     if (options.resumeSessionId) {
       args.push("--conversation", options.resumeSessionId);
     }
 
-    const run = await runManagedJsonlProcess({
-      command: launcher.command,
-      args,
-      cwd: options.cwd,
-      timeoutMs: options.timeoutMs,
-      envOverrides: options.envOverrides,
-      onJsonlEvent: (evt) => {
-        if (evt.parsed) {
-          options.onStreamEvent?.({ kind: "agy.event", raw: evt.parsed });
-        }
-      },
-    });
-    if (run.timedOut) {
-      throw new Error(`agy CLI timed out after ${options.timeoutMs}ms`);
-    }
+    try {
+      const run = await runManagedJsonlProcess({
+        command: launcher.command,
+        args,
+        cwd: options.cwd,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        envOverrides: options.envOverrides,
+        onJsonlEvent: (evt) => {
+          if (evt.parsed) {
+            options.onStreamEvent?.({
+              kind: "agy.event",
+              text: extractAgyStreamText(evt.parsed),
+              raw: evt.parsed,
+            });
+          }
+        },
+      });
+      if (run.cancelled) {
+        throw new Error("agy CLI cancelled");
+      }
+      if (run.timedOut) {
+        throw new Error(`agy CLI timed out after ${options.timeoutMs}ms`);
+      }
 
-    const outcome = parseAgyEvents(run.events);
-    if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
-      throw new Error(
-        `agy CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing response")}`,
-      );
+      const outcome = parseAgyEvents(run.events);
+      if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
+        throw new Error(
+          `agy CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing response")}`,
+        );
+      }
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+    } finally {
+      cleanup();
     }
-    return { output: outcome.finalMessage, sessionId: outcome.sessionId };
   }
 }
 
@@ -232,49 +338,63 @@ export class GrokCliAdapter implements AgentAdapter {
     const explicit = agent.command ?? (fs.existsSync(fallbackGrok) ? fallbackGrok : undefined);
     const launcher = discoverNativeExecutable("grok", options.cwd, explicit);
     const prompt = formatContextPrompt(packet);
+    const { promptArg, cleanup } = preparePromptArg(prompt);
 
     const args: string[] = [
       ...launcher.prefixArgs,
       "-p",
-      prompt,
+      promptArg,
       "--output-format",
       "stream-json",
+      ...(agent.extraArgs ?? []),
     ];
     if (options.resumeSessionId) {
       args.push("--resume", options.resumeSessionId);
     }
 
-    const run = await runManagedJsonlProcess({
-      command: launcher.command,
-      args,
-      cwd: options.cwd,
-      timeoutMs: options.timeoutMs,
-      envOverrides: { GROK_DISABLE_AUTOUPDATER: "1", ...options.envOverrides },
-      onJsonlEvent: (evt) => {
-        if (evt.parsed) {
-          options.onStreamEvent?.({ kind: "grok.event", raw: evt.parsed });
-        }
-      },
-    });
-    if (run.timedOut) {
-      throw new Error(`Grok CLI timed out after ${options.timeoutMs}ms`);
-    }
+    try {
+      const run = await runManagedJsonlProcess({
+        command: launcher.command,
+        args,
+        cwd: options.cwd,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        envOverrides: { GROK_DISABLE_AUTOUPDATER: "1", ...options.envOverrides },
+        onJsonlEvent: (evt) => {
+          if (evt.parsed) {
+            options.onStreamEvent?.({
+              kind: "grok.event",
+              text: extractClaudeStyleStreamText(evt.parsed),
+              raw: evt.parsed,
+            });
+          }
+        },
+      });
+      if (run.cancelled) {
+        throw new Error("Grok CLI cancelled");
+      }
+      if (run.timedOut) {
+        throw new Error(`Grok CLI timed out after ${options.timeoutMs}ms`);
+      }
 
-    const outcome = parseClaudeEvents(run.events);
-    const fallbackPlain =
-      outcome.finalMessage ??
-      run.events
-        .filter((e) => !e.parsed && e.raw.trim().length > 0)
-        .map((e) => e.raw)
-        .join("\n")
-        .trim();
+      const outcome = parseClaudeEvents(run.events);
+      const fallbackPlain =
+        outcome.finalMessage ??
+        run.events
+          .filter((e) => !e.parsed && e.raw.trim().length > 0)
+          .map((e) => e.raw)
+          .join("\n")
+          .trim();
 
-    if (run.exitCode !== 0 || outcome.reportedError || !fallbackPlain) {
-      throw new Error(
-        `Grok CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "empty output")}`,
-      );
+      if (run.exitCode !== 0 || outcome.reportedError || !fallbackPlain) {
+        throw new Error(
+          `Grok CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "empty output")}`,
+        );
+      }
+      return { output: fallbackPlain, sessionId: outcome.sessionId };
+    } finally {
+      cleanup();
     }
-    return { output: fallbackPlain, sessionId: outcome.sessionId };
   }
 }
 
@@ -296,36 +416,57 @@ export class DshCliAdapter implements AgentAdapter {
     if (prompt.trim() === "-") {
       throw new Error('DSH prompt cannot be literal "-" when stdin is closed.');
     }
+    const { promptArg, cleanup } = preparePromptArg(prompt);
 
-    const args: string[] = [...launcher.prefixArgs, "--profile", "headless", "--json"];
+    const args: string[] = [
+      ...launcher.prefixArgs,
+      "--profile",
+      "headless",
+      "--json",
+      ...(agent.extraArgs ?? []),
+    ];
     if (options.resumeSessionId) {
       args.push("--session-id", options.resumeSessionId);
     }
-    args.push(prompt);
+    args.push(promptArg);
 
-    const run = await runManagedJsonlProcess({
-      command: launcher.command,
-      args,
-      cwd: options.cwd,
-      timeoutMs: options.timeoutMs,
-      envOverrides: options.envOverrides,
-      onJsonlEvent: (evt) => {
-        if (evt.parsed) {
-          options.onStreamEvent?.({ kind: "dsh.event", raw: evt.parsed });
-        }
-      },
-    });
-    if (run.timedOut) {
-      throw new Error(`DSH CLI timed out after ${options.timeoutMs}ms`);
-    }
+    try {
+      const run = await runManagedJsonlProcess({
+        command: launcher.command,
+        args,
+        cwd: options.cwd,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        envOverrides: options.envOverrides,
+        onJsonlEvent: (evt) => {
+          if (evt.parsed) {
+            options.onStreamEvent?.({
+              kind: "dsh.event",
+              text: extractDshStreamText(evt.parsed),
+              raw: evt.parsed,
+            });
+          } else if (evt.raw.trim().length > 0) {
+            options.onStreamEvent?.({ kind: "dsh.text", text: evt.raw });
+          }
+        },
+      });
+      if (run.cancelled) {
+        throw new Error("DSH CLI cancelled");
+      }
+      if (run.timedOut) {
+        throw new Error(`DSH CLI timed out after ${options.timeoutMs}ms`);
+      }
 
-    const outcome = parseDshEvents(run.events);
-    if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
-      throw new Error(
-        `DSH CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing output")}`,
-      );
+      const outcome = parseDshEvents(run.events);
+      if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
+        throw new Error(
+          `DSH CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing output")}`,
+        );
+      }
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+    } finally {
+      cleanup();
     }
-    return { output: outcome.finalMessage, sessionId: outcome.sessionId };
   }
 }
 
@@ -344,46 +485,60 @@ export class PiCliAdapter implements AgentAdapter {
       agent.command ?? process.env.KEEL_PI_CLI_ENTRY,
     );
     const prompt = formatContextPrompt(packet);
+    const { promptArg, cleanup } = preparePromptArg(prompt);
 
     const args: string[] = [
       ...launcher.prefixArgs,
       "--mode",
       "json",
       "--print",
-      prompt,
+      promptArg,
       "--no-extensions",
       "--no-approve",
       "--no-context-files",
       "--no-skills",
       "--no-prompt-templates",
       "--no-themes",
+      ...(agent.extraArgs ?? []),
     ];
     if (options.resumeSessionId) {
       args.push("--session", options.resumeSessionId);
     }
 
-    const run = await runManagedJsonlProcess({
-      command: launcher.command,
-      args,
-      cwd: options.cwd,
-      timeoutMs: options.timeoutMs,
-      envOverrides: options.envOverrides,
-      onJsonlEvent: (evt) => {
-        if (evt.parsed) {
-          options.onStreamEvent?.({ kind: "pi.event", raw: evt.parsed });
-        }
-      },
-    });
-    if (run.timedOut) {
-      throw new Error(`Pi CLI timed out after ${options.timeoutMs}ms`);
-    }
+    try {
+      const run = await runManagedJsonlProcess({
+        command: launcher.command,
+        args,
+        cwd: options.cwd,
+        timeoutMs: options.timeoutMs,
+        signal: options.signal,
+        envOverrides: options.envOverrides,
+        onJsonlEvent: (evt) => {
+          if (evt.parsed) {
+            options.onStreamEvent?.({
+              kind: "pi.event",
+              text: extractPiStreamText(evt.parsed),
+              raw: evt.parsed,
+            });
+          }
+        },
+      });
+      if (run.cancelled) {
+        throw new Error("Pi CLI cancelled");
+      }
+      if (run.timedOut) {
+        throw new Error(`Pi CLI timed out after ${options.timeoutMs}ms`);
+      }
 
-    const outcome = parsePiEvents(run.events);
-    if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
-      throw new Error(
-        `Pi CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing final message")}`,
-      );
+      const outcome = parsePiEvents(run.events);
+      if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
+        throw new Error(
+          `Pi CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing final message")}`,
+        );
+      }
+      return { output: outcome.finalMessage, sessionId: outcome.sessionId };
+    } finally {
+      cleanup();
     }
-    return { output: outcome.finalMessage, sessionId: outcome.sessionId };
   }
 }
