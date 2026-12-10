@@ -1,8 +1,8 @@
 import { motion } from "motion/react";
 import { SKULL, TAIL_W, type LPath, type Tone } from "./layout";
 
-/** The head is drawn at 120 long and scaled to the skull length the layout reserves. */
-const HEAD_SCALE = SKULL / 120;
+/** The head is drawn about 172 long (back of skull −24 to snout 148) and scaled to the skull length the layout reserves. */
+const HEAD_SCALE = SKULL / 172;
 
 /**
  * The bone pen: how the keel's parts are drawn. Layout decides where a bone goes;
@@ -214,74 +214,55 @@ export function Spine({ from, solidTo, to, head, id }: { from: number; solidTo: 
 }
 
 /**
- * The head at "now": a long skull looking ahead at the pearl. Two antlered horns
- * sweep back over the neck, a crest of short spines runs off the back of the skull,
- * the jaw hangs a little open, and the eye is lit — this is where the work is.
- * Local coordinates: the back of the skull sits on the spine at 0, the snout at SKULL.
+ * The head at "now": an angular skull with antlers raised high, a second horn swept
+ * back along the jaw, a heavy brow over a lit eye, and bared teeth — it should
+ * look like it rules the keel. Drawn in its own frame and scaled to SKULL.
  */
 export function DragonHead({ x, transition, id }: { x: number; transition: object; id: string }) {
   if (Number.isNaN(x)) return null;
   const skull = `url(#${id}-skull)`;
-  const horn = `url(#${id}-horn)`;
   return (
     <motion.g initial={false} animate={{ x }} transition={transition}>
-      <g transform={`scale(${HEAD_SCALE})`} strokeLinejoin="round" strokeLinecap="round">
-        {/* far horn, behind the skull */}
-        <path d="M36 -29 C28 -44 14 -56 -8 -66 C-16 -69 -22 -74 -26 -80 C-22 -70 -14 -62 -4 -58 C10 -50 20 -40 26 -26 Z" fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={1} />
-        {/* crest: short spines off the back of the skull, longest in the middle */}
-        <g fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={0.9}>
-          <path d="M8 -18 C-2 -24 -14 -26 -24 -24 C-14 -20 -4 -14 4 -10 Z" />
-          <path d="M4 -8 C-8 -10 -22 -8 -34 -2 C-20 -2 -8 -1 2 0 Z" />
-          <path d="M4 4 C-6 6 -16 12 -24 18 C-12 16 -2 12 8 8 Z" />
+      <g transform={`translate(${SKULL * 0.147} 2) scale(${HEAD_SCALE})`} strokeLinejoin="round">
+        <g fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={1}>
+          <path d="M-20-10 L-52-22 L-40-10 L-62-6 L-38 2 L-56 12 L-22 8Z" />
         </g>
-        {/* near horn: sweeps back over the neck, one tine up */}
-        <path d="M-12 -57 C-16 -68 -14 -78 -6 -87 C-8 -76 -6 -68 -3 -59 Z" fill={horn} stroke={LINE} strokeWidth={1} />
-        <path d="M4 -44 C2 -56 6 -64 14 -71 C10 -61 10 -52 11 -41 Z" fill={horn} stroke={LINE} strokeWidth={1} />
-        <path d="M24 -28 C14 -42 -4 -56 -30 -64 C-42 -67 -50 -70 -56 -77 C-50 -66 -40 -60 -28 -55 C-10 -48 4 -38 12 -24 Z" fill={horn} stroke={LINE} strokeWidth={1.2} />
-        <path d="M17 -33 C5 -46 -12 -55 -38 -63" fill="none" stroke="#ffffff" strokeWidth={1.1} opacity={0.75} />
-        {/* lower jaw, open a little about its hinge */}
-        <g transform="rotate(7 12 9)">
-        <path d="M10 9 C24 22 50 27 78 22 L110 11 C113 9 111 6 107 7 L80 13 C60 16 40 16 24 11 Z" fill={skull} stroke={LINE} strokeWidth={1.4} />
-        <path d="M28 18 C46 23 64 22 92 15" fill="none" stroke="#ffffff" strokeWidth={1.2} opacity={0.8} />
-        <g fill="#ffffff" stroke={LINE} strokeWidth={0.6}>
-          <path d="M66 14 L69 8 L72 13Z" />
-          <path d="M80 12 L83 6 L86 11Z" />
-          <path d="M94 10 L97 4 L99 9Z" />
+        <g fill={`url(#${id}-horn)`} stroke={LINE} strokeWidth={1.1}>
+          <path d="M-5-22 C-35-53-61-79-87-88 C-112-97-129-103-139-122 C-112-111-89-117-70-105 C-49-93-32-60 8-39Z" />
+          <path d="M-66-93 C-70-112-71-124-62-143 C-62-126-53-113-43-107Z" />
+          <path d="M-103-108 C-116-120-123-134-119-151 C-111-134-103-130-92-122Z" />
+          <path d="M-15 25 C-44 52-67 54-89 49 C-110 45-124 47-138 57 C-133 36-117 29-92 33 C-69 38-47 26-19 10Z" />
+          <path d="M-91 38 C-105 22-109 8-101-8 C-101 13-86 20-76 27Z" />
         </g>
-        </g>
-        {/* skull and upper jaw */}
+        <path d="M-11-31 C-35-43-45-43-65-38 Q-42-29-28-12Z" fill="var(--color-bone-deep)" stroke={LINE} />
+        <path d="M-15 21 Q-45 18-62 33 Q-33 34-21 42Z" fill="var(--color-bone-shade)" stroke={LINE} />
         <path
-          d="M2 -6 C4 -22 18 -32 38 -32 C52 -32 60 -27 70 -22 L96 -16 C108 -14 116 -10 120 -4 C122 0 119 4 114 4 L84 6 C70 7 56 8 44 10 C30 12 16 12 8 8 C2 4 0 0 2 -6 Z"
+          d="M-24-19 C-22-38 2-46 26-41 L44-29 L64-27 L84-18 L106-17 L128-13 L143 0 L148 15 L144 30 L130 35 L104 29 L83 22 L65 28 L40 32 L24 42 L2 34 L-18 19Z"
           fill={skull}
           stroke={LINE}
-          strokeWidth={1.6}
+          strokeWidth={1.8}
         />
-        {/* upper teeth and one long fang */}
+        <path d="M-22-15 L1-28 L24-29 L45-17 L61-13 L81-15 L110-11 L130-4 L136 6 L111 8 L88 7 L58 4 L37-3 L20-11 L-1-7Z" fill="#ffffff" opacity={0.85} />
+        {/* the eye socket, lit: this is where the work is */}
+        <path d="M-13 3 L9-14 L28-14 L42-3 L36 15 L13 21 L-1 15Z" fill="var(--color-bone-line)" stroke="var(--color-bone-shade)" strokeWidth={1.4} />
+        <circle cx={16} cy={2} r={10} fill="var(--color-intent)" opacity={0.35} filter={`url(#${id}-glow)`} />
+        <circle cx={16} cy={2} r={4.2} fill="var(--color-intent)" />
+        <circle cx={14.4} cy={0.4} r={1.3} fill="#ffffff" />
+        <path d="M-8-17 L3-31 L24-33 L44-21 L50-10 L28-18 L8-13Z" fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={0.9} />
+        <path d="M42 3 L58 4 L65 15 L53 25 L40 21Z" fill="var(--color-bone-deep)" />
+        <path d="M120-3 L131 0 L135 9 L124 11 L117 6Z" fill="var(--color-bone-line)" />
+        <path d="M-8 23 C6 44 24 61 48 62 L83 56 L117 48 L139 35 L128 38 L97 39 L66 41 L43 47 L25 32Z" fill={skull} stroke={LINE} strokeWidth={1.5} />
+        <path d="M32 49 L61 49 L90 44 L119 41" fill="none" stroke="#ffffff" strokeWidth={2} />
         <g fill="#ffffff" stroke={LINE} strokeWidth={0.6}>
-          <path d="M60 7.6 L63 13 L66 7.2Z" />
-          <path d="M74 6.6 L77 12 L80 6.3Z" />
-          <path d="M100 5 L102 16 L106 4.6Z" />
-          <path d="M88 5.8 L90.5 10.5 L93 5.5Z" />
+          <path d="M73 23 L82 24 Q83 35 75 41 L78 30Z" />
+          <path d="M98 29 L105 30 L101 40Z" />
+          <path d="M119 34 L126 35 L122 41Z" />
+          <path d="M49 46 L55 34 L60 44Z" />
         </g>
-        {/* light along the top of the snout, shade along the cheek */}
-        <path d="M40 -29 C56 -28 70 -20 98 -13 C108 -11 114 -8 117 -4" fill="none" stroke="#ffffff" strokeWidth={1.6} opacity={0.9} />
-        <path d="M14 6 C26 9 40 8 54 5 C46 1 34 0 22 1 Z" fill="var(--color-bone-deep)" opacity={0.4} />
-        {/* a suture across the crown and a ridge along the cheek */}
-        <path d="M24 -30 C28 -24 26 -18 30 -12" fill="none" stroke="var(--color-bone-deep)" strokeWidth={0.8} opacity={0.7} />
-        <path d="M60 -2 C72 -6 86 -6 100 -8" fill="none" stroke="var(--color-bone-deep)" strokeWidth={0.9} opacity={0.6} />
-        {/* temple hollow and nasal opening */}
-        <path d="M14 -12 C18 -20 26 -22 30 -16 C28 -10 20 -6 14 -12 Z" fill="var(--color-bone-deep)" opacity={0.55} />
-        <path d="M106 -9 C110 -12 115 -10 115 -6 C112 -4 108 -5 106 -9 Z" fill="var(--color-bone-line)" />
-        {/* the eye socket under a heavy brow, lit */}
-        <path d="M34 -14 C36 -22 48 -24 56 -18 C58 -12 52 -6 44 -6 C38 -6 33 -9 34 -14 Z" fill="var(--color-bone-line)" stroke="var(--color-bone-deep)" strokeWidth={0.8} />
-        <circle className="keel-eye" cx={46} cy={-14} r={7} fill="var(--color-intent)" opacity={0.45} filter={`url(#${id}-glow)`} />
-        <circle cx={46} cy={-14} r={3.2} fill="var(--color-intent)" />
-        <circle cx={44.8} cy={-15.2} r={1} fill="#ffffff" />
-        <path d="M28 -22 C36 -32 52 -32 62 -22 C54 -26 40 -26 30 -18 Z" fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={1} />
-        {/* whiskers: one sweeps up and back, one trails down under the jaw */}
-        <g fill="none" stroke="var(--color-ink-3)" strokeWidth={1.2}>
-          <path d="M108 -12 C117 -25 107 -36 90 -37 C76 -38 70 -32 60 -37" />
-          <path d="M114 2 C104 28 78 30 62 40 C50 48 46 58 52 66" opacity={0.8} />
+        <path d="M-21 10 L-31 0 L-35-14 L-27-27" fill="none" stroke="#ffffff" strokeWidth={2} />
+        <g fill="none" stroke="var(--color-ink-3)" strokeLinecap="round">
+          <path d="M114-1 C145-28 134-61 157-80 C174-94 193-89 200-77" strokeWidth={1.6} />
+          <path d="M17 43 C13 65 30 84 55 87 C78 90 91 76 92 65" strokeWidth={1.2} opacity={0.75} />
         </g>
       </g>
     </motion.g>

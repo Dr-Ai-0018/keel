@@ -531,8 +531,8 @@ export function layoutKeel(spine: KeelNode, opts: LayoutOptions): KeelLayout {
   const placeHead = (x0: number, whiskers: KeelNode[]): number => {
     const hx = x0 + 10;
     out.head = hx;
-    grow(hx - 0.55 * SKULL, -0.78 * SKULL);
-    grow(hx + SKULL + 16, 0.64 * SKULL);
+    grow(hx - 0.72 * SKULL, -0.9 * SKULL);
+    grow(hx + SKULL + 16, 0.6 * SKULL);
     const end = placeBranches(whiskers, hx + SKULL + 10, false, [hx + SKULL - 8, 8]);
     return Math.max(hx + SKULL + 28, end);
   };
