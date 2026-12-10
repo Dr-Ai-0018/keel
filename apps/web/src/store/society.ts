@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
-import type { AgentDescriptor, BoardItem, LedgerEvent, SecretaryBriefing } from "@keel/shared";
+import type { AgentDescriptor, AutonomyConfig, BoardItem, BudgetSnapshot, LedgerEvent, SecretaryBriefing, WorktreeConfig } from "@keel/shared";
 import { ApiError, api } from "../lib/api";
+import { EMPTY_AUTONOMY, foldAutonomy, type AutonomyLedger } from "../lib/autonomy";
 import { LEDGER_KINDS } from "../lib/labels";
 import { LOOP_EVENT_KINDS } from "../lib/loop-types";
 import { openStream, type StreamLike } from "../lib/transport";
@@ -32,15 +33,27 @@ export interface SocietyState {
   /** Every run the ledger has mentioned, by runId (core loop). */
   runs: Record<string, LedgerRun>;
   loopSupport: LoopSupport;
+  /** M6a: self-claims, peer reviews, offers, worktrees, folded from the whole ledger (not the window). */
+  autonomyLedger: AutonomyLedger;
+  /** M6a project switches; null until read (or when the kernel predates M6a). */
+  autonomy: AutonomyConfig | null;
+  worktreeConfig: WorktreeConfig | null;
+  budget: BudgetSnapshot | null;
+  /** Does the kernel speak the M6a routes? */
+  autonomySupport: LoopSupport;
 }
 
 const EVENT_WINDOW = 400;
 /** Run lifecycle events move cards (claim, reviewing, back to claimed) and member queues. */
 const RUN_KINDS = new Set<string>(["run.queued", "run.started", "run.finished", "run.cancelled"]);
+/** What moves the budget (or says it ran out). */
+const BUDGET_KINDS = new Set<string>(["run.queued", "run.finished", "run.cancelled", "budget.exhausted"]);
 const BOARD_KINDS = new Set<string>([
   ...RUN_KINDS,
   "item.submitted",
   "item.reviewed",
+  "worktree.conflict",
+  "worktree.merged",
   "task.blocked",
   "intent.set",
   "item.created",
@@ -95,8 +108,15 @@ export class SocietyStore {
     running: {},
     runs: {},
     loopSupport: "unknown",
+    autonomyLedger: EMPTY_AUTONOMY,
+    autonomy: null,
+    worktreeConfig: null,
+    budget: null,
+    autonomySupport: "unknown",
   };
   private listeners = new Set<Listener>();
+  private budgetTimer: ReturnType<typeof setTimeout> | null = null;
+  private budgetPoll: ReturnType<typeof setInterval> | null = null;
   private fxListeners = new Set<FxListener>();
   private source: StreamLike | null = null;
   private agentsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,9 +156,11 @@ export class SocietyStore {
     this.stopped = true;
     this.source?.close();
     this.source = null;
-    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.agentsTimer]) {
+    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.agentsTimer, this.budgetTimer]) {
       if (timer) clearTimeout(timer);
     }
+    if (this.budgetPoll) clearInterval(this.budgetPoll);
+    this.budgetPoll = null;
   }
 
   private connect(): void {
@@ -208,10 +230,12 @@ export class SocietyStore {
         lastSeq,
         running: deriveRunning(history),
         runs: foldRuns(history),
+        autonomyLedger: foldAutonomy(history),
       });
       if (structure && [...structure.keys()].some((itemId) => !board.has(itemId))) this.scheduleBoard();
       this.flushPending();
       void this.probeLoop();
+      void this.refreshAutonomy();
     } catch (err) {
       this.set({ error: err instanceof Error ? err.message : String(err), connection: "offline" });
       this.retryTimer = setTimeout(() => void this.bootstrap(), 3000);
@@ -257,7 +281,7 @@ export class SocietyStore {
           this.catchingUp = false;
           this.bootstrapped = false;
           this.pending = [];
-          this.set({ lastSeq: 0, events: [], running: {}, runs: {} });
+          this.set({ lastSeq: 0, events: [], running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
           await this.bootstrap();
           return;
         }
@@ -273,6 +297,7 @@ export class SocietyStore {
         ]);
         const structure = nodes ? new Map(nodes.map((node) => [node.itemId, node])) : this.state.items.keelNodes;
         this.set({ agents, items: boardSnapshot(items, structure), briefings });
+        void this.refreshAutonomy();
       }
       this.set({ connection: "live", error: null });
     } catch (err) {
@@ -295,10 +320,12 @@ export class SocietyStore {
       lastSeq: fresh.at(-1)!.seq,
       running: deriveRunning(fresh, this.state.running),
       runs: foldRuns(fresh, this.state.runs),
+      autonomyLedger: foldAutonomy(fresh, this.state.autonomyLedger),
       connection: "live",
     });
     if (fresh.some((event) => BOARD_KINDS.has(event.kind))) this.scheduleBoard();
     if (fresh.some((event) => RUN_KINDS.has(event.kind))) this.scheduleAgents();
+    if (fresh.some((event) => BUDGET_KINDS.has(event.kind))) this.scheduleBudget();
     if (fresh.some((event) => BRIEFING_KINDS.has(event.kind))) this.scheduleBriefings();
     if (live) {
       for (const event of fresh) for (const listener of this.fxListeners) listener(event);
@@ -353,6 +380,52 @@ export class SocietyStore {
     }
   }
 
+  /** Read the M6a switches and the budget; a 404 greys out the autonomy controls. */
+  async refreshAutonomy(): Promise<void> {
+    try {
+      const [config, budget] = await Promise.all([api.autonomyConfig(), api.budget()]);
+      this.set({ autonomy: config.autonomy, worktreeConfig: config.worktree ?? null, budget, autonomySupport: "yes" });
+      this.ensureBudgetPoll();
+    } catch (err) {
+      if (err instanceof ApiError && err.unsupported) this.set({ autonomySupport: "no" });
+    }
+  }
+
+  setAutonomy(config: { autonomy: AutonomyConfig; worktree?: WorktreeConfig }): void {
+    this.set({ autonomy: config.autonomy, worktreeConfig: config.worktree ?? this.state.worktreeConfig });
+  }
+
+  setBudget(budget: BudgetSnapshot): void {
+    this.set({ budget });
+    this.ensureBudgetPoll();
+  }
+
+  markAutonomyUnsupported(): void {
+    if (this.state.autonomySupport !== "no") this.set({ autonomySupport: "no" });
+  }
+
+  private scheduleBudget(): void {
+    if (this.budgetTimer || this.state.autonomySupport === "no") return;
+    this.budgetTimer = setTimeout(async () => {
+      this.budgetTimer = null;
+      try {
+        this.set({ budget: await api.budget() });
+      } catch {
+        /* keep the last snapshot */
+      }
+    }, 200);
+  }
+
+  /** Wall time keeps running with nothing in the ledger; re-read every half minute while a time limit is set. */
+  private ensureBudgetPoll(): void {
+    const wants = typeof this.state.budget?.limits.maxWallMs === "number";
+    if (wants && !this.budgetPoll) this.budgetPoll = setInterval(() => this.scheduleBudget(), 30_000);
+    if (!wants && this.budgetPoll) {
+      clearInterval(this.budgetPoll);
+      this.budgetPoll = null;
+    }
+  }
+
   /** An action came back 404: the kernel predates the loop, so stop offering it. */
   markLoopUnsupported(): void {
     if (this.state.loopSupport !== "no") this.set({ loopSupport: "no" });
@@ -363,6 +436,7 @@ export class SocietyStore {
     this.scheduleBoard();
     this.scheduleBriefings();
     this.scheduleAgents();
+    this.scheduleBudget();
   }
 }
 

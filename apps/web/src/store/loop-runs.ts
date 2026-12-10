@@ -1,4 +1,4 @@
-import type { LedgerEvent } from "@keel/shared";
+import type { LedgerEvent, RunPurpose } from "@keel/shared";
 import type { RunState } from "../lib/loop-types";
 
 /** What the ledger says about one run, folded from run.* events. */
@@ -6,6 +6,8 @@ export interface LedgerRun {
   runId: string;
   agentId: string;
   itemId: string | null;
+  /** M6a: `run.queued` / `run.started` carry it; older kernels only ran tasks. */
+  purpose: RunPurpose;
   state: RunState;
   /** When it was queued or started (the first event seen). */
   at: string;
@@ -14,6 +16,12 @@ export interface LedgerRun {
 }
 
 const FINAL_STATES = new Set<RunState>(["finished", "failed", "cancelled", "unsubmitted"]);
+const PURPOSES = new Set<string>(["task", "review", "swarm_offer", "recommend"]);
+
+function purposeOf(event: LedgerEvent): RunPurpose | null {
+  const p = event.payload.purpose;
+  return typeof p === "string" && PURPOSES.has(p) ? (p as RunPurpose) : null;
+}
 
 function itemOf(event: LedgerEvent): string | null {
   const p = event.payload;
@@ -38,12 +46,13 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
     const runId = event.payload.runId;
     if (typeof runId !== "string" || !runId) continue;
     const prev = runs[runId];
+    const purpose = purposeOf(event) ?? prev?.purpose ?? "task";
     switch (event.kind as string) {
       case "run.queued":
-        put({ runId, agentId: event.actor, itemId: itemOf(event), state: "queued", at: event.at });
+        put({ runId, agentId: event.actor, itemId: itemOf(event), purpose, state: "queued", at: event.at });
         break;
       case "run.started":
-        put({ ...(prev ?? { at: event.at }), runId, agentId: event.actor, itemId: itemOf(event) ?? prev?.itemId ?? null, state: "running" });
+        put({ ...(prev ?? { at: event.at }), runId, agentId: event.actor, itemId: itemOf(event) ?? prev?.itemId ?? null, purpose, state: "running" });
         break;
       case "run.cancelled":
         if (prev) put({ ...prev, state: "cancelled", endedAt: event.at });
@@ -63,6 +72,7 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
         put({
           ...(prev ?? { at: event.at, agentId: event.actor, itemId: itemOf(event) }),
           runId,
+          purpose,
           state,
           endedAt: event.at,
           error: typeof p.error === "string" ? p.error : undefined,
@@ -78,7 +88,8 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
 export function latestRunByItem(runs: Record<string, LedgerRun>): Map<string, LedgerRun> {
   const out = new Map<string, LedgerRun>();
   for (const run of Object.values(runs)) {
-    if (!run.itemId) continue;
+    // Task and peer-review runs sit on the card; offers and recommendations do not.
+    if (!run.itemId || (run.purpose !== "task" && run.purpose !== "review")) continue;
     const prev = out.get(run.itemId);
     if (!prev || prev.at <= run.at) out.set(run.itemId, run);
   }

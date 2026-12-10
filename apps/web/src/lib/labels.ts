@@ -1,4 +1,5 @@
-import type { AgentDescriptor, BoardItem, LedgerEvent, LedgerEventKind, OwnerState } from "@keel/shared";
+import type { AgentDescriptor, BoardItem, BudgetSnapshot, LedgerEvent, LedgerEventKind, OwnerState } from "@keel/shared";
+import { exhaustedText, readItemAutonomy } from "./autonomy";
 
 export const HUMAN_ID = "human-owner";
 export const SECRETARY_ID = "tianqing-secretary";
@@ -34,6 +35,7 @@ const INITIALS: Record<string, string> = {
   "grok-member": "Gr",
   "dsh-member": "DS",
   "pi-member": "Pi",
+  "pi-secretary": "脑",
   [SECRETARY_ID]: "秘",
 };
 
@@ -44,6 +46,7 @@ const SHORT_NAMES: Record<string, string> = {
   "grok-member": "Grok",
   "dsh-member": "DeepSeek",
   "pi-member": "Pi",
+  "pi-secretary": "Pi 秘书大脑",
   [SECRETARY_ID]: "天晴小秘书",
   [HUMAN_ID]: "你",
   "keel-dispatcher": "调度器",
@@ -129,12 +132,48 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     }
     case "artifact.added":
       return `${who}交了产物「${String(p.title ?? "")}」`;
-    case "item.submitted":
-      return p.skipReview ? `${who}提交了「${title}」，免复核直接完成` : `${who}提交了「${title}」，等你复核`;
-    case "item.reviewed":
+    case "item.submitted": {
+      if (p.skipReview) return `${who}提交了「${title}」，免复核直接完成`;
+      const peer = event.refId ? readItemAutonomy(items.get(event.refId) ?? { payload: {} }).review === "peer" : false;
+      return peer ? `${who}提交了「${title}」，等成员互审` : `${who}提交了「${title}」，等你复核`;
+    }
+    case "item.reviewed": {
       // `auto`: nobody reviewed it. Skip-review approves on submit; the one-off migration marks old done cards.
       if (p.auto === true) return p.migrated === true ? `「${title}」按旧流程记为完成` : `「${title}」免复核，自动记为完成`;
-      return p.verdict === "approve" ? `${who}复核通过「${title}」` : `${who}打回了「${title}」${p.comment ? `：${String(p.comment)}` : ""}`;
+      const nth = typeof p.rejectionCount === "number" && p.verdict === "changes" ? `（第 ${p.rejectionCount} 次打回）` : "";
+      return p.verdict === "approve" ? `${who}复核通过「${title}」` : `${who}打回了「${title}」${nth}${p.comment ? `：${String(p.comment)}` : ""}`;
+    }
+    /* ───── M6a autonomy / M6b worktree ───── */
+    case "secretary.recommended": {
+      const top = Array.isArray(p.candidates) ? (p.candidates[0] as { agentId?: string } | undefined) : undefined;
+      const how = p.source === "llm" ? "秘书大脑" : "规则打分";
+      return top?.agentId ? `秘书推荐「${title}」交给${actorName(top.agentId, agents)}（${how}）` : `秘书没找到适合「${title}」的成员`;
+    }
+    case "review.requested":
+      return `秘书请${actorName(String(p.reviewerId ?? ""), agents)}复核${p.authorId ? `${actorName(String(p.authorId), agents)}交的` : ""}「${title}」`;
+    case "swarm.offered": {
+      const n = Array.isArray(p.itemIds) ? p.itemIds.length : 0;
+      return `秘书邀请${actorName(String(p.agentId ?? ""), agents)}领卡：黑板上有 ${n} 张可自领的卡`;
+    }
+    case "claim.contested":
+      return `${who}想领「${title}」，但${p.currentOwner ? actorName(String(p.currentOwner), agents) : "别人"}已经先领了`;
+    case "budget.exhausted": {
+      const reason = exhaustedText({ exhaustedReason: typeof p.reason === "string" ? p.reason : null, limits: (p.limits ?? {}) as BudgetSnapshot["limits"], used: (p.used ?? {}) as BudgetSnapshot["used"] });
+      return `预算用完了（${reason}），内核不再派新活`;
+    }
+    case "worktree.created":
+      return `为「${title}」开了工作副本，分支 ${String(p.branch ?? "")}`;
+    case "worktree.merged": {
+      const files = Array.isArray(p.filesChanged) ? p.filesChanged.length : 0;
+      const sha = typeof p.commitSha === "string" && p.commitSha ? `，${p.commitSha.slice(0, 7)}` : "";
+      return `「${title}」的分支 ${String(p.branch ?? "")} 已合回 ${String(p.targetBranch ?? "主分支")}（${files} 个文件${sha}）`;
+    }
+    case "worktree.conflict": {
+      const files = Array.isArray(p.conflictFiles) ? (p.conflictFiles as string[]).join("、") : "";
+      return `「${title}」的分支合回 ${String(p.targetBranch ?? "主分支")} 时冲突${files ? `：${files}` : ""}`;
+    }
+    case "worktree.removed":
+      return `清理了「${title}」的工作副本${p.reason === "merged" ? "（已合回）" : p.reason === "abandoned" ? "（已放弃）" : ""}`;
   }
   switch (event.kind) {
     case "intent.set":
@@ -150,6 +189,7 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "item.superseded":
       return `「${title}」被新版本替代`;
     case "owner.claimed":
+      if (p.self === true) return `${who}自己领了「${title}」${typeof p.reason === "string" && p.reason ? `：${p.reason}` : ""}`;
       return `${who}认领了「${title}」`;
     case "owner.released":
       // Since the core loop, approval (or skip-review) releases the claim on the member's behalf.
@@ -158,6 +198,7 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       }
       return `${who}放下了「${title}」`;
     case "divergence.opened":
+      if (String(p.topic ?? "").startsWith("复核升级：")) return `${who}把复核升级成分歧「${String(p.topic)}」，等你拍板`;
       return `${who}发起分歧「${String(p.topic ?? title)}」`;
     case "divergence.resolved":
       return `分歧「${title}」已了结`;
@@ -174,6 +215,8 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "sovereign.decided":
       return `${who}行使主权：${SOVEREIGN_LABEL[String(p.action) as keyof typeof SOVEREIGN_LABEL] ?? String(p.action)}`;
     case "run.started":
+      if (p.purpose === "review") return `${who}开始复核${title ? `「${title}」` : ""}`;
+      if (p.purpose === "swarm_offer") return `${who}在看黑板上可自领的卡`;
       return `${who}开始运行${title ? `，处理「${title}」` : ""}`;
     case "run.output": {
       const text = typeof p.text === "string" ? p.text.replace(/\s+/g, " ").trim() : "";
@@ -184,6 +227,10 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       // Follows run.cancelled: this one says the member's process has actually stopped.
       if (p.state === "cancelled") return `${who}的进程已停下（取消生效）`;
       if (p.ok === false) return `${who}运行失败：${String(p.error ?? "")}`;
+      // M6a: review and offer runs are not asked to submit, so "finished without a submit" is just finished.
+      if (p.purpose === "review") return `${who}复核完毕${title ? `「${title}」` : ""}`;
+      if (p.purpose === "swarm_offer") return `${who}看完了领卡邀请`;
+      if (p.purpose === "recommend") return `秘书大脑给出了推荐`;
       if (p.state === "finished" && p.submitted === false) return `${who}运行结束，卡片受阻待处理`;
       return p.submitted === false ? `${who}运行结束但没有提交${title ? `「${title}」` : ""}` : `${who}完成一次运行`;
     default:

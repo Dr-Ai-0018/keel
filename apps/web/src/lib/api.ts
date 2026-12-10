@@ -1,11 +1,16 @@
 import type {
   AgentDescriptor,
+  AutonomyConfig,
   BoardItem,
+  BudgetLimits,
+  BudgetSnapshot,
   LedgerEvent,
   KeelNodeMeta,
+  RecommendResult,
   RunResult,
   SecretaryBriefing,
   SovereignDecisionInput,
+  WorktreeConfig,
 } from "@keel/shared";
 import type {
   AssignInput,
@@ -61,11 +66,14 @@ const CODE_TEXT: Record<string, string> = {
   KEEL_PARENT_NOT_FOUND: "父卡找不到了，刷新后再选",
   KEEL_PARENT_CYCLE: "这会让卡片的父子关系成环，请换一张父卡",
   KEEL_MERGE_TARGET_NOT_FOUND: "汇回目标找不到了，刷新后再选",
+  // M6a / M6b
+  BUDGET_EXHAUSTED: "预算已经用完，内核不再派新活。到顶栏「自治与预算」里调高上限或重新计数后再派",
+  WORKTREE_CONFLICT: "工作副本合回主分支时冲突了，卡片已标为受阻；冲突文件和对应的分歧在抽屉的「工作副本」里",
 };
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
-export function errorText(err: unknown, fallback: string): string {
-  if (err instanceof ApiError && err.unsupported) return `${UNSUPPORTED_HINT}：这个操作要等内核闭环（P1）上线`;
+export function errorText(err: unknown, fallback: string, unsupported = "这个操作要等内核闭环（P1）上线"): string {
+  if (err instanceof ApiError && err.unsupported) return `${UNSUPPORTED_HINT}：${unsupported}`;
   if (err instanceof ApiError && err.code && CODE_TEXT[err.code]) return CODE_TEXT[err.code]!;
   return err instanceof Error ? err.message : fallback;
 }
@@ -151,7 +159,10 @@ export const api = {
         title: input.title,
         summary: input.summary,
         author: "human-owner",
-        payload: input.keel && Object.keys(input.keel).length > 0 ? { keel: input.keel } : {},
+        payload: {
+          ...(input.keel && Object.keys(input.keel).length > 0 ? { keel: input.keel } : {}),
+          ...(input.autonomy && Object.keys(input.autonomy).length > 0 ? { autonomy: input.autonomy } : {}),
+        },
       },
     }).then((r) => r.item),
   patchItem: (itemId: string, input: PatchItemInput) =>
@@ -167,4 +178,19 @@ export const api = {
     request<ReviewResult>(`/api/items/${id(itemId)}/review`, { method: "POST", json: { verdict, comment } }),
   approveSubtask: (itemId: string) =>
     request<{ item: BoardItem }>(`/api/items/${id(itemId)}/approve-subtask`, { method: "POST", json: {} }).then((r) => r.item),
+
+  /* ───── M6a autonomy / M6b worktree (docs/plans/keel-m6-autonomy-exp.md §8) ───── */
+
+  autonomyConfig: () => request<{ autonomy: AutonomyConfig; worktree?: WorktreeConfig }>("/api/config/autonomy"),
+  patchAutonomyConfig: (patch: { autonomy?: Partial<AutonomyConfig>; worktree?: Partial<WorktreeConfig> }) =>
+    request<{ autonomy: AutonomyConfig; worktree?: WorktreeConfig }>("/api/config/autonomy", { method: "PATCH", json: patch }),
+  budget: () => request<BudgetSnapshot>("/api/budget"),
+  patchBudget: (patch: Partial<BudgetLimits> & { reset?: boolean }) => request<BudgetSnapshot>("/api/budget", { method: "PATCH", json: patch }),
+  /** `mode: "rule"` skips the secretary brain (which may take tens of seconds). */
+  recommend: (itemId: string, mode?: "rule") => request<RecommendResult>(`/api/items/${id(itemId)}/recommend${query({ mode })}`),
+  /** As the human: hand the card to a member without starting a run (`self: false`). */
+  claim: (itemId: string, agentId: string, opts: { reason?: string; self?: boolean } = {}) =>
+    request<{ item: BoardItem; runId?: string }>(`/api/items/${id(itemId)}/claim`, { method: "POST", json: { agentId, ...opts } }),
+  release: (itemId: string) =>
+    request<{ item: BoardItem }>(`/api/items/${id(itemId)}/release`, { method: "POST", json: { actor: "human-owner", nextState: "idle" } }).then((r) => r.item),
 };

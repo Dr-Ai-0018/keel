@@ -1,22 +1,24 @@
 /**
  * Core-loop wire types (docs/plans/keel-core-loop.md §12, "定稿对齐").
  *
- * They live in the web app on purpose: the kernel half (P1) is being built in parallel and
- * will move its own versions into `@keel/shared`. When that lands these should be replaced
- * by the shared ones; until then nothing here is imported by the kernel.
+ * The kernel's own versions now live in `@keel/shared`. Where the two are identical the shared one is
+ * used; the web keeps its own `RunSummary` / `RunDetail` / `RunProgressEntry` because they stay lenient
+ * about fields an older kernel does not send (`purpose`, `sessionId`, `seq`, `submitted`).
  */
-import type { BoardItem, KeelPayload, LedgerEvent, RunUsage } from "@keel/shared";
+import type { ArtifactKind, BoardItem, ItemAutonomy, KeelPayload, LedgerEvent, ReviewVerdict, RunPurpose, RunResultBlock, RunState, RunUsage } from "@keel/shared";
 
-export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
+export type { ArtifactKind, ReviewVerdict, RunPurpose, RunState };
 
 /** A run that is still going (or waiting to). */
 export const LIVE_RUN_STATES: readonly RunState[] = ["queued", "running"];
 
-/** Field names follow the kernel draft (P1, in progress); optional ones may be missing on older builds. */
+/** Shared `RunSummary`, minus the guarantees an older kernel cannot give. */
 export interface RunSummary {
   runId: string;
   agentId: string;
   itemId: string | null;
+  /** M6a: what the run was for. Missing on kernels before M6a, which only ran tasks. */
+  purpose?: RunPurpose;
   state: RunState;
   startedAt: string | null;
   finishedAt?: string | null;
@@ -29,18 +31,8 @@ export interface RunSummary {
   usage?: RunUsage | null;
 }
 
-export type ArtifactKind = "diff" | "doc" | "test" | "note";
-
 /** The ```keel-result {...}``` block the kernel parses off the end of the output (§4.3). */
-export interface ResultBlock {
-  submit?: string;
-  progress?: string;
-  artifacts?: Array<{ title: string; kind?: ArtifactKind; body?: string; path?: string }>;
-  block?: string;
-  subtasks?: Array<{ title: string; body?: string }>;
-  mail?: Array<{ to: string; subject: string; body: string }>;
-  [key: string]: unknown;
-}
+export type ResultBlock = RunResultBlock;
 
 export interface RunProgressEntry {
   seq?: number;
@@ -72,8 +64,6 @@ export interface AssignResult {
   item: BoardItem;
 }
 
-export type ReviewVerdict = "approve" | "changes";
-
 export interface ReviewResult {
   item: BoardItem;
   event: LedgerEvent;
@@ -87,16 +77,36 @@ export interface CreateItemInput {
   zone?: string;
   kind?: string;
   keel?: KeelPayload;
+  /** M6a: goes into `payload.autonomy`. */
+  autonomy?: ItemAutonomy;
 }
 
 export interface PatchItemInput {
   title?: string;
   summary?: string;
   keel?: KeelPayload;
+  /** Shallow-merged into the card's payload by the kernel. */
+  payload?: Record<string, unknown>;
 }
 
-/** Ledger kinds added by the core loop; they are not in `@keel/shared` yet. */
-export const LOOP_EVENT_KINDS = ["run.queued", "run.progress", "run.cancelled", "artifact.added", "item.submitted", "item.reviewed"] as const;
+/** Ledger kinds added by the core loop and M6a; the stream sends each under its own name. */
+export const LOOP_EVENT_KINDS = [
+  "run.queued",
+  "run.progress",
+  "run.cancelled",
+  "artifact.added",
+  "item.submitted",
+  "item.reviewed",
+  "secretary.recommended",
+  "review.requested",
+  "swarm.offered",
+  "claim.contested",
+  "budget.exhausted",
+  "worktree.created",
+  "worktree.merged",
+  "worktree.conflict",
+  "worktree.removed",
+] as const satisfies readonly LedgerEvent["kind"][];
 export type LoopEventKind = (typeof LOOP_EVENT_KINDS)[number];
 
 export const DEFAULT_TIMEOUT_MS = 3 * 60 * 60 * 1000;

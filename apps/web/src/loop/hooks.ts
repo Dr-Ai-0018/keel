@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { awaitingReview, needsApproval } from "../lib/loop-types";
 import { useSociety } from "../store/society";
 import { latestRunByItem, queuedByAgent, type LedgerRun } from "../store/loop-runs";
+import { peerReviewing } from "./status";
 
 /** The newest run on each card (memoised on the store's runs, never a fresh Map per render). */
 export function useLatestRuns(): Map<string, LedgerRun> {
@@ -32,6 +33,8 @@ export function useLoopInbox(): InboxEntry[] {
     for (const item of items.values()) {
       if (item.zone !== "tasks" || item.status !== "active") continue;
       const run = latest.get(item.id);
+      // A member reviewing it right now (M6a peer review) is not yet the human's business.
+      if (awaitingReview(item) && peerReviewing(run)) continue;
       if (awaitingReview(item)) out.push({ itemId: item.id, kind: "review", title: item.title, agentId: item.owner ?? run?.agentId ?? null });
       else if (needsApproval(item)) out.push({ itemId: item.id, kind: "approve", title: item.title, agentId: item.author });
       else if (item.owner && item.ownerState !== "waiting" && run?.state === "unsubmitted") out.push({ itemId: item.id, kind: "unsubmitted", title: item.title, agentId: run.agentId });
