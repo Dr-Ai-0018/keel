@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, usePresence, useReducedMotion } from "motion/react";
 import { Check, ChevronRight, Compass, CornerUpLeft, LocateFixed, X } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
 import { useSociety } from "../store/society";
@@ -31,7 +31,7 @@ const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: 
 const NODE_SIZE = [22, 18, 15, 12, 11];
 /** Bones grow out of the spine one after another, then their twigs, then the names. */
 const GROW_EASE = [0.22, 1, 0.36, 1] as const;
-const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.07 + Math.max(0, depth - 1) * 0.22;
+const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
 
 function useSampleMode(): boolean {
   return useMemo(() => new URLSearchParams(window.location.search).get("keel") === "sample", []);
@@ -283,16 +283,9 @@ export function KeelView() {
                           opacity: s.opacity ?? (p.depth >= 3 ? 0.8 : 1),
                         };
                     return (
-                      <motion.g
-                        key={p.key}
-                        style={{ transformBox: "view-box", originX: `${p.origin[0] - minX}px`, originY: `${p.origin[1] - minY}px` }}
-                        initial={reduce ? false : { scale: 0, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        exit={reduce ? undefined : { scale: 0, opacity: 0, transition: { duration: 0.3, ease: [0.55, 0, 0.75, 0.2] } }}
-                        transition={{ duration: 0.6, ease: GROW_EASE, delay: growDelay(p.order, p.depth) }}
-                      >
+                      <Grow key={p.key} origin={p.origin} delay={growDelay(p.order, p.depth)} still={!!reduce}>
                         <motion.path initial={false} animate={{ d: p.d }} transition={t} {...look} />
-                      </motion.g>
+                      </Grow>
                     );
                   })}
                 </AnimatePresence>
@@ -325,7 +318,7 @@ export function KeelView() {
                     key={l.key}
                     l={l}
                     transition={t}
-                    appear={reduce ? null : growDelay(l.order, l.depth) + 0.35}
+                    appear={reduce ? null : growDelay(l.order, l.depth) + 0.2}
                     highlighted={highlight.has(l.node.id)}
                     onPress={(el) => press(l.node, el)}
                   />
@@ -338,7 +331,7 @@ export function KeelView() {
                     key={v.key}
                     v={v}
                     transition={t}
-                    appear={reduce ? null : growDelay(v.order, v.depth) + 0.3}
+                    appear={reduce ? null : growDelay(v.order, v.depth) + 0.18}
                     highlighted={highlight.has(v.node.id)}
                     onPress={(el) => press(v.node, el)}
                   />
@@ -376,6 +369,42 @@ export function KeelView() {
       <ReplayBar disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
     </div>
   );
+}
+
+/**
+ * A bone grows out of its root: scaled about that point in the drawing's own
+ * coordinates (an SVG transform attribute, so no CSS transform-box guesswork),
+ * and shrinks back into it when it leaves.
+ */
+function Grow({ origin, delay, still, children }: { origin: [number, number]; delay: number; still: boolean; children: React.ReactNode }) {
+  const ref = useRef<SVGGElement>(null);
+  const [present, done] = usePresence();
+  const k = useMotionValue(still ? 1 : 0);
+  const [ox, oy] = origin;
+  const paint = useCallback(
+    (v: number) => {
+      const g = ref.current;
+      if (!g) return;
+      if (v >= 1) g.removeAttribute("transform");
+      else g.setAttribute("transform", `translate(${ox} ${oy}) scale(${v}) translate(${-ox} ${-oy})`);
+      g.setAttribute("opacity", String(Math.min(1, v * 2.5)));
+    },
+    [ox, oy],
+  );
+  useMotionValueEvent(k, "change", paint);
+  useLayoutEffect(() => paint(k.get()), [paint, k]);
+  useEffect(() => {
+    if (present) {
+      const run = animate(k, 1, still ? { duration: 0 } : { duration: 0.5, ease: GROW_EASE, delay });
+      return () => run.stop();
+    }
+    const run = animate(k, 0, { duration: still ? 0 : 0.26, ease: [0.55, 0, 0.75, 0.2] });
+    void run.then(() => done?.());
+    return () => run.stop();
+    // Grow once on arrival and shrink once on leaving; later layout moves are the path's own job.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [present]);
+  return <g ref={ref}>{children}</g>;
 }
 
 /**
