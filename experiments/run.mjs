@@ -9,6 +9,7 @@ import {
 } from "./common.mjs";
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
+import { buildProfiles } from "./profiles.mjs";
 import { hasConflictDecision, isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
 import { printModelConfigs, readModelConfigs, readRunModelEvidence } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
@@ -627,7 +628,14 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
       await log(`结束状态 ${metadata.outcome}，内核退出已确认 ${Boolean(metadata.shutdown)}`);
     }
   }
-  if (api && !failure) await analyze(cwd);
+  if (api && !failure) {
+    await analyze(cwd);
+    // Real rounds feed the long-lived member profiles (mock rounds never do).
+    if (!options.dryRun) {
+      const profile = await buildProfiles(path.dirname(cwd), { prices });
+      console.log(`成员画像已更新（${profile.rounds.length} 个真实轮次）`);
+    }
+  }
   if (failure) throw failure;
   console.log(`本轮结束 ${metadata.outcome}`);
   return { cwd, metadata };

@@ -259,7 +259,7 @@ export function formatReport(results) {
   return report.join("\n") + "\n";
 }
 
-async function withLegacyTaskTypes(project, tasks) {
+export async function withLegacyTaskTypes(project, tasks) {
   if (project !== "ledgerlite" || tasks.every((task) => task.type !== undefined)) return tasks;
   const template = await readJson(new URL("./projects/ledgerlite/tasks.json", import.meta.url));
   const byKey = new Map(template.map((task) => [task.key, task]));
