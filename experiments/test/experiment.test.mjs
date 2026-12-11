@@ -6,7 +6,7 @@ import { calculateMetrics, divisionIndex, formatReport } from "../metrics.mjs";
 import { mergeConflictFeedback, recoverMergeConflicts } from "../merge-conflicts.mjs";
 import { dispatchReadyTasks, optionsFromArgs, supervise } from "../run.mjs";
 import { diagnostic, submissionKind } from "../smoke.mjs";
-import { recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
+import { failureReminder, recoverSubmissions, submissionReminder, trackUnsubmitted } from "../submissions.mjs";
 
 const task = (key, dependsOn = [], keel = { tag: "storage" }) =>
   ({ key, dependsOn, acceptance: "node --test checks/task.check.mjs", payload: { keel } });
@@ -79,6 +79,22 @@ test("an unsubmitted task retries the same member, then transfers to an idle mem
   assert.equal(assignments.length, 2);
   assert.deepEqual({ ...assignments[1], feedback: undefined }, { id: "card", agentId: "b", source: "transfer", feedback: undefined });
   assert.deepEqual(actions.map(({ runId, attempt }) => [runId, attempt]), [["original", 1], ["retry", 2]]);
+});
+
+test("a task run that fails before submitting (e.g. network drop) is retried like an unsubmitted one", async () => {
+  const recovery = { offset: 0, missed: new Map(), pending: new Map() };
+  const actions = [];
+  const item = { id: "card", status: "active", ownerState: "editing", owner: "a" };
+  const events = [
+    { kind: "run.finished", actor: "a", refId: item.id, payload: { runId: "net", purpose: "task", state: "failed", ok: false } },
+    { kind: "run.finished", actor: "b", refId: "other", payload: { runId: "ok", purpose: "task", state: "failed", submitted: true } },
+  ];
+  trackUnsubmitted(events, recovery, actions);
+  const assignments = [];
+  await recoverSubmissions({ recovery, byId: new Map([[item.id, item]]), activeItems: new Set(), idle: new Set(["a"]),
+    assign: async ({ id }, agentId, source, feedback) => assignments.push({ id, agentId, source, feedback }) });
+  assert.deepEqual(assignments, [{ id: "card", agentId: "a", source: "retry", feedback: failureReminder }]);
+  assert.deepEqual(actions.map(({ kind, runId }) => [kind, runId]), [["failed", "net"]]);
 });
 
 test("human-led conditions and escalated C2 conflicts reassign and close only after a kernel merge", async () => {

@@ -178,6 +178,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
       ...runs.filter(({ state }) => state === "unsubmitted").map(({ runId }) => runId),
       ...actions.filter(({ kind }) => kind === "unsubmitted").map(({ runId }) => runId),
     ]).size,
+    failedRunCount: new Set(actions.filter(({ kind }) => kind === "failed").map(({ runId }) => runId)).size,
     transferCount: actions.filter(({ kind, source }) => kind === "assign" && source === "transfer").length,
     mergeConflictRetries: conflictAttempts.length,
     mergeConflictRecovered: conflictAttempts.filter(({ divergenceId }) => conflictDecisions.has(divergenceId)).length,
@@ -208,7 +209,7 @@ export function formatReport(results) {
   const report = [
     "# Keel EXP 实验报告", "",
     ...(warnings.length ? [...warnings, ""] : []),
-    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 返工 | 未提交次数 | 转派次数 | 最终验收 | 用户出场 |",
+    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 返工 | 未提交／运行失败 | 转派次数 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
   const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
@@ -216,7 +217,7 @@ export function formatReport(results) {
   const cost = (metric) => metric ?? "—";
   for (const m of results) {
     const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
-    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
+    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount}／${m.failedRunCount ?? 0} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
   report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（按类型，实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
