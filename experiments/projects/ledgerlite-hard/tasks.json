@@ -19,7 +19,7 @@
   },
   {
     "key": "budget", "taskType": "integration", "group": "H3", "title": "跨层预算超支提醒",
-    "body": "只改 allowedPaths 的四个文件。storage.js 新增 readBudgets(file)、setBudget(file,category,limitCents)，预算存 file+'.budgets.json'（JSON 对象，类别到正安全整数上限），缺文件返回 {}，其他格式/校验错报错，先完整校验后写入；类别为非空字符串、精确匹配，可含 __proto__，无效更新不改旧文件。report.js 新增 budgetReport(file,month)，month 为合法 YYYY-MM；返回按类别字典序排序的预算数组 [{category,limitCents,spentCents,overCents}]，只累计该月负账目的绝对值为支出，收入不抵扣，overCents=max(0,spent-limit)，恰好等于上限不超支，无记录也列预算。CLI 加 budget-set <类别> <整数分> 和 budget <月份>，均输出返回值 JSON；setBudget 返回完整预算对象。helpText 加两条命令。保留原功能、导出和测试，参数错非零退出。运行验收并提交。",
+    "body": "只改 allowedPaths 的四个文件。storage.js 新增 readBudgets(file)、setBudget(file,category,limitCents)，预算存 file+'.budgets.json'（JSON 对象，类别到正安全整数上限），缺文件返回 {}，其他格式/校验错报错，先完整校验后写入；类别为非空且不能全是空白的字符串、精确匹配，可含 __proto__，无效更新不改旧文件。report.js 新增 budgetReport(file,month)，month 为合法 YYYY-MM；返回按类别字典序排序的预算数组 [{category,limitCents,spentCents,overCents}]，只累计该月负账目的绝对值为支出，收入不抵扣，overCents=max(0,spent-limit)，恰好等于上限不超支，无记录也列预算。CLI 加 budget-set <类别> <整数分> 和 budget <月份>，均输出返回值 JSON；setBudget 返回完整预算对象。helpText 加两条命令。保留原功能、导出和测试，参数错非零退出。运行验收并提交。",
     "dependsOn": [], "acceptanceCommand": "node --test checks/budget.check.mjs", "hiddenCheck": "node --test hidden/budget.hidden.mjs",
     "allowedPaths": ["src/storage.js", "src/report.js", "src/cli.js", "src/help.js"],
     "plan": [
