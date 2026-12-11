@@ -170,6 +170,14 @@ export class MockKernel {
     secretaryBrainAgentId: this.brain === "off" ? null : "pi-secretary",
     secretaryBrainTimeoutMs: 60_000,
     conflictEscalation: ["human"],
+    preReviewCheck: false,
+    reviewerCostRank: [],
+    reviewSpotCheckRate: 0,
+    selfCheckAdapters: ["pi-cli"],
+    claimMode: "race",
+    bidWindowMs: 60_000,
+    maxOpenCardsPerMember: 0,
+    memberProfileBrief: "",
   };
   private worktreeConfig: WorktreeConfig = { enabled: true, baseDir: null, keepOnDone: false, targetBranch: "main", commitMessageTemplate: "chore: {title}（keel {itemId}）" };
   private budgetLimits: BudgetLimits = { maxTokens: null, maxCostUsd: null, maxRuns: null, maxWallMs: null };

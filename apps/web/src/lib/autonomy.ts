@@ -15,6 +15,7 @@ export const PURPOSE_LABEL: Record<RunPurpose, string> = {
   task: "干活",
   review: "复核",
   swarm_offer: "领卡邀请",
+  swarm_bid: "报名",
   recommend: "推荐",
 };
 

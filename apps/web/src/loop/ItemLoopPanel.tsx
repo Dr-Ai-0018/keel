@@ -582,7 +582,7 @@ function RunHistory({ item }: { item: BoardItem }) {
 
 type HistoryRow = { kind: "run"; at: string; run: RunSummary } | { kind: "offer"; at: string; agentId: string; runId: string | null; count: number };
 
-const PURPOSE_TONE: Record<RunPurpose, ChipTone> = { task: "neutral", review: "attention", swarm_offer: "intent", recommend: "intent" };
+const PURPOSE_TONE: Record<RunPurpose, ChipTone> = { task: "neutral", review: "attention", swarm_offer: "intent", swarm_bid: "intent", recommend: "intent" };
 
 function PurposeChip({ purpose }: { purpose: RunPurpose }) {
   return (
