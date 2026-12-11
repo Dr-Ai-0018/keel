@@ -95,8 +95,8 @@ test("pre-review check: a failing acceptance command bounces the card back witho
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     kernel.close();
-    fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true });
-    fs.rmSync(repoDir, { recursive: true, force: true });
+    fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   }
 });
 

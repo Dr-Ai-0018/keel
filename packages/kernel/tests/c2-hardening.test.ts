@@ -29,8 +29,8 @@ function createTempGitRepo(): string {
 }
 
 function cleanupRepo(repoDir: string): void {
-  fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true });
-  fs.rmSync(repoDir, { recursive: true, force: true });
+  fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
 async function listen(kernel: ReturnType<typeof createKernel>) {
