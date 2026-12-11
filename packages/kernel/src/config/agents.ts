@@ -24,7 +24,8 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   maxRejectionsBeforeEscalate: 2,
   swarmCooldownMs: 30_000,
   swarmReofferMs: 180_000,
-  swarmOfferTimeoutMs: 60_000,
+  // Loose cap only: members may browse cards before claiming; this just prevents a hung offer.
+  swarmOfferTimeoutMs: 600_000,
   secretaryBrainAgentId: "pi-secretary",
   secretaryBrainTimeoutMs: 60_000,
   conflictEscalation: ["human"],

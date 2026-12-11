@@ -40,12 +40,18 @@ export type LedgerEventKind =
   | "item.reviewed"
   | "secretary.recommended"
   | "review.requested"
+  | "review.verdict"
+  | "review.run_failed"
+  | "review.stalled"
   | "swarm.offered"
   | "claim.contested"
   | "budget.exhausted"
   | "worktree.created"
   | "worktree.merged"
   | "worktree.conflict"
+  | "worktree.merge_blocked"
+  | "worktree.main_dirty_stashed"
+  | "worktree.scratch_dirty"
   | "worktree.removed";
 
 export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";

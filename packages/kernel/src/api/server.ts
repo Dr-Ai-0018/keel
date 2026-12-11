@@ -299,6 +299,15 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             });
             return;
           }
+          if (merge.blocked) {
+            sendJson(req, res, 409, {
+              error: `Worktree merge blocked by the main checkout: ${merge.error ?? "unknown reason"}`,
+              code: "WORKTREE_MERGE_BLOCKED",
+              blockedFiles: merge.blockedFiles ?? [],
+              item: kernel.board.getItem(itemId),
+            });
+            return;
+          }
         }
         const reviewed = kernel.board.reviewItem(
           itemId,
@@ -396,11 +405,21 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             : String(body.agentId ?? body.owner ?? "member");
           const reason = typeof body.reason === "string" ? body.reason : undefined;
           const isSelfClaim = Boolean(tokenCtx) || body.self === true;
+          if (tokenCtx?.purpose === "swarm_offer" && tokenCtx.offerClaimedItemId) {
+            throw new KernelError(
+              `This offer already claimed ${tokenCtx.offerClaimedItemId}; stop now and start the work in its own run.`,
+              409,
+              "OFFER_ALREADY_CLAIMED",
+            );
+          }
           if (isSelfClaim) {
             const claimed = kernel.autonomy.claimItemForAgent(itemId, agentId, reason, {
               autoStart: body.autoStart !== false,
               self: true,
             });
+            if (tokenCtx?.purpose === "swarm_offer") {
+              tokenCtx.offerClaimedItemId = itemId;
+            }
             sendJson(req, res, 200, claimed);
             return;
           }

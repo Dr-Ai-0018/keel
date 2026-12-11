@@ -468,8 +468,10 @@ test("M6b: worktree isolates writes, auto-commits with project format, merges wi
 });
 
 test("M6a: swarm re-offers unclaimed cards periodically even when board set is unchanged", async () => {
+  // Non-git workspace: offers skip the scratch checkout, keeping this timing test fast.
+  const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-reoffer-"));
   const kernel = createKernel(
-    { dbPath: ":memory:" },
+    { dbPath: ":memory:", workspaceDir },
     {
       autoWake: false,
       mockHandler: async () => "not claiming right now",
@@ -511,6 +513,7 @@ test("M6a: swarm re-offers unclaimed cards periodically even when board set is u
     assert.ok(offers.length >= 2, `Expected periodic re-offer (>=2), got ${offers.length}`);
   } finally {
     kernel.close();
+    fs.rmSync(workspaceDir, { recursive: true, force: true });
   }
 });
 

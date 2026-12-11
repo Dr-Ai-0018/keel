@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import type { BoardItem, ItemAutonomy, WorktreeConfig } from "@keel/shared";
 import { DEFAULT_WORKTREE_CONFIG } from "../config/agents.ts";
 import type { BlackboardService } from "./blackboard.ts";
@@ -21,7 +21,39 @@ export interface WorktreeMergeResult {
   filesChanged?: string[];
   conflict?: boolean;
   conflictFiles?: string[];
+  /** Merge was refused because the main checkout has local changes in the way (not a content conflict). */
+  blocked?: boolean;
+  blockedFiles?: string[];
   error?: string;
+}
+
+export interface ScratchWorktree {
+  repoRoot: string;
+  path: string;
+  ref: string;
+}
+
+/** Files git refuses to overwrite during a merge ("... would be overwritten by merge"). */
+export function parseMergeBlockedFiles(output: string): string[] | null {
+  if (!/would be overwritten by merge|commit your changes or stash them|Please move or remove them/i.test(output)) {
+    return null;
+  }
+  const files: string[] = [];
+  let inList = false;
+  for (const line of output.split(/\r?\n/)) {
+    if (/would be overwritten by merge:?\s*$/i.test(line)) {
+      inList = true;
+      continue;
+    }
+    if (inList) {
+      if (/^\s+\S/.test(line)) {
+        files.push(line.trim());
+      } else {
+        inList = false;
+      }
+    }
+  }
+  return files;
 }
 
 interface GitResult {
@@ -50,8 +82,38 @@ function runGit(cwd: string, args: string[]): GitResult {
   };
 }
 
+/** Non-blocking git: offers and reviews start/stop often and must not stall the kernel's HTTP loop. */
+function runGitAsync(cwd: string, args: string[]): Promise<GitResult> {
+  return new Promise((resolve) => {
+    const child = spawn("git", args, {
+      cwd,
+      shell: false,
+      windowsHide: true,
+      env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "Never" },
+    });
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => child.kill(), 60_000);
+    child.stdout?.on("data", (chunk) => (stdout += String(chunk)));
+    child.stderr?.on("data", (chunk) => (stderr += String(chunk)));
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ status: null, stdout: stdout.trim(), stderr: `${stderr}${err.message}`.trim() });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ status: code, stdout: stdout.trim(), stderr: stderr.trim() });
+    });
+  });
+}
+
 function sanitizeSegment(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9._-]/g, "_");
+}
+
+/** Path from a `git status --porcelain` line (runGit trims, so the first line may lose its leading space). */
+function porcelainPath(line: string): string {
+  return line.replace(/^\s*\S{1,2}\s+/, "").trim();
 }
 
 export function formatCommitMessage(template: string, item: Pick<BoardItem, "id" | "title">): string {
@@ -222,6 +284,106 @@ export class WorktreeService {
     return combined.length > maxChars ? `${combined.slice(0, maxChars)}\n... (diff truncated)` : combined;
   }
 
+  private commitPendingWork(item: BoardItem, info: WorktreeInfo): string | null {
+    const wtStatus = runGit(info.path, ["status", "--porcelain"]);
+    if (wtStatus.stdout.length === 0) {
+      return null;
+    }
+    const staged = runGit(info.path, ["add", "-A"]);
+    if (staged.status !== 0) {
+      return `git add failed in worktree: ${staged.stderr}`;
+    }
+    const msg = formatCommitMessage(this.config.commitMessageTemplate, item);
+    const committed = runGit(info.path, ["commit", "-m", msg]);
+    if (committed.status !== 0 && !committed.stdout.includes("nothing to commit")) {
+      return `git commit failed in worktree: ${committed.stderr || committed.stdout}`;
+    }
+    return null;
+  }
+
+  /**
+   * Create a throwaway detached checkout for runs that must not write to the main checkout
+   * (swarm offers, peer reviews). With an item, the checkout shows that card's branch
+   * (pending work is committed first); otherwise it shows the target branch.
+   */
+  async createScratchWorktree(
+    workspaceDir: string,
+    label: string,
+    item?: BoardItem | null,
+  ): Promise<ScratchWorktree | null> {
+    if (!this.config.enabled || !fs.existsSync(workspaceDir)) {
+      return null;
+    }
+    const top = await runGitAsync(workspaceDir, ["rev-parse", "--show-toplevel"]);
+    if (top.status !== 0 || !top.stdout) {
+      return null;
+    }
+    const repoRoot = path.resolve(top.stdout);
+    if ((await runGitAsync(repoRoot, ["rev-parse", "--verify", "HEAD"])).status !== 0) {
+      return null;
+    }
+    let ref = this.config.targetBranch?.trim() || "HEAD";
+    if (item) {
+      const info = this.findOrRecoverWorktree(item.id, workspaceDir);
+      if (info) {
+        this.commitPendingWork(item, info);
+        ref = info.branch;
+      } else if (
+        (await runGitAsync(repoRoot, ["show-ref", "--verify", `refs/heads/${this.branchNameFor(item.id)}`])).status === 0
+      ) {
+        ref = this.branchNameFor(item.id);
+      }
+    }
+    const scratchDir = path.join(this.resolveWorktreeBaseDir(repoRoot), "_scratch");
+    fs.mkdirSync(scratchDir, { recursive: true });
+    const scratchPath = path.join(scratchDir, `${sanitizeSegment(label)}-${Date.now().toString(36)}`);
+    const added = await runGitAsync(repoRoot, ["worktree", "add", "--detach", scratchPath, ref]);
+    if (added.status !== 0) {
+      return null;
+    }
+    return { repoRoot, path: scratchPath, ref };
+  }
+
+  /** Remove a scratch checkout; returns the files the run changed there (they are discarded). */
+  async removeScratchWorktree(scratch: ScratchWorktree): Promise<string[]> {
+    const status = await runGitAsync(scratch.path, ["status", "--porcelain"]);
+    const dirtyFiles = status.stdout
+      ? status.stdout.split(/\r?\n/).map(porcelainPath).filter(Boolean)
+      : [];
+    const removed = await runGitAsync(scratch.repoRoot, ["worktree", "remove", "--force", scratch.path]);
+    if (removed.status !== 0) {
+      if (fs.existsSync(scratch.path)) {
+        await fs.promises.rm(scratch.path, { recursive: true, force: true });
+      }
+      await runGitAsync(scratch.repoRoot, ["worktree", "prune"]);
+    }
+    return dirtyFiles;
+  }
+
+  private listUnmergedFiles(repoRoot: string): string[] {
+    const res = runGit(repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
+    return res.stdout ? res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
+  }
+
+  /** Move local changes in the main checkout out of the way (recoverable via git stash list). */
+  private stashMainCheckout(repoRoot: string, item: BoardItem): { stashed: boolean; files: string[] } {
+    const status = runGit(repoRoot, ["status", "--porcelain"]);
+    const files = status.stdout
+      ? status.stdout.split(/\r?\n/).map(porcelainPath).filter(Boolean)
+      : [];
+    if (files.length === 0) {
+      return { stashed: false, files };
+    }
+    const stash = runGit(repoRoot, [
+      "stash",
+      "push",
+      "--include-untracked",
+      "-m",
+      `keel: 合并 ${item.id} 前暂存主目录改动`,
+    ]);
+    return { stashed: stash.status === 0, files };
+  }
+
   mergeWorktree(item: BoardItem, workspaceDir: string): WorktreeMergeResult {
     const info = this.findOrRecoverWorktree(item.id, workspaceDir);
     if (!info) {
@@ -229,17 +391,9 @@ export class WorktreeService {
     }
 
     // Auto-commit any uncommitted work in the worktree before merging.
-    const wtStatus = runGit(info.path, ["status", "--porcelain"]);
-    if (wtStatus.stdout.length > 0) {
-      const staged = runGit(info.path, ["add", "-A"]);
-      if (staged.status !== 0) {
-        return { ok: false, error: `git add failed in worktree: ${staged.stderr}` };
-      }
-      const msg = formatCommitMessage(this.config.commitMessageTemplate, item);
-      const committed = runGit(info.path, ["commit", "-m", msg]);
-      if (committed.status !== 0 && !committed.stdout.includes("nothing to commit")) {
-        return { ok: false, error: `git commit failed in worktree: ${committed.stderr || committed.stdout}` };
-      }
+    const commitError = this.commitPendingWork(item, info);
+    if (commitError) {
+      return { ok: false, error: commitError };
     }
 
     const filesRes = runGit(info.repoRoot, ["diff", "--name-only", `${info.targetBranch}...${info.branch}`]);
@@ -256,12 +410,55 @@ export class WorktreeService {
       }
     }
 
-    const merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+    let merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+    let conflictFiles: string[] = [];
     if (merge.status !== 0) {
-      const conflictRes = runGit(info.repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
-      const conflictFiles = conflictRes.stdout
-        ? conflictRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
-        : [];
+      conflictFiles = this.listUnmergedFiles(info.repoRoot);
+      if (conflictFiles.length === 0) {
+        // Not a content conflict: usually local changes in the main checkout are in the way.
+        // Stash them (recoverable) and retry once instead of bouncing the card back to its member.
+        const blockedOutput = `${merge.stderr}\n${merge.stdout}`;
+        const blockedFiles = parseMergeBlockedFiles(blockedOutput) ?? [];
+        runGit(info.repoRoot, ["merge", "--abort"]);
+        const stash = this.stashMainCheckout(info.repoRoot, item);
+        if (stash.stashed) {
+          this.board.appendEvent(
+            "tianqing-secretary",
+            "worktree.main_dirty_stashed",
+            { itemId: item.id, branch: info.branch, targetBranch: info.targetBranch, files: stash.files, blockedFiles },
+            item.id,
+          );
+          merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+          if (merge.status !== 0) {
+            conflictFiles = this.listUnmergedFiles(info.repoRoot);
+          }
+        }
+        if (merge.status !== 0 && conflictFiles.length === 0) {
+          runGit(info.repoRoot, ["merge", "--abort"]);
+          const reason = (merge.stderr || merge.stdout || "git merge failed").slice(0, 500);
+          this.board.appendEvent(
+            "tianqing-secretary",
+            "worktree.merge_blocked",
+            {
+              itemId: item.id,
+              branch: info.branch,
+              targetBranch: info.targetBranch,
+              blockedFiles: blockedFiles.length > 0 ? blockedFiles : stash.files,
+              stashed: stash.stashed,
+              reason,
+            },
+            item.id,
+          );
+          this.board.flagHighlight(
+            item.id,
+            "tianqing-secretary",
+            `分支 ${info.branch} 合不回 ${info.targetBranch}，不是内容冲突，而是主目录状态挡住了合并：${reason}`,
+          );
+          return { ok: false, blocked: true, blockedFiles, error: reason };
+        }
+      }
+    }
+    if (merge.status !== 0) {
       runGit(info.repoRoot, ["merge", "--abort"]);
 
       this.board.appendEvent(

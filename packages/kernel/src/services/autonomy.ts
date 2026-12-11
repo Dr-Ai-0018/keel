@@ -20,6 +20,9 @@ import type { KernelEventBus } from "./event-bus.ts";
 import type { RuntimeService } from "./runtime.ts";
 import type { WorktreeService } from "./worktree.ts";
 
+/** Review runs that fail or end without a verdict before the card is escalated / recorded as stalled. */
+const MAX_REVIEW_RUN_FAILURES = 3;
+
 const VALID_CONFLICT_ESCALATIONS = new Set<ConflictEscalationOption>(["human", "peer_arbiter", "all_vote"]);
 
 function normalizeConflictEscalation(raw: unknown): ConflictEscalationOption[] {
@@ -220,6 +223,17 @@ export class AutonomyService {
             );
           }
         }
+      }),
+      this.bus.subscribe("run.finished", (event) => {
+        if (!this.config.enabled || this.disposed || !event.refId) return;
+        if (event.payload.purpose !== "review" || event.payload.state === "cancelled") return;
+        const runId = typeof event.payload.runId === "string" ? event.payload.runId : null;
+        if (!runId) return;
+        const reason =
+          event.payload.ok === false
+            ? `复核运行失败：${typeof event.payload.error === "string" ? event.payload.error.slice(0, 200) : "unknown"}`
+            : "复核运行结束了，但没有用 keel review 给出结论";
+        this.handleReviewRunFinished(event.refId, runId, event.actor, reason);
       }),
       this.bus.subscribe("task.blocked", (event) => {
         if (!this.config.enabled || this.disposed || !event.refId) return;
@@ -680,8 +694,14 @@ export class AutonomyService {
     return result;
   }
 
-  private pickPeerReviewer(authorId: string, preferredReviewer?: string): AgentDescriptor | null {
-    const members = this.runtime.listAgents().filter((a) => a.role === "member" && a.id !== authorId);
+  private pickPeerReviewer(
+    authorId: string,
+    preferredReviewer?: string,
+    exclude: ReadonlySet<string> = new Set(),
+  ): AgentDescriptor | null {
+    const members = this.runtime
+      .listAgents()
+      .filter((a) => a.role === "member" && a.id !== authorId && !exclude.has(a.id));
     if (members.length === 0) {
       return null;
     }
@@ -713,7 +733,8 @@ export class AutonomyService {
     }
     const merge = this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
     return {
-      conflict: Boolean(merge.conflict),
+      // A merge blocked by the main checkout must not auto-approve either; route it to review.
+      conflict: Boolean(merge.conflict || merge.blocked),
       conflictFiles: merge.conflictFiles,
     };
   }
@@ -751,7 +772,26 @@ export class AutonomyService {
       return {};
     }
 
-    const reviewer = this.pickPeerReviewer(authorId, policy.reviewer);
+    if (Array.isArray(item.payload.failedReviewers) && item.payload.failedReviewers.length > 0) {
+      this.board.amendItem({
+        itemId,
+        actor: "tianqing-secretary",
+        payloadPatch: { failedReviewers: [] },
+        reason: "peer-review:new-submission",
+      });
+    }
+    return this.requestPeerReview(item, authorId, submitSummary, policy.reviewer);
+  }
+
+  private requestPeerReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    preferredReviewer?: string,
+    exclude: ReadonlySet<string> = new Set(),
+  ): { peerReviewRunId?: string } {
+    const itemId = item.id;
+    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude);
     if (!reviewer) {
       this.board.flagHighlight(
         itemId,
@@ -767,6 +807,7 @@ export class AutonomyService {
       `Author: ${authorId}`,
       `Submission summary: ${submitSummary}`,
       "",
+      "Your working directory is a read-only snapshot of this submission: read files and run the checks, but do not edit anything.",
       "Inspect the task requirements, artifacts, and diff carefully, then record your review decision using ONE of:",
       '- Approve: keel review approve "<concise approval note>"',
       '- Request changes: keel review changes "<specific actionable issues to fix>"',
@@ -797,6 +838,81 @@ export class AutonomyService {
     return { peerReviewRunId: queued.runId };
   }
 
+  /** A review run ended (failed, or finished without a verdict): hand the review to another member. */
+  private handleReviewRunFinished(itemId: string, runId: string, reviewerId: string, reason: string): void {
+    const requested = this.db
+      .prepare(
+        `SELECT seq, payload FROM ledger_events
+         WHERE kind = 'review.requested' AND ref_id = ? AND json_extract(payload, '$.runId') = ?
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(itemId, runId) as { seq: number; payload: string } | undefined;
+    if (!requested) return;
+    const later = this.db
+      .prepare(
+        `SELECT 1 FROM ledger_events
+         WHERE ref_id = ? AND seq > ?
+           AND ((kind = 'review.verdict' AND actor = ?) OR kind = 'review.requested')
+         LIMIT 1`,
+      )
+      .get(itemId, requested.seq, reviewerId);
+    if (later) return;
+    const item = this.board.getItem(itemId);
+    if (!item || item.status !== "active" || item.ownerState !== "reviewing") return;
+
+    const requestPayload = JSON.parse(requested.payload) as { authorId?: unknown };
+    const lastSubmission = item.payload.lastSubmission as { by?: unknown; summary?: unknown } | undefined;
+    const authorId =
+      typeof requestPayload.authorId === "string"
+        ? requestPayload.authorId
+        : typeof lastSubmission?.by === "string"
+          ? lastSubmission.by
+          : (item.owner ?? "");
+    const previous = Array.isArray(item.payload.failedReviewers) ? item.payload.failedReviewers.map(String) : [];
+    const failedReviewers = [...previous, reviewerId];
+    this.board.amendItem({
+      itemId,
+      actor: "tianqing-secretary",
+      payloadPatch: { failedReviewers },
+      reason: "peer-review:run-failed",
+    });
+    this.board.appendEvent(
+      "tianqing-secretary",
+      "review.run_failed",
+      { itemId, reviewerId, runId, reason, attempt: failedReviewers.length },
+      itemId,
+    );
+
+    const fresh = this.board.getItem(itemId)!;
+    if (failedReviewers.length >= MAX_REVIEW_RUN_FAILURES) {
+      this.stallReview(fresh, `复核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
+      return;
+    }
+    if (this.budget.isExhausted()) {
+      this.board.flagHighlight(itemId, "tianqing-secretary", `预算已耗尽，无法换人复核，请人工复核「${item.title}」。`);
+      return;
+    }
+    const summary = typeof lastSubmission?.summary === "string" ? lastSubmission.summary : "";
+    const retried = this.requestPeerReview(fresh, authorId, summary, undefined, new Set(failedReviewers));
+    if (!retried.peerReviewRunId) {
+      this.stallReview(fresh, `找不到其他成员接手复核（${reason}）。`);
+    }
+  }
+
+  private stallReview(item: BoardItem, reason: string): void {
+    if (this.config.conflictEscalation.includes("human")) {
+      this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
+      return;
+    }
+    this.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: { reviewStalled: true },
+      reason: "peer-review:stalled",
+    });
+    this.board.appendEvent("tianqing-secretary", "review.stalled", { itemId: item.id, reason }, item.id);
+  }
+
   submitPeerReview(
     itemId: string,
     reviewerId: string,
@@ -808,6 +924,7 @@ export class AutonomyService {
     divergence?: BoardItem;
     rerunId?: string;
     mergeConflict?: boolean;
+    mergeBlocked?: boolean;
   } {
     if (verdict !== "approve" && verdict !== "changes" && verdict !== "escalate") {
       throw new KernelError(`Invalid peer review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
@@ -824,6 +941,8 @@ export class AutonomyService {
       );
     }
 
+    this.board.appendEvent(reviewerId, "review.verdict", { itemId, reviewerId, verdict }, itemId);
+
     if (verdict === "escalate") {
       const rejectionCount = Number(existing.payload.rejectionCount ?? 0);
       const escalateComment = comment || "复核成员判断存在分歧，请人类拍板。";
@@ -835,6 +954,9 @@ export class AutonomyService {
       const merge = this.worktree.mergeWorktree(existing, this.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { item: this.board.getItem(itemId)!, mergeConflict: true };
+      }
+      if (merge.blocked) {
+        return { item: this.board.getItem(itemId)!, mergeBlocked: true };
       }
       const reviewed = this.board.reviewItem(itemId, "approve", comment, reviewerId);
       return { item: reviewed.item };
@@ -967,6 +1089,7 @@ export class AutonomyService {
     rerunId?: string;
     dispatchedAgentId?: string;
     mergeConflict?: boolean;
+    mergeBlocked?: boolean;
   } {
     if (input.action !== "adopt") {
       return {};
@@ -995,6 +1118,9 @@ export class AutonomyService {
       const merge = this.worktree.mergeWorktree(refItem, this.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { refItem: this.board.getItem(refItemId), mergeConflict: true };
+      }
+      if (merge.blocked) {
+        return { refItem: this.board.getItem(refItemId), mergeBlocked: true };
       }
       const reviewed = this.board.reviewItem(
         refItemId,
@@ -1202,8 +1328,11 @@ export class AutonomyService {
         "The shared blackboard currently has self-claimable tasks available:",
         cardLines,
         "",
-        'If you want to take one, run: keel claim <itemId> "<short reason>"',
-        "You may choose the task that best fits your capabilities, or choose not to claim any task right now.",
+        "Take your time: you may read the repository and the cards' acceptance checks before deciding.",
+        'When you have decided, run: keel claim <itemId> "<short reason>". Claims are first come, first served.',
+        "If the claim succeeds, stop right away; the work itself starts in a separate run in your own working copy.",
+        "If the claim is rejected because the card is already owned, choose another card from the list or stop.",
+        "Claim at most one card. Do not edit any files during this offer. You may also choose not to claim any task right now.",
       ].join("\n");
 
       try {

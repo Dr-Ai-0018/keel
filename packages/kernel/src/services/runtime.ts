@@ -23,7 +23,7 @@ import {
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
-import type { WorktreeService } from "./worktree.ts";
+import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
   cwd: string;
@@ -58,6 +58,8 @@ export interface RunTokenContext {
   submitted: boolean;
   blocked: boolean;
   submitSummary?: string;
+  /** Card already claimed during this swarm offer run (one claim per offer). */
+  offerClaimedItemId?: string;
 }
 
 export interface EnqueueRunOptions {
@@ -667,12 +669,15 @@ export class RuntimeService {
         '- Approve submission: keel review approve "<concise approval note>"',
         '- Request changes: keel review changes "<specific actionable issues>"',
         '- Escalate dispute to human: keel review escalate "<reason>"',
+        "Your working directory is a throwaway read-only snapshot of the submission. You may read files and run checks, but do not edit files; anything you change here is discarded. Record exactly one verdict, then stop.",
       ].join("\n");
     } else if (purpose === "swarm_offer") {
       writebackInstructions = [
         "Keel Swarm Claim Command (KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
         '- Claim one task: keel claim <itemId> "<short reason>"',
         "- Or choose not to claim any task right now.",
+        "Your working directory is a throwaway read-only snapshot of the main branch. Read whatever helps you decide, but do not edit files or start the work here; anything you change here is discarded.",
+        "Claims are first come, first served. If the claim succeeds, stop immediately: the work starts in a separate run in your own working copy. If it fails because someone else already owns the card, pick another card or stop. Claim at most one card per offer.",
       ].join("\n");
     } else if (slice) {
       writebackInstructions = [
@@ -1063,6 +1068,23 @@ export class RuntimeService {
         );
       }
     }
+    // Offers and peer reviews only look and decide; give them a throwaway checkout so
+    // stray writes can never dirty the main checkout (which would block later merges).
+    let scratch: ScratchWorktree | null = null;
+    if ((purpose === "swarm_offer" || purpose === "review") && !options.cwd && this.worktree) {
+      try {
+        scratch = await this.worktree.createScratchWorktree(
+          baseCwd,
+          `${purpose}-${agentId}`,
+          purpose === "review" ? packet.slice : null,
+        );
+        if (scratch) {
+          effectiveCwd = scratch.path;
+        }
+      } catch {
+        scratch = null;
+      }
+    }
 
     this.db.prepare(`UPDATE agents SET status = 'running' WHERE id = ?`).run(agentId);
     this.db
@@ -1321,6 +1343,21 @@ export class RuntimeService {
       );
       return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
     } finally {
+      if (scratch && this.worktree) {
+        try {
+          const strayFiles = await this.worktree.removeScratchWorktree(scratch);
+          if (strayFiles.length > 0) {
+            this.board.appendEvent(
+              agentId,
+              "worktree.scratch_dirty",
+              { runId, purpose, files: strayFiles.slice(0, 50) },
+              options.sliceId ?? null,
+            );
+          }
+        } catch {
+          // best effort cleanup; a leftover scratch checkout does not affect the main checkout
+        }
+      }
       removeKeelRunContextFile(runContextFile);
       this.activeTokens.delete(token);
       this.runIdToToken.delete(runId);

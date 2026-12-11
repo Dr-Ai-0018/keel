@@ -204,14 +204,16 @@ export async function mockLedgerlite(agent, packet, options) {
   }
   const experiment = packet.slice?.payload.exp;
   if (run.purpose === "review" && experiment) {
+    // The kernel runs reviews in a throwaway snapshot of the card's branch; check there directly.
+    const inScratch = /[\\/]_scratch[\\/]/.test(options.cwd);
     const events = [];
-    for (;;) {
+    for (; !inScratch;) {
       const cursor = events.at(-1)?.seq ?? 0;
       const { events: page } = await json(`/api/events?afterSeq=${cursor}&limit=100`);
       events.push(...page);
       if (page.length === 0) break;
     }
-    const cwd = acceptanceWorkspace(options.cwd, events, packet.slice.id);
+    const cwd = inScratch ? options.cwd : acceptanceWorkspace(options.cwd, events, packet.slice.id);
     const { passed, output } = await runAcceptance(experiment, cwd);
     const verdict = passed ? "approve" : "changes";
     await keel("review", verdict, tailFeedback(output) || "Mock 验收无输出");
