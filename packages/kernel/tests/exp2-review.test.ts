@@ -137,3 +137,127 @@ test("reviewer cost rank breaks ties between equally free reviewers", async () =
   assert.equal(await pick(["cheap", "pricey"]), "cheap");
   assert.equal(await pick(["pricey", "cheap"]), "pricey");
 });
+
+test("reviewers are picked cheapest-first, by adapter when no rank is configured, even if the cheap one is busy", () => {
+  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false });
+  try {
+    kernel.db.prepare(`DELETE FROM agents WHERE id != 'tianqing-secretary'`).run();
+    kernel.runtime.registerAgent({ id: "author", name: "author", adapter: "codex-cli", role: "member", capabilities: [], status: "idle" });
+    kernel.runtime.registerAgent({ id: "opus", name: "opus", adapter: "claude-cli", role: "member", capabilities: [], status: "idle" });
+    kernel.runtime.registerAgent({ id: "local", name: "local", adapter: "pi-cli", role: "member", capabilities: [], status: "idle" });
+    const pick = () => (kernel.autonomy as unknown as { pickPeerReviewer(a: string): { id: string } | null }).pickPeerReviewer("author")?.id;
+    assert.equal(pick(), "local");
+    kernel.db.prepare(`UPDATE agents SET status = 'running' WHERE id = 'local'`).run();
+    assert.equal(pick(), "local", "one running job does not push the review to a pricier member");
+  } finally {
+    kernel.close();
+  }
+});
+
+async function peerKernel(options: {
+  onTask: (prompt: string, cwd: string) => string;
+  config: Parameters<ReturnType<typeof createKernel>["autonomy"]["updateConfig"]>[0];
+  members: string[];
+}) {
+  const repoDir = createTempGitRepo();
+  let baseUrl = "";
+  const seen: { agentId: string; prompt: string; cwd: string }[] = [];
+  const kernel = createKernel(
+    { dbPath: ":memory:", workspaceDir: repoDir },
+    {
+      autoWake: false,
+      mockHandler: async (agent, packet, opts) => {
+        seen.push({ agentId: agent.id, prompt: packet.prompt, cwd: opts.cwd });
+        if (packet.prompt.includes("You are reviewing a teammate's submission")) {
+          const res = await fetch(`${baseUrl}/api/runs/${packet.runId}/review`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${opts.envOverrides?.KEEL_RUN_TOKEN ?? ""}` },
+            body: JSON.stringify({ verdict: "approve", comment: `ok from ${agent.id}` }),
+          });
+          assert.equal(res.status, 200);
+          return "approved";
+        }
+        return options.onTask(packet.prompt, opts.cwd);
+      },
+    },
+  );
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  kernel.db.prepare(`DELETE FROM agents WHERE id != 'tianqing-secretary'`).run();
+  for (const id of options.members) {
+    kernel.runtime.registerAgent({ id, name: id, adapter: "mock", role: "member", capabilities: [], status: "idle" });
+  }
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", conflictEscalation: [], ...options.config });
+  const item = kernel.board.createItem({
+    zone: "tasks", kind: "task", title: "Card", summary: "add work.txt", author: "human-owner",
+    payload: { autonomy: { selfClaim: false, review: "peer" } },
+  });
+  const finish = async () => {
+    const deadline = Date.now() + 30_000;
+    while (kernel.board.getItem(item.id)?.status !== "resolved" && Date.now() < deadline) await settle(kernel, 2);
+    await settle(kernel, 2);
+  };
+  const close = async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+    fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  };
+  return { kernel, item, seen, repoDir, finish, close };
+}
+
+test("a spot check sends a peer approval to a second, different reviewer before merging", async () => {
+  const ctx = await peerKernel({
+    members: ["author", "first", "second"],
+    config: { reviewerCostRank: ["first", "second"], reviewSpotCheckRate: 0.5 },
+    onTask: (_prompt, cwd) => {
+      fs.writeFileSync(path.join(cwd, "work.txt"), "done\n", "utf8");
+      return '```keel-result\n{"submit":"added work.txt"}\n```';
+    },
+  });
+  try {
+    ctx.kernel.autonomy.random = () => 0.2;
+    ctx.kernel.runtime.assignItem(ctx.item.id, "author");
+    await ctx.finish();
+    const reviewers = ctx.seen.filter((s) => s.prompt.includes("You are reviewing")).map((s) => s.agentId);
+    assert.deepEqual(reviewers, ["first", "second"]);
+    const kinds = ctx.kernel.board.listEvents(0, 1000).map((e) => e.kind);
+    assert.equal(kinds.filter((k) => k === "review.spot_check").length, 1);
+    assert.equal(ctx.kernel.board.getItem(ctx.item.id)?.status, "resolved");
+    assert.equal(fs.readFileSync(path.join(ctx.repoDir, "work.txt"), "utf8").trim(), "done");
+  } finally {
+    await ctx.close();
+  }
+});
+
+test("a configured adapter gets one fresh-session self-check in its worktree before the review", async () => {
+  const ctx = await peerKernel({
+    members: ["author", "reviewer"],
+    config: { reviewerCostRank: ["reviewer"], selfCheckAdapters: ["mock"] },
+    onTask: (prompt, cwd) => {
+      if (prompt.includes("check it once more with fresh eyes")) {
+        fs.writeFileSync(path.join(cwd, "work.txt"), "fixed by self-check\n", "utf8");
+        return "found an edge case and fixed it";
+      }
+      fs.writeFileSync(path.join(cwd, "work.txt"), "first try\n", "utf8");
+      return '```keel-result\n{"submit":"added work.txt"}\n```';
+    },
+  });
+  try {
+    ctx.kernel.runtime.assignItem(ctx.item.id, "author");
+    await ctx.finish();
+    const order = ctx.seen.map((s) => (s.prompt.includes("fresh eyes") ? "self-check" : s.prompt.includes("You are reviewing") ? "review" : "task"));
+    assert.deepEqual(order, ["task", "self-check", "review"]);
+    const task = ctx.seen[0]!;
+    assert.equal(ctx.seen[1]!.cwd, task.cwd, "the self-check edits the card's own worktree");
+    const events = ctx.kernel.board.listEvents(0, 1000);
+    const selfCheckRun = events.find((e) => e.kind === "review.self_check")?.payload.runId;
+    const started = events.find((e) => e.kind === "run.started" && e.payload.runId === selfCheckRun);
+    assert.equal(started?.payload.resumeSessionId ?? null, null, "fresh session");
+    assert.equal(ctx.kernel.board.getItem(ctx.item.id)?.status, "resolved");
+    assert.equal(fs.readFileSync(path.join(ctx.repoDir, "work.txt"), "utf8").trim(), "fixed by self-check");
+  } finally {
+    await ctx.close();
+  }
+});

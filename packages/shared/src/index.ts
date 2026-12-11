@@ -41,6 +41,8 @@ export type LedgerEventKind =
   | "secretary.recommended"
   | "review.requested"
   | "review.check"
+  | "review.self_check"
+  | "review.spot_check"
   | "review.verdict"
   | "review.run_failed"
   | "review.stalled"
@@ -94,8 +96,15 @@ export interface AutonomyConfig {
   conflictEscalation: ConflictEscalationOption[];
   /** Run the card's payload.acceptanceCommand before asking a member to peer-review it. */
   preReviewCheck: boolean;
-  /** Member ids from cheapest to most expensive; used to break ties when picking reviewers. */
+  /**
+   * Member ids from cheapest to most expensive. Reviewers are picked cheapest-first among members
+   * that are not overloaded; empty = rank by adapter (local pi first, see DEFAULT_REVIEWER_ADAPTER_COST).
+   */
   reviewerCostRank: string[];
+  /** Share (0..1) of peer approvals that get a second, independent review before merging. */
+  reviewSpotCheckRate: number;
+  /** Adapters whose submissions first get one fresh-session self-check run before review. */
+  selfCheckAdapters: AgentDescriptor["adapter"][];
   /** "race": first `keel claim` wins. "bid": members bid with reasons, the secretary allocates. */
   claimMode: "race" | "bid";
   /** Bid mode: how long bids are collected before the secretary allocates. */

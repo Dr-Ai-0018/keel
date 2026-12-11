@@ -77,6 +77,8 @@ export interface EnqueueRunOptions {
   skipReview?: boolean;
   hop?: number;
   requireSubmission?: boolean;
+  /** Task run on a slice that neither resumes nor overwrites the member's saved session for it. */
+  freshSession?: boolean;
 }
 
 interface QueuedRunEntry {
@@ -1017,7 +1019,8 @@ export class RuntimeService {
     const purpose: RunPurpose = options.purpose ?? "task";
     const effectiveResumeSessionId =
       purpose === "task"
-        ? (options.resumeSessionId ?? (options.sliceId ? this.getSavedSession(agentId, options.sliceId) : undefined))
+        ? (options.resumeSessionId
+          ?? (options.sliceId && !options.freshSession ? this.getSavedSession(agentId, options.sliceId) : undefined))
         : options.resumeSessionId;
 
     const sessionLockKey = effectiveResumeSessionId ? `${agent.adapter}:${effectiveResumeSessionId}` : null;
@@ -1146,7 +1149,7 @@ export class RuntimeService {
       if (!sid) return;
       observedSessionId = sid;
       this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sid, runId);
-      if (options.sliceId) {
+      if (options.sliceId && !options.freshSession) {
         this.saveSession(agentId, options.sliceId, sid);
       }
     };
@@ -1203,7 +1206,7 @@ export class RuntimeService {
       if (controller.signal.aborted) {
         const durationMs = Date.now() - startMs;
         const cancelledSid = observedSessionId ?? result.sessionId ?? null;
-        if (cancelledSid && options.sliceId) {
+        if (cancelledSid && options.sliceId && !options.freshSession) {
           this.saveSession(agentId, options.sliceId, cancelledSid);
         }
         const cancelledUsage = this.normalizeRunUsage(
@@ -1231,7 +1234,7 @@ export class RuntimeService {
       }
 
       const resolvedSessionId = result.sessionId ?? observedSessionId ?? usedResumeId;
-      if (resolvedSessionId && options.sliceId) {
+      if (resolvedSessionId && options.sliceId && !options.freshSession) {
         this.saveSession(agentId, options.sliceId, resolvedSessionId);
       }
 
@@ -1322,7 +1325,7 @@ export class RuntimeService {
           : String(err);
       const finalState: RunState = wasCancelled ? "cancelled" : "failed";
 
-      if (observedSessionId && options.sliceId) {
+      if (observedSessionId && options.sliceId && !options.freshSession) {
         this.saveSession(agentId, options.sliceId, observedSessionId);
       }
       const failedUsage = this.normalizeRunUsage(

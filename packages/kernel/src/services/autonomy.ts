@@ -13,7 +13,7 @@ import type {
   ReviewPolicy,
   SovereignDecisionInput,
 } from "@keel/shared";
-import { DEFAULT_AUTONOMY_CONFIG } from "../config/agents.ts";
+import { DEFAULT_AUTONOMY_CONFIG, DEFAULT_REVIEWER_ADAPTER_COST } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
@@ -141,6 +141,9 @@ export class AutonomyService {
   private allocating = false;
   private disposed = false;
 
+  /** Random source for spot checks; tests replace it. */
+  random: () => number = Math.random;
+
   constructor(
     db: DatabaseSync,
     board: BlackboardService,
@@ -172,6 +175,7 @@ export class AutonomyService {
       ...this.config,
       conflictEscalation: [...this.config.conflictEscalation],
       reviewerCostRank: [...this.config.reviewerCostRank],
+      selfCheckAdapters: [...this.config.selfCheckAdapters],
     };
   }
 
@@ -184,11 +188,18 @@ export class AutonomyService {
       patch.reviewerCostRank !== undefined
         ? (Array.isArray(patch.reviewerCostRank) ? patch.reviewerCostRank.filter((id) => typeof id === "string") : [])
         : this.config.reviewerCostRank;
+    const nextSelfCheck =
+      patch.selfCheckAdapters !== undefined
+        ? (Array.isArray(patch.selfCheckAdapters) ? patch.selfCheckAdapters.filter((id) => typeof id === "string") : [])
+        : this.config.selfCheckAdapters;
+    const rate = Number(patch.reviewSpotCheckRate ?? this.config.reviewSpotCheckRate);
     this.config = {
       ...this.config,
       ...patch,
       conflictEscalation: nextConflictEscalation,
       reviewerCostRank: nextCostRank,
+      selfCheckAdapters: nextSelfCheck,
+      reviewSpotCheckRate: Number.isFinite(rate) ? Math.min(1, Math.max(0, rate)) : 0,
     };
     if (this.config.enabled) {
       this.scheduleSwarmCheck();
@@ -758,16 +769,23 @@ export class AutonomyService {
       if (explicit) return explicit;
     }
     const author = this.runtime.getAgent(authorId);
-    // Optional cost order (cheapest first): among equally free reviewers, prefer the cheaper one.
-    const costRank = (id: string): number => {
-      const rank = this.config.reviewerCostRank.indexOf(id);
-      return rank < 0 ? this.config.reviewerCostRank.length : rank;
+    // Cheapest first (H1, 2026-12-11: the local pi caught every planted bug at almost no cost).
+    // A member already holding a queued run counts as overloaded and only serves as a fallback.
+    const costRank = (agent: AgentDescriptor): number => {
+      const ranked = this.config.reviewerCostRank;
+      if (ranked.length > 0) {
+        const rank = ranked.indexOf(agent.id);
+        return rank < 0 ? ranked.length : rank;
+      }
+      const rank = DEFAULT_REVIEWER_ADAPTER_COST.indexOf(agent.adapter);
+      return rank < 0 ? DEFAULT_REVIEWER_ADAPTER_COST.length : rank;
     };
+    const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
     const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
       [...list].sort((a, b) => {
-        const busyA = (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
-        const busyB = (b.status === "running" ? 1 : 0) + (b.queueLength ?? 0);
-        return busyA - busyB || costRank(a.id) - costRank(b.id);
+        const overA = busy(a) > 1 ? 1 : 0;
+        const overB = busy(b) > 1 ? 1 : 0;
+        return overA - overB || costRank(a) - costRank(b) || busy(a) - busy(b);
       });
 
     if (author) {
@@ -825,19 +843,76 @@ export class AutonomyService {
       return {};
     }
 
-    if (Array.isArray(item.payload.failedReviewers) && item.payload.failedReviewers.length > 0) {
+    if ((Array.isArray(item.payload.failedReviewers) && item.payload.failedReviewers.length > 0) || item.payload.spotCheck) {
       this.board.amendItem({
         itemId,
         actor: "tianqing-secretary",
-        payloadPatch: { failedReviewers: [] },
+        payloadPatch: { failedReviewers: [], spotCheck: null },
         reason: "peer-review:new-submission",
       });
     }
+    if (this.startSelfCheck(item, authorId, submitSummary)) {
+      return {};
+    }
+    return this.continueToReview(item, authorId, submitSummary, policy.reviewer);
+  }
+
+  /**
+   * One fresh session of the author re-reads the card and checks its own submission before review
+   * (H5, 2026-12-11). Runs once per card, only for the configured adapters; review continues after it.
+   */
+  private startSelfCheck(item: BoardItem, authorId: string, submitSummary: string): boolean {
+    const author = this.runtime.getAgent(authorId);
+    if (!author || !this.config.selfCheckAdapters.includes(author.adapter)) return false;
+    if (item.payload.selfCheck) return false;
+    const prompt = [
+      `You submitted task [${item.id}] "${item.title}". Before a teammate reviews it, check it once more with fresh eyes.`,
+      `Card: ${item.summary ?? ""}`,
+      `Your submission summary: ${submitSummary}`,
+      "",
+      "Re-read the card and check every requirement against the code in this working directory, especially edge cases and invalid input.",
+      "Write throwaway tests or scripts to verify instead of trusting the existing checks; delete them afterwards.",
+      "If something is wrong, fix it here. If everything is right, change nothing.",
+      "Keep all existing features, exports and tests; do not touch files unrelated to this card.",
+      "Do not run keel submit or keel review. End with one or two sentences: what you found and what you changed.",
+    ].join("\n");
+    const queued = this.runtime.enqueueRun(authorId, prompt, {
+      sliceId: item.id,
+      purpose: "task",
+      freshSession: true,
+      requireSubmission: false,
+      skipReview: true,
+    });
+    this.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: { selfCheck: { by: authorId, runId: queued.runId } },
+      reason: "self-check:requested",
+    });
+    this.board.appendEvent("tianqing-secretary", "review.self_check", { itemId: item.id, authorId, runId: queued.runId }, item.id);
+    void queued.done
+      .catch(() => null)
+      .then(() => {
+        if (this.disposed) return;
+        const fresh = this.board.getItem(item.id);
+        if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing") return;
+        this.continueToReview(fresh, authorId, submitSummary, this.resolveItemAutonomy(fresh).reviewer);
+      });
+    return true;
+  }
+
+  private continueToReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    preferredReviewer?: string,
+  ): { peerReviewRunId?: string } {
+    const itemId = item.id;
     const acceptanceCommand =
       typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
     if (this.config.preReviewCheck && acceptanceCommand) {
       // Free machine check first; only a passing submission costs a model review.
-      void this.checkThenReview(item, authorId, submitSummary, acceptanceCommand, policy.reviewer).catch((err) => {
+      void this.checkThenReview(item, authorId, submitSummary, acceptanceCommand, preferredReviewer).catch((err) => {
         this.board.flagHighlight(
           itemId,
           "tianqing-secretary",
@@ -845,12 +920,12 @@ export class AutonomyService {
         );
         const fresh = this.board.getItem(itemId);
         if (fresh && fresh.ownerState === "reviewing") {
-          this.requestPeerReview(fresh, authorId, submitSummary, policy.reviewer);
+          this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer);
         }
       });
       return {};
     }
-    return this.requestPeerReview(item, authorId, submitSummary, policy.reviewer);
+    return this.requestPeerReview(item, authorId, submitSummary, preferredReviewer);
   }
 
   private async checkThenReview(
@@ -1012,6 +1087,20 @@ export class AutonomyService {
     }
   }
 
+  /** Randomly send a peer approval to a second reviewer, at most once per submission. */
+  private shouldSpotCheck(item: BoardItem, reviewerId: string): boolean {
+    if (reviewerId === "human-owner" || reviewerId === "tianqing-secretary") return false;
+    if (this.resolveItemAutonomy(item).review !== "peer") return false;
+    if (item.payload.spotCheck) return false;
+    if (this.budget.isExhausted()) return false;
+    return this.random() < this.config.reviewSpotCheckRate;
+  }
+
+  private submissionAuthor(item: BoardItem): string {
+    const by = (item.payload.lastSubmission as { by?: unknown } | undefined)?.by;
+    return typeof by === "string" ? by : (item.owner ?? "");
+  }
+
   private stallReview(item: BoardItem, reason: string): void {
     if (this.config.conflictEscalation.includes("human")) {
       this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
@@ -1061,6 +1150,27 @@ export class AutonomyService {
       const escalateComment = comment || "复核成员判断存在分歧，请人类拍板。";
       this.recordEscalatedReview(existing, reviewerId, "escalate", escalateComment, rejectionCount);
       return this.escalateReviewToHuman(this.board.getItem(itemId)!, reviewerId, escalateComment, rejectionCount);
+    }
+
+    if (verdict === "approve" && this.shouldSpotCheck(existing, reviewerId)) {
+      const author = this.submissionAuthor(existing);
+      const summary = String((existing.payload.lastSubmission as { summary?: unknown } | undefined)?.summary ?? "");
+      const second = this.requestPeerReview(existing, author, summary, undefined, new Set([reviewerId]));
+      if (second.peerReviewRunId) {
+        this.board.amendItem({
+          itemId,
+          actor: "tianqing-secretary",
+          payloadPatch: { spotCheck: { by: reviewerId, comment, runId: second.peerReviewRunId } },
+          reason: "peer-review:spot-check",
+        });
+        this.board.appendEvent(
+          "tianqing-secretary",
+          "review.spot_check",
+          { itemId, firstReviewerId: reviewerId, runId: second.peerReviewRunId },
+          itemId,
+        );
+        return { item: this.board.getItem(itemId)! };
+      }
     }
 
     if (verdict === "approve") {
