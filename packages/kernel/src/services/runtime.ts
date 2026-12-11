@@ -1062,7 +1062,10 @@ export class RuntimeService {
     const timeoutMs = options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs;
     const baseCwd = options.cwd ?? agent.cwd ?? this.workspaceDir;
     let effectiveCwd = baseCwd;
-    if (purpose === "task" && packet.slice && options.useWorktree !== false && this.worktree) {
+    // A divergence card is never merged back, so a task worktree for it would be left behind;
+    // runs that act on a decision get a throwaway checkout instead (see below).
+    const onDivergence = packet.slice?.kind === "divergence";
+    if (purpose === "task" && packet.slice && !onDivergence && options.useWorktree !== false && this.worktree) {
       try {
         const wt = await this.worktree.ensureWorktreeAsync(packet.slice, baseCwd);
         if (wt) {
@@ -1080,7 +1083,8 @@ export class RuntimeService {
     // Offers and peer reviews only look and decide; give them a throwaway checkout so
     // stray writes can never dirty the main checkout (which would block later merges).
     let scratch: ScratchWorktree | null = null;
-    if ((purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review") && !options.cwd && this.worktree) {
+    if ((purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review" || (purpose === "task" && onDivergence))
+      && !options.cwd && this.worktree) {
       try {
         scratch = await this.worktree.createScratchWorktree(
           baseCwd,

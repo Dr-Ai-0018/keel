@@ -145,6 +145,43 @@ test("offers and peer reviews run in throwaway checkouts, never dirty the main c
   }
 });
 
+test("a task run on a divergence card uses a throwaway checkout and leaves no worktree behind", async () => {
+  const repoDir = createTempGitRepo();
+  let seenCwd = "";
+  const kernel = createKernel(
+    { dbPath: ":memory:", workspaceDir: repoDir },
+    {
+      autoWake: false,
+      mockHandler: async (_agent, _packet, options) => {
+        seenCwd = options.cwd;
+        fs.writeFileSync(path.join(options.cwd, "stray.txt"), "acting on the decision\n", "utf8");
+        return "decision noted";
+      },
+    },
+  );
+  try {
+    kernel.runtime.registerAgent({ id: "member-a", name: "member-a", adapter: "mock", role: "member", capabilities: ["coding"], status: "idle" });
+    const divergence = kernel.board.openDivergence("tianqing-secretary", "复核升级", "需要拍板", [
+      { id: "opt-accept", proposedBy: "tianqing-secretary", label: "采纳", rationale: "a" },
+      { id: "opt-revise", proposedBy: "member-a", label: "修改", rationale: "b" },
+    ]);
+    const queued = kernel.runtime.enqueueRun("member-a", "分歧已拍板", { sliceId: divergence.id, purpose: "task" });
+    await queued.done;
+    await kernel.runtime.waitIdle();
+
+    assert.ok(seenCwd);
+    assert.notEqual(path.resolve(seenCwd), path.resolve(repoDir));
+    assert.equal(runGit(repoDir, ["status", "--porcelain"]), "");
+    assert.equal(runGit(repoDir, ["worktree", "list"]).split("\n").length, 1);
+    assert.ok(!runGit(repoDir, ["branch", "--list"]).includes(divergence.id));
+    const kinds = kernel.board.listEvents(0, 1000).map((e) => e.kind);
+    assert.ok(!kinds.includes("worktree.created"));
+  } finally {
+    kernel.close();
+    cleanupRepo(repoDir);
+  }
+});
+
 test("a merge blocked by local changes in the main checkout is stashed and retried, not reported as a conflict", () => {
   const blockedMessage = [
     "error: The following untracked working tree files would be overwritten by merge:",
