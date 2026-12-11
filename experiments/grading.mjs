@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { experimentsDir, localProcessEnv, runAcceptance } from "./common.mjs";
 
@@ -9,19 +9,39 @@ export function publicTask({ plan, ...task }) {
   return task;
 }
 
-export async function copyMemberProject(source, target, { stripPlans = true } = {}) {
+// What a member may see of a task: no plan (unless the condition hands one out) and never the
+// hidden check's name, which only invites searching the disk for it.
+function memberVisible(task, stripPlans) {
+  const { hiddenCheck: _hidden, ...rest } = stripPlans ? publicTask(task) : task;
+  return rest;
+}
+
+async function rewriteJson(file, transform) {
+  try {
+    const data = JSON.parse(await readFile(file, "utf8"));
+    const next = transform(data);
+    if (JSON.stringify(next) !== JSON.stringify(data)) await writeFile(file, JSON.stringify(next, null, 2) + "\n");
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+}
+
+export async function copyMemberProject(source, target, { stripPlans = true, stripHidden = stripPlans } = {}) {
   await cp(source, target, { recursive: true,
     filter: async (entry) => !["hidden", ".git", "out", ".keel-exp"].includes(path.basename(entry))
       && !(await lstat(entry)).isSymbolicLink() });
-  if (!stripPlans) return;
-  const file = path.join(target, "tasks.json");
+  if (!stripPlans && !stripHidden) return;
+  const visible = (task) => (stripHidden ? memberVisible(task, stripPlans) : publicTask(task));
+  await rewriteJson(path.join(target, "tasks.json"), (tasks) => (Array.isArray(tasks) ? tasks.map(visible) : tasks));
+  if (!stripHidden) return;
+  let cases = [];
   try {
-    const tasks = JSON.parse(await readFile(file, "utf8"));
-    if (tasks.some((task) => Object.hasOwn(task, "plan"))) {
-      await writeFile(file, JSON.stringify(tasks.map(publicTask), null, 2) + "\n");
-    }
+    cases = await readdir(path.join(target, "review-cases"));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
+  }
+  for (const key of cases) {
+    await rewriteJson(path.join(target, "review-cases", key, "card.json"), (card) => memberVisible(card, false));
   }
 }
 

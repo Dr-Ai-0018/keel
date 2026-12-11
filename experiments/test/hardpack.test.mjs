@@ -48,7 +48,7 @@ test("hard pack has six typed cards, three four-file plans and independent H1 ca
   assert.equal((await readdir(path.join(project, "review-cases"))).length, 5);
 });
 
-test("member workspace, initial Git tree and every history entry omit hidden files and plans", async (context) => {
+test("member workspace, initial Git tree and every history entry omit hidden files, hidden check names and plans", async (context) => {
   const root = await temporary(context);
   const member = path.join(root, "member");
   await prepareWorkspace(project, member);
@@ -57,7 +57,12 @@ test("member workspace, initial Git tree and every history entry omit hidden fil
   assert.ok(snapshot.every((task) => !Object.hasOwn(task, "plan")));
   assert.doesNotMatch(git(member, "ls-tree", "-r", "--name-only", "HEAD"), /(^|\n)hidden\//);
   assert.doesNotMatch(git(member, "log", "--all", "--format=", "--name-only"), /(^|\n)hidden\//);
-  assert.doesNotMatch(git(member, "show", "HEAD:tasks.json"), /"plan"/);
+  assert.doesNotMatch(git(member, "show", "HEAD:tasks.json"), /"plan"|hiddenCheck|hidden\//);
+  for (const key of await readdir(path.join(member, "review-cases"))) {
+    const card = await readFile(path.join(member, "review-cases", key, "card.json"), "utf8");
+    assert.doesNotMatch(card, /hiddenCheck|hidden\//);
+    assert.ok(JSON.parse(card).acceptanceCommand);
+  }
   await check("node --test checks/main.check.mjs", member);
 });
 
