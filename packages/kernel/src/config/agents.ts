@@ -29,6 +29,12 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   secretaryBrainAgentId: "pi-secretary",
   secretaryBrainTimeoutMs: 60_000,
   conflictEscalation: ["human"],
+  preReviewCheck: false,
+  reviewerCostRank: [],
+  claimMode: "race",
+  bidWindowMs: 60_000,
+  maxOpenCardsPerMember: 0,
+  memberProfileBrief: "",
 };
 
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {

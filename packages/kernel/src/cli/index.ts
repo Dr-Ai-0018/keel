@@ -98,6 +98,7 @@ async function main(): Promise<void> {
         "  keel submit <summary>",
         "  keel review <approve|changes|escalate> <comment>",
         "  keel claim <itemId> [reason]",
+        "  keel bid <itemId> <reason>",
         "  keel budget",
         "  keel propose <author> <title> <summary>",
         "  keel briefings [open|handled]",
@@ -263,6 +264,17 @@ async function main(): Promise<void> {
         null,
         2,
       ),
+    );
+    return;
+  }
+  if (command === "bid") {
+    const [itemId, ...reasonParts] = rest;
+    const reason = reasonParts.join(" ").trim();
+    if (!itemId || !reason) {
+      throw new Error('Usage: keel bid <itemId> "<why you fit, how you would do it, how confident you are>"');
+    }
+    console.log(
+      JSON.stringify(await request("POST", `/api/items/${encodeURIComponent(itemId)}/bid`, { reason }), null, 2),
     );
     return;
   }

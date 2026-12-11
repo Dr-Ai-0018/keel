@@ -40,10 +40,13 @@ export type LedgerEventKind =
   | "item.reviewed"
   | "secretary.recommended"
   | "review.requested"
+  | "review.check"
   | "review.verdict"
   | "review.run_failed"
   | "review.stalled"
   | "swarm.offered"
+  | "swarm.bid"
+  | "secretary.allocated"
   | "claim.contested"
   | "budget.exhausted"
   | "worktree.created"
@@ -56,7 +59,7 @@ export type LedgerEventKind =
 
 export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
 
-export type RunPurpose = "task" | "review" | "swarm_offer" | "recommend";
+export type RunPurpose = "task" | "review" | "swarm_offer" | "swarm_bid" | "recommend";
 
 export type ArtifactKind = "diff" | "doc" | "test" | "note";
 
@@ -89,6 +92,18 @@ export interface AutonomyConfig {
   secretaryBrainAgentId: string | null;
   secretaryBrainTimeoutMs: number;
   conflictEscalation: ConflictEscalationOption[];
+  /** Run the card's payload.acceptanceCommand before asking a member to peer-review it. */
+  preReviewCheck: boolean;
+  /** Member ids from cheapest to most expensive; used to break ties when picking reviewers. */
+  reviewerCostRank: string[];
+  /** "race": first `keel claim` wins. "bid": members bid with reasons, the secretary allocates. */
+  claimMode: "race" | "bid";
+  /** Bid mode: how long bids are collected before the secretary allocates. */
+  bidWindowMs: number;
+  /** Bid mode: max unfinished cards (editing or in review) per member; 0 = no limit. */
+  maxOpenCardsPerMember: number;
+  /** Bid mode: member profile summary (e.g. from past rounds) shown to the secretary. */
+  memberProfileBrief: string;
 }
 
 export interface BudgetLimits {

@@ -388,6 +388,24 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         return;
       }
 
+      const bidMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/bid$/);
+      if (method === "POST" && bidMatch) {
+        if (!tokenCtx || tokenCtx.purpose !== "swarm_bid") {
+          throw new KernelError("Only a bid run token can bid for a card.", 403, "BID_REQUIRES_BID_RUN");
+        }
+        const itemId = decodeURIComponent(bidMatch[1] ?? "");
+        const body = await readJsonBody(req, kernel.config.maxBodyBytes);
+        const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+        const bids = (tokenCtx.offerBids ??= []);
+        if (!bids.includes(itemId) && bids.length >= 2) {
+          throw new KernelError("You may bid for at most 2 cards per round; stop now.", 409, "BID_LIMIT");
+        }
+        const bid = kernel.autonomy.recordBid(itemId, tokenCtx.agentId, reason);
+        if (!bids.includes(itemId)) bids.push(itemId);
+        sendJson(req, res, 200, bid);
+        return;
+      }
+
       const claimMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/(claim|release)$/);
       if (method === "POST" && claimMatch) {
         const itemId = decodeURIComponent(claimMatch[1] ?? "");
@@ -405,6 +423,13 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             : String(body.agentId ?? body.owner ?? "member");
           const reason = typeof body.reason === "string" ? body.reason : undefined;
           const isSelfClaim = Boolean(tokenCtx) || body.self === true;
+          if (tokenCtx && kernel.autonomy.getConfig().claimMode === "bid") {
+            throw new KernelError(
+              'Cards are allocated by the secretary in this mode; bid with keel bid <itemId> "<reason>" instead.',
+              409,
+              "BID_MODE",
+            );
+          }
           if (tokenCtx?.purpose === "swarm_offer" && tokenCtx.offerClaimedItemId) {
             throw new KernelError(
               `This offer already claimed ${tokenCtx.offerClaimedItemId}; stop now and start the work in its own run.`,

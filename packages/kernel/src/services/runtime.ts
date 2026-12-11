@@ -60,6 +60,8 @@ export interface RunTokenContext {
   submitSummary?: string;
   /** Card already claimed during this swarm offer run (one claim per offer). */
   offerClaimedItemId?: string;
+  /** Cards bid on during this bid run. */
+  offerBids?: string[];
 }
 
 export interface EnqueueRunOptions {
@@ -103,7 +105,7 @@ function mapLegacyStatus(raw: string): RunState {
 }
 
 function mapPurpose(raw: unknown): RunPurpose {
-  if (raw === "review" || raw === "swarm_offer" || raw === "recommend") {
+  if (raw === "review" || raw === "swarm_offer" || raw === "swarm_bid" || raw === "recommend") {
     return raw;
   }
   return "task";
@@ -679,6 +681,13 @@ export class RuntimeService {
         "Your working directory is a throwaway read-only snapshot of the main branch. Read whatever helps you decide, but do not edit files or start the work here; anything you change here is discarded.",
         "Claims are first come, first served. If the claim succeeds, stop immediately: the work starts in a separate run in your own working copy. If it fails because someone else already owns the card, pick another card or stop. Claim at most one card per offer.",
       ].join("\n");
+    } else if (purpose === "swarm_bid") {
+      writebackInstructions = [
+        "Keel Bid Command (KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
+        '- Bid for a card: keel bid <itemId> "<why you fit, how you would do it, how confident you are>"',
+        "- Or bid for nothing this round.",
+        "Decide from the card titles, summaries and acceptance commands only; do not explore the repository or edit files. You may bid for at most 2 cards. The secretary allocates after the bidding window closes; then stop.",
+      ].join("\n");
     } else if (slice) {
       writebackInstructions = [
         "Keel Write-Back Commands (environment KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
@@ -1071,7 +1080,7 @@ export class RuntimeService {
     // Offers and peer reviews only look and decide; give them a throwaway checkout so
     // stray writes can never dirty the main checkout (which would block later merges).
     let scratch: ScratchWorktree | null = null;
-    if ((purpose === "swarm_offer" || purpose === "review") && !options.cwd && this.worktree) {
+    if ((purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review") && !options.cwd && this.worktree) {
       try {
         scratch = await this.worktree.createScratchWorktree(
           baseCwd,

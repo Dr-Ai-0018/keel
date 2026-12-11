@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   AgentDescriptor,
@@ -22,6 +23,33 @@ import type { WorktreeService } from "./worktree.ts";
 
 /** Review runs that fail or end without a verdict before the card is escalated / recorded as stalled. */
 const MAX_REVIEW_RUN_FAILURES = 3;
+const ACCEPTANCE_TIMEOUT_MS = 120_000;
+
+/** Run a card's acceptance command (set by whoever created the card) in a throwaway checkout. */
+function runAcceptanceCommand(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, { cwd, shell: true, windowsHide: true });
+    let output = "";
+    const append = (chunk: unknown): void => {
+      output = (output + String(chunk)).slice(-20_000);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+    const timer = setTimeout(() => child.kill(), timeoutMs);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ passed: false, exitCode: null, output: `${output}${err.message}` });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ passed: code === 0, exitCode: code, output });
+    });
+  });
+}
 
 const VALID_CONFLICT_ESCALATIONS = new Set<ConflictEscalationOption>(["human", "peer_arbiter", "all_vote"]);
 
@@ -108,6 +136,9 @@ export class AutonomyService {
   private readonly lastOfferByAgent = new Map<string, { at: number; claimableKey: string }>();
   private swarmTimer: ReturnType<typeof setTimeout> | null = null;
   private swarmRecheckTimer: ReturnType<typeof setTimeout> | null = null;
+  private bidTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly bids = new Map<string, Array<{ agentId: string; reason: string; at: number }>>();
+  private allocating = false;
   private disposed = false;
 
   constructor(
@@ -137,7 +168,11 @@ export class AutonomyService {
   }
 
   getConfig(): AutonomyConfig {
-    return { ...this.config, conflictEscalation: [...this.config.conflictEscalation] };
+    return {
+      ...this.config,
+      conflictEscalation: [...this.config.conflictEscalation],
+      reviewerCostRank: [...this.config.reviewerCostRank],
+    };
   }
 
   updateConfig(patch: Partial<AutonomyConfig>): AutonomyConfig {
@@ -145,7 +180,16 @@ export class AutonomyService {
       patch.conflictEscalation !== undefined
         ? normalizeConflictEscalation(patch.conflictEscalation)
         : this.config.conflictEscalation;
-    this.config = { ...this.config, ...patch, conflictEscalation: nextConflictEscalation };
+    const nextCostRank =
+      patch.reviewerCostRank !== undefined
+        ? (Array.isArray(patch.reviewerCostRank) ? patch.reviewerCostRank.filter((id) => typeof id === "string") : [])
+        : this.config.reviewerCostRank;
+    this.config = {
+      ...this.config,
+      ...patch,
+      conflictEscalation: nextConflictEscalation,
+      reviewerCostRank: nextCostRank,
+    };
     if (this.config.enabled) {
       this.scheduleSwarmCheck();
     } else if (this.swarmRecheckTimer) {
@@ -164,6 +208,10 @@ export class AutonomyService {
     if (this.swarmRecheckTimer) {
       clearTimeout(this.swarmRecheckTimer);
       this.swarmRecheckTimer = null;
+    }
+    if (this.bidTimer) {
+      clearTimeout(this.bidTimer);
+      this.bidTimer = null;
     }
     for (const unsub of this.unsubscribers) {
       unsub();
@@ -710,11 +758,16 @@ export class AutonomyService {
       if (explicit) return explicit;
     }
     const author = this.runtime.getAgent(authorId);
+    // Optional cost order (cheapest first): among equally free reviewers, prefer the cheaper one.
+    const costRank = (id: string): number => {
+      const rank = this.config.reviewerCostRank.indexOf(id);
+      return rank < 0 ? this.config.reviewerCostRank.length : rank;
+    };
     const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
       [...list].sort((a, b) => {
         const busyA = (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
         const busyB = (b.status === "running" ? 1 : 0) + (b.queueLength ?? 0);
-        return busyA - busyB;
+        return busyA - busyB || costRank(a.id) - costRank(b.id);
       });
 
     if (author) {
@@ -780,7 +833,63 @@ export class AutonomyService {
         reason: "peer-review:new-submission",
       });
     }
+    const acceptanceCommand =
+      typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
+    if (this.config.preReviewCheck && acceptanceCommand) {
+      // Free machine check first; only a passing submission costs a model review.
+      void this.checkThenReview(item, authorId, submitSummary, acceptanceCommand, policy.reviewer).catch((err) => {
+        this.board.flagHighlight(
+          itemId,
+          "tianqing-secretary",
+          `自动验收出错，改为直接互审：${err instanceof Error ? err.message : String(err)}`,
+        );
+        const fresh = this.board.getItem(itemId);
+        if (fresh && fresh.ownerState === "reviewing") {
+          this.requestPeerReview(fresh, authorId, submitSummary, policy.reviewer);
+        }
+      });
+      return {};
+    }
     return this.requestPeerReview(item, authorId, submitSummary, policy.reviewer);
+  }
+
+  private async checkThenReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    command: string,
+    preferredReviewer?: string,
+  ): Promise<void> {
+    const scratch = await this.worktree.createScratchWorktree(this.runtime.getWorkspaceDir(), `check-${item.id}`, item);
+    if (!scratch) {
+      this.requestPeerReview(item, authorId, submitSummary, preferredReviewer);
+      return;
+    }
+    let result: { passed: boolean; exitCode: number | null; output: string };
+    try {
+      result = await runAcceptanceCommand(command, scratch.path, ACCEPTANCE_TIMEOUT_MS);
+    } finally {
+      await this.worktree.removeScratchWorktree(scratch);
+    }
+    const tail = result.output.slice(-1500);
+    this.board.appendEvent(
+      "tianqing-secretary",
+      "review.check",
+      { itemId: item.id, command, passed: result.passed, exitCode: result.exitCode, outputTail: tail.slice(-500) },
+      item.id,
+    );
+    const fresh = this.board.getItem(item.id);
+    if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing" || this.disposed) return;
+    if (result.passed) {
+      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, new Set(), command);
+      return;
+    }
+    this.submitPeerReview(
+      item.id,
+      "tianqing-secretary",
+      "changes",
+      `自动验收没通过（${command}，退出码 ${result.exitCode ?? "超时"}）。请修好后重新提交。输出末尾：\n${tail}`,
+    );
   }
 
   private requestPeerReview(
@@ -789,6 +898,7 @@ export class AutonomyService {
     submitSummary: string,
     preferredReviewer?: string,
     exclude: ReadonlySet<string> = new Set(),
+    passedCheck?: string,
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
     const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude);
@@ -807,8 +917,11 @@ export class AutonomyService {
       `Author: ${authorId}`,
       `Submission summary: ${submitSummary}`,
       "",
-      "Your working directory is a read-only snapshot of this submission: read files and run the checks, but do not edit anything.",
-      "Inspect the task requirements, artifacts, and diff carefully, then record your review decision using ONE of:",
+      ...(passedCheck ? [`The card's acceptance check already passed automatically: ${passedCheck}`] : []),
+      "Your working directory is a read-only snapshot of this submission.",
+      "By default focus on the diff: does it do what the card asks, and does it delete or break anything that already existed on the main branch, or touch files outside the card's scope?",
+      "You may read other files when you need context to judge, but never modify code here.",
+      "Then record your review decision using ONE of:",
       '- Approve: keel review approve "<concise approval note>"',
       '- Request changes: keel review changes "<specific actionable issues to fix>"',
       '- Escalate to human (if ambiguous or disputed): keel review escalate "<reason for human decision>"',
@@ -1294,9 +1407,11 @@ export class AutonomyService {
     const cooldownMs = Math.max(0, this.config.swarmCooldownMs);
     const reofferMs = Math.max(cooldownMs, this.config.swarmReofferMs);
 
+    const bidMode = this.config.claimMode === "bid";
     const idleMembers = this.runtime
       .listAgents()
-      .filter((a) => a.role === "member" && a.status === "idle" && (a.queueLength ?? 0) === 0);
+      .filter((a) => a.role === "member" && a.status === "idle" && (a.queueLength ?? 0) === 0)
+      .filter((a) => !bidMode || this.remainingCapacity(a.id) > 0);
 
     let offeredCount = 0;
     let nextWaitMs: number | null = null;
@@ -1324,21 +1439,34 @@ export class AutonomyService {
       const cardLines = claimable
         .map((c) => `- [${c.id}] ${c.title}: ${c.summary}`)
         .join("\n");
-      const prompt = [
-        "The shared blackboard currently has self-claimable tasks available:",
-        cardLines,
-        "",
-        "Take your time: you may read the repository and the cards' acceptance checks before deciding.",
-        'When you have decided, run: keel claim <itemId> "<short reason>". Claims are first come, first served.',
-        "If the claim succeeds, stop right away; the work itself starts in a separate run in your own working copy.",
-        "If the claim is rejected because the card is already owned, choose another card from the list or stop.",
-        "Claim at most one card. Do not edit any files during this offer. You may also choose not to claim any task right now.",
-      ].join("\n");
+      const windowSeconds = Math.round(this.config.bidWindowMs / 1000);
+      const prompt = bidMode
+        ? [
+            "Cards open for bidding:",
+            cardLines,
+            "",
+            'Bid for the card(s) you are best suited to (at most 2): keel bid <itemId> "<why you fit, how you would do it, how confident you are>"',
+            "Decide from this list only: do not explore the repository and do not edit files.",
+            `Bidding stays open for about ${windowSeconds} seconds; then the secretary allocates cards using everyone's bids and track record, so speed does not matter.`,
+            "After bidding, stop. You may also bid for nothing this round.",
+          ].join("\n")
+        : [
+            "The shared blackboard currently has self-claimable tasks available:",
+            cardLines,
+            "",
+            "Take your time: you may read the repository and the cards' acceptance checks before deciding.",
+            'When you have decided, run: keel claim <itemId> "<short reason>". Claims are first come, first served.',
+            "If the claim succeeds, stop right away; the work itself starts in a separate run in your own working copy.",
+            "If the claim is rejected because the card is already owned, choose another card from the list or stop.",
+            "Claim at most one card. Do not edit any files during this offer. You may also choose not to claim any task right now.",
+          ].join("\n");
 
       try {
         const queued = this.runtime.enqueueRun(member.id, prompt, {
-          purpose: "swarm_offer",
-          timeoutMs: this.config.swarmOfferTimeoutMs,
+          purpose: bidMode ? "swarm_bid" : "swarm_offer",
+          timeoutMs: bidMode
+            ? Math.min(this.config.swarmOfferTimeoutMs, this.config.bidWindowMs)
+            : this.config.swarmOfferTimeoutMs,
           useWorktree: false,
           requireSubmission: false,
         });
@@ -1364,7 +1492,196 @@ export class AutonomyService {
     if (nextWaitMs !== null) {
       this.scheduleNextSwarmRecheck(nextWaitMs);
     }
+    if (bidMode && offeredCount > 0 && !this.bidTimer) {
+      // Small grace so bids sent at the very end of the window still count.
+      this.bidTimer = setTimeout(() => {
+        this.bidTimer = null;
+        void this.allocateBids();
+      }, Math.max(50, this.config.bidWindowMs) + Math.min(2_000, this.config.bidWindowMs / 10));
+      this.bidTimer.unref?.();
+    }
 
     return offeredCount;
   }
+
+  // ----- Bid mode: members bid with reasons, the secretary allocates -----
+
+  private openCardCount(agentId: string): number {
+    return this.board.listItems({ zone: "tasks", status: "active" }).filter((item) => item.owner === agentId).length;
+  }
+
+  private remainingCapacity(agentId: string): number {
+    const max = this.config.maxOpenCardsPerMember;
+    return max > 0 ? Math.max(0, max - this.openCardCount(agentId)) : Number.POSITIVE_INFINITY;
+  }
+
+  recordBid(itemId: string, agentId: string, reason: string): { itemId: string; agentId: string; bidders: number } {
+    if (this.config.claimMode !== "bid") {
+      throw new KernelError("Bidding is not enabled; use keel claim.", 409, "NOT_BID_MODE");
+    }
+    if (!reason) {
+      throw new KernelError("A bid needs a reason: why you fit, how you would do it, how confident you are.", 400, "BID_REASON_REQUIRED");
+    }
+    if (!this.listSelfClaimableItems().some((item) => item.id === itemId)) {
+      throw new KernelError(`Card ${itemId} is not open for bidding (already allocated or not ready).`, 409, "ITEM_NOT_OPEN");
+    }
+    const list = (this.bids.get(itemId) ?? []).filter((bid) => bid.agentId !== agentId);
+    list.push({ agentId, reason: reason.slice(0, 600), at: Date.now() });
+    this.bids.set(itemId, list);
+    this.board.appendEvent(agentId, "swarm.bid", { itemId, agentId, reason: reason.slice(0, 600) }, itemId);
+    return { itemId, agentId, bidders: list.length };
+  }
+
+  /** Close the bidding window: let the secretary allocate, falling back to a simple rule. */
+  async allocateBids(): Promise<number> {
+    if (this.allocating || this.disposed || !this.config.enabled) return 0;
+    this.allocating = true;
+    let assigned = 0;
+    try {
+      const open = this.listSelfClaimableItems();
+      if (open.length === 0) {
+        this.bids.clear();
+        return 0;
+      }
+      const members = this.runtime.listAgents().filter((a) => a.role === "member");
+      const capacity = new Map(members.map((m) => [m.id, this.remainingCapacity(m.id)]));
+      const bids = open.flatMap((item) => (this.bids.get(item.id) ?? []).map((bid) => ({ itemId: item.id, ...bid })));
+
+      let plan: AllocationEntry[] = [];
+      let source: "llm" | "rule" = "rule";
+      let fallbackReason: string | undefined;
+      const brainId = this.config.secretaryBrainAgentId;
+      const brain = brainId ? this.runtime.getAgent(brainId) : null;
+      if (brain) {
+        try {
+          plan = await this.allocateWithSecretary(brain, open, bids, members, capacity);
+          source = "llm";
+        } catch (err) {
+          fallbackReason = err instanceof Error ? err.message : String(err);
+        }
+      } else {
+        fallbackReason = "未配置小秘书大脑";
+      }
+      if (source === "rule") {
+        plan = this.allocateByRule(open, bids, members, capacity);
+      }
+
+      const taken = new Set<string>();
+      for (const entry of plan) {
+        const item = this.board.getItem(entry.itemId);
+        const left = capacity.get(entry.agentId) ?? 0;
+        if (!item || item.owner || item.status !== "active" || taken.has(entry.itemId) || left <= 0) continue;
+        if (this.budget.isExhausted()) break;
+        try {
+          this.claimItemForAgent(entry.itemId, entry.agentId, `小秘书分配：${entry.reason}`, { self: false });
+        } catch {
+          continue;
+        }
+        taken.add(entry.itemId);
+        capacity.set(entry.agentId, left - 1);
+        assigned += 1;
+        this.board.appendEvent(
+          "tianqing-secretary",
+          "secretary.allocated",
+          {
+            itemId: entry.itemId,
+            agentId: entry.agentId,
+            reason: entry.reason,
+            source,
+            bidders: bids.filter((bid) => bid.itemId === entry.itemId).map((bid) => bid.agentId),
+            ...(fallbackReason ? { fallbackReason } : {}),
+          },
+          entry.itemId,
+        );
+      }
+      for (const item of open) this.bids.delete(item.id);
+      return assigned;
+    } finally {
+      this.allocating = false;
+      if (!this.disposed && this.config.enabled) this.scheduleSwarmCheck();
+    }
+  }
+
+  private allocateByRule(
+    open: BoardItem[],
+    bids: Array<{ itemId: string; agentId: string; reason: string; at: number }>,
+    members: AgentDescriptor[],
+    capacity: Map<string, number>,
+  ): AllocationEntry[] {
+    const left = new Map(capacity);
+    const plan: AllocationEntry[] = [];
+    const take = (itemId: string, agentId: string, reason: string): void => {
+      plan.push({ itemId, agentId, reason });
+      left.set(agentId, (left.get(agentId) ?? 0) - 1);
+    };
+    for (const item of open) {
+      const bidders = bids
+        .filter((bid) => bid.itemId === item.id && (left.get(bid.agentId) ?? 0) > 0)
+        .sort((a, b) => (left.get(b.agentId) ?? 0) - (left.get(a.agentId) ?? 0) || a.at - b.at);
+      if (bidders[0]) {
+        take(item.id, bidders[0].agentId, "规则兜底：报名者中手上活最少的");
+        continue;
+      }
+      const idle = members
+        .filter((m) => m.status === "idle" && (m.queueLength ?? 0) === 0 && (left.get(m.id) ?? 0) > 0)
+        .filter((m) => !plan.some((p) => p.agentId === m.id))
+        .sort((a, b) => (left.get(b.id) ?? 0) - (left.get(a.id) ?? 0));
+      if (idle[0]) take(item.id, idle[0].id, "规则兜底：无人报名，派给空闲成员");
+    }
+    return plan;
+  }
+
+  private async allocateWithSecretary(
+    brain: AgentDescriptor,
+    open: BoardItem[],
+    bids: Array<{ itemId: string; agentId: string; reason: string }>,
+    members: AgentDescriptor[],
+    capacity: Map<string, number>,
+  ): Promise<AllocationEntry[]> {
+    const memberBriefs = members.map((m) => {
+      const cap = capacity.get(m.id) ?? 0;
+      return {
+        agentId: m.id,
+        idle: m.status === "idle" && (m.queueLength ?? 0) === 0,
+        openCards: this.openCardCount(m.id),
+        remainingCapacity: Number.isFinite(cap) ? cap : "unlimited",
+        thisRound: this.collectMemberStats(m.id),
+      };
+    });
+    const prompt = [
+      "You are the Keel secretary. Allocate the open cards below to members.",
+      "Rules: each card goes to at most one member; never exceed a member's remaining capacity;",
+      "prefer bidders whose reasons and track record fit the card; when fit is similar, spread work fairly instead of favouring whoever is fastest;",
+      "a card nobody bid for may go to an idle member with capacity, or stay open for the next round.",
+      "Give each choice one short Chinese sentence as the reason.",
+      'Return STRICT JSON ONLY: {"assignments":[{"itemId":"<id>","agentId":"<id>","reason":"<why>"}]}',
+      "",
+      `Open cards: ${JSON.stringify(open.map((item) => ({ itemId: item.id, title: item.title, summary: item.summary.slice(0, 300) })))}`,
+      `Bids: ${JSON.stringify(bids.map(({ itemId, agentId, reason }) => ({ itemId, agentId, reason })))}`,
+      `Members: ${JSON.stringify(memberBriefs)}`,
+      `Track record from past rounds:\n${this.config.memberProfileBrief || "(none yet)"}`,
+    ].join("\n");
+    const output = await this.runtime.invokeDirectForSecretary(brain, prompt, this.config.secretaryBrainTimeoutMs);
+    const parsed = extractJsonFromText(output) as { assignments?: unknown };
+    if (!Array.isArray(parsed?.assignments)) {
+      throw new Error("Missing assignments array in secretary JSON");
+    }
+    const openIds = new Set(open.map((item) => item.id));
+    const memberIds = new Set(members.map((m) => m.id));
+    return parsed.assignments.flatMap((raw) => {
+      if (!raw || typeof raw !== "object") return [];
+      const entry = raw as Record<string, unknown>;
+      const itemId = typeof entry.itemId === "string" ? entry.itemId.trim() : "";
+      const agentId = typeof entry.agentId === "string" ? entry.agentId.trim() : "";
+      if (!openIds.has(itemId) || !memberIds.has(agentId)) return [];
+      const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim().slice(0, 200) : "小秘书分配";
+      return [{ itemId, agentId, reason }];
+    });
+  }
+}
+
+interface AllocationEntry {
+  itemId: string;
+  agentId: string;
+  reason: string;
 }
