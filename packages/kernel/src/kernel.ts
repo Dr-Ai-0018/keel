@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { loadConfig, type KernelConfig } from "./config/index.ts";
 import { loadProjectConfig } from "./config/agents.ts";
@@ -34,6 +36,16 @@ export function createKernel(
   options: { mockHandler?: MockHandler; autoWake?: boolean; maxAutoWakeHops?: number } = {},
 ): KeelKernel {
   const config = loadConfig(overrides);
+  // An in-memory kernel (tests, probes) is throwaway: unless a workspace is given explicitly it gets
+  // its own temp workspace, removed on close() together with any worktrees made next to it. This keeps
+  // throwaway kernels from creating worktrees and branches inside whatever repository cwd happens to be.
+  const ephemeralWorkspace =
+    config.dbPath === ":memory:" && overrides.workspaceDir === undefined && !process.env.KEEL_WORKSPACE_DIR
+      ? fs.mkdtempSync(path.join(os.tmpdir(), "keel-ephemeral-"))
+      : null;
+  if (ephemeralWorkspace) {
+    config.workspaceDir = ephemeralWorkspace;
+  }
   fs.mkdirSync(config.workspaceDir, { recursive: true });
   const db = openDatabase(config.dbPath);
   const bus = new KernelEventBus();
@@ -111,6 +123,10 @@ export function createKernel(
       dispatcher.dispose();
       secretary.dispose();
       db.close();
+      if (ephemeralWorkspace) {
+        fs.rmSync(ephemeralWorkspace, { recursive: true, force: true });
+        fs.rmSync(`${ephemeralWorkspace}-worktrees`, { recursive: true, force: true });
+      }
     },
   };
 }

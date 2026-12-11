@@ -1,4 +1,3 @@
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentDescriptor, BoardItem, DivergenceOption, KeelPayload } from "@keel/shared";
@@ -284,7 +283,7 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
 export function createDemoKernel(options: { simulateThinking?: boolean } = {}): KeelKernel {
   const simulateThinking = options.simulateThinking ?? true;
   const kernel = createKernel(
-    { dbPath: ":memory:", workspaceDir: path.join(os.tmpdir(), "keel-demo-workspace") },
+    { dbPath: ":memory:" },
     {
       autoWake: true,
       maxAutoWakeHops: 2,

@@ -4,7 +4,7 @@
 
 ## 跑一轮
 
-在 Keel 根目录执行，按需将 `C0` 换成 `C1`、`C2`、`C3`。`--dry-run` 仍启动真实内核，只替换成员适配器，不调用真实模型。
+在 Keel 根目录执行，按需将 `C0` 换成 `C1`、`C2`、`C3`。`--dry-run` 仍启动真实内核，只替换成员适配器，不调用真实模型。模拟轮跑完会打印报告，然后删除本轮运行目录和工作副本目录；加 `--keep-dry-run` 可保留。模拟轮失败时保留目录，方便排查。
 
 ```powershell
 node experiments/run.mjs --project ledgerlite --condition C0 --rep 1 --budget-usd 0 --timeout-min 5 --dry-run

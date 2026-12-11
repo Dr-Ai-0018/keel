@@ -1,5 +1,5 @@
 import { fork, spawnSync } from "node:child_process";
-import { appendFile, cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -17,7 +17,7 @@ import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 const conditions = ["C0", "C1", "C2", "C3"];
 const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
   + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
-  + "[--dry-run [--mock-decline-offers] [--mock-no-submit <agentId>] [--mock-block-conflicts]]";
+  + "[--dry-run [--keep-dry-run] [--mock-decline-offers] [--mock-no-submit <agentId>] [--mock-block-conflicts]]";
 const pollMs = 200;
 const runsLimit = 200;
 const itemPath = (id) => `/api/items/${encodeURIComponent(id)}`;
@@ -32,6 +32,7 @@ export function optionsFromArgs(args) {
       prices: { type: "string" },
       "stall-min": { type: "string", default: "2" },
       "dry-run": { type: "boolean", default: false },
+      "keep-dry-run": { type: "boolean", default: false },
       "mock-decline-offers": { type: "boolean", default: false },
       "mock-no-submit": { type: "string" },
       "mock-block-conflicts": { type: "boolean", default: false },
@@ -47,6 +48,7 @@ export function optionsFromArgs(args) {
   const mockDeclineOffers = values["mock-decline-offers"];
   const mockNoSubmit = values["mock-no-submit"];
   const mockBlockConflicts = values["mock-block-conflicts"];
+  const keepDryRun = values["keep-dry-run"];
   if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
       || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
@@ -54,11 +56,12 @@ export function optionsFromArgs(args) {
       || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
       || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))
       || (mockBlockConflicts && (!dryRun || !["C2", "C3"].includes(condition)))
-      || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))) {
+      || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))
+      || (keepDryRun && !dryRun)) {
     throw new Error(usage);
   }
   return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers,
-    mockNoSubmit, mockBlockConflicts, pricesFile: values.prices };
+    mockNoSubmit, mockBlockConflicts, keepDryRun, pricesFile: values.prices };
 }
 
 function git(cwd, ...args) {
@@ -634,7 +637,16 @@ if (isMain(import.meta.url)) {
   if (process.argv.includes("--help")) console.log(usage);
   else {
     try {
-      await runExperiment(optionsFromArgs(process.argv.slice(2)));
+      const options = optionsFromArgs(process.argv.slice(2));
+      const { cwd } = await runExperiment(options);
+      if (options.dryRun && !options.keepDryRun) {
+        // Mock rounds only validate the flow: print the report, then remove the run dir and its worktrees.
+        // Failed rounds throw above and keep their directory for debugging.
+        console.log(await readFile(path.join(cwd, "out", "report.md"), "utf8"));
+        await rm(cwd, { recursive: true, force: true });
+        await rm(`${cwd}-worktrees`, { recursive: true, force: true });
+        console.log("模拟轮目录已清理（加 --keep-dry-run 可保留）");
+      }
     } catch (error) {
       console.error(error.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION" ? usage : error.message);
       process.exitCode = 1;

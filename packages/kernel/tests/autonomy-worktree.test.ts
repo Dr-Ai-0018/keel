@@ -412,7 +412,8 @@ test("M6b: worktree isolates writes, auto-commits with project format, merges wi
     assert.equal(approveRes.status, 200);
     assert.equal(fs.readFileSync(path.join(repoDir, "feature.txt"), "utf8").trim(), "hello from worktree");
 
-    const logMsg = runGit(repoDir, ["log", "-n", "2", "--pretty=%s"]);
+    // The card's commit is the merge's second parent (date order alone is ambiguous within one second).
+    const logMsg = runGit(repoDir, ["log", "-1", "--pretty=%s", "HEAD^2"]);
     assert.ok(logMsg.includes(`chore: Clean feature（keel ${tClean.id}）`), `Unexpected git log: ${logMsg}`);
 
     const events = kernel.board.listEvents(0, 200);
