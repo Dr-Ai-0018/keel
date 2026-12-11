@@ -194,6 +194,12 @@ test("EXP-2 protocol: C4 (bid + secretary) requires protocol 2; protocol default
   assert.throws(() => optionsFromArgs([...args, "--condition", "C3", "--protocol", "3"]));
 });
 
+test("only C0 accepts a single agent as a solo baseline", () => {
+  const args = ["--project", "ledgerlite-hard", "--rep", "1", "--budget-usd", "1", "--timeout-min", "5", "--agents", "pi-member"];
+  assert.deepEqual(optionsFromArgs([...args, "--condition", "C0"]).agentIds, ["pi-member"]);
+  assert.throws(() => optionsFromArgs([...args, "--condition", "C3"]));
+});
+
 test("C2 supervision routes an unsubmitted conflict through human recovery and waits for the final decision", async () => {
   const card = { id: "card", zone: "tasks", status: "active", owner: "a", ownerState: "editing",
     payload: { exp: { key: "card" }, autonomy: { selfClaim: true } } };

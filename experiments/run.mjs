@@ -60,7 +60,7 @@ export function optionsFromArgs(args) {
   const keepDryRun = values["keep-dry-run"];
   const protocol = Number(values.protocol);
   if (!["ledgerlite", "ledgerlite-hard"].includes(project) || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
-      || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
+      || agentIds.length < (condition === "C0" ? 1 : 2) || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
       || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
