@@ -9,14 +9,20 @@ import {
 } from "./common.mjs";
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { analyze } from "./metrics.mjs";
-import { buildProfiles } from "./profiles.mjs";
+import { buildProfiles, formatProfileBrief } from "./profiles.mjs";
+import { existsSync } from "node:fs";
 import { hasConflictDecision, isOpenMergeConflict, mergeConflictOption, recoverMergeConflicts } from "./merge-conflicts.mjs";
 import { printModelConfigs, readModelConfigs, readRunModelEvidence } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
-const conditions = ["C0", "C1", "C2", "C3"];
-const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3 --rep 1 "
+const conditions = ["C0", "C1", "C2", "C3", "C4"];
+// C4 (EXP-2): members bid with reasons, the secretary allocates; otherwise like C3.
+const isSwarm = (condition) => ["C2", "C3", "C4"].includes(condition);
+const isFullAuto = (condition) => condition === "C3" || condition === "C4";
+// EXP-2 protocol: reviewers ordered cheapest first (from EXP-1 per-review cost).
+const reviewerCostRank = ["pi-member", "dsh-member", "codex-member", "claude-member", "agy-member", "grok-member"];
+const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3|C4 --rep 1 [--protocol 1|2] "
   + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
   + "[--dry-run [--keep-dry-run] [--mock-decline-offers] [--mock-no-submit <agentId>] [--mock-block-conflicts]]";
 const pollMs = 200;
@@ -34,6 +40,7 @@ export function optionsFromArgs(args) {
       "stall-min": { type: "string", default: "2" },
       "dry-run": { type: "boolean", default: false },
       "keep-dry-run": { type: "boolean", default: false },
+      protocol: { type: "string", default: "1" },
       "mock-decline-offers": { type: "boolean", default: false },
       "mock-no-submit": { type: "string" },
       "mock-block-conflicts": { type: "boolean", default: false },
@@ -50,19 +57,21 @@ export function optionsFromArgs(args) {
   const mockNoSubmit = values["mock-no-submit"];
   const mockBlockConflicts = values["mock-block-conflicts"];
   const keepDryRun = values["keep-dry-run"];
+  const protocol = Number(values.protocol);
   if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
       || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
       || timeoutMs > 2_147_483_647 || !Number.isSafeInteger(stallMs) || stallMs < 500
-      || (mockDeclineOffers && (!dryRun || !["C2", "C3"].includes(condition)))
-      || (mockBlockConflicts && (!dryRun || !["C2", "C3"].includes(condition)))
+      || (mockDeclineOffers && (!dryRun || !isSwarm(condition)))
+      || (mockBlockConflicts && (!dryRun || !isSwarm(condition)))
+      || ![1, 2].includes(protocol) || (condition === "C4" && protocol !== 2)
       || (mockNoSubmit !== undefined && (!dryRun || !agentIds.includes(mockNoSubmit)))
       || (keepDryRun && !dryRun)) {
     throw new Error(usage);
   }
   return { project, condition, rep, agentIds, budgetUsd, timeoutMs, stallMs, dryRun, mockDeclineOffers,
-    mockNoSubmit, mockBlockConflicts, keepDryRun, pricesFile: values.prices };
+    mockNoSubmit, mockBlockConflicts, keepDryRun, protocol, pricesFile: values.prices };
 }
 
 function git(cwd, ...args) {
@@ -125,7 +134,7 @@ export function launchKernel(cwd, configPath, options) {
       KEEL_HOST: "127.0.0.1", KEEL_PORT: "0",
       KEEL_WORKSPACE_DIR: cwd, KEEL_AGENTS_CONFIG: configPath,
       KEEL_DB_PATH: path.join(cwd, ".keel-exp", "keel.sqlite"),
-      KEEL_AUTO_WAKE: options.condition === "C3" ? "1" : "0",
+      KEEL_AUTO_WAKE: isFullAuto(options.condition) ? "1" : "0",
       KEEL_RUN_TIMEOUT_MS: String(options.timeoutMs),
     },
     execArgv: [], detached: process.platform !== "win32",
@@ -223,8 +232,9 @@ async function exportRuns(api, events) {
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 }
 
-async function configure(api, options) {
-  const swarm = options.condition === "C2" || options.condition === "C3";
+async function configure(api, options, profileBrief = "") {
+  const swarm = isSwarm(options.condition);
+  const exp2 = options.protocol === 2;
   await api("PATCH", "/api/budget", {
     maxCostUsd: options.dryRun ? null : options.budgetUsd,
     maxWallMs: options.timeoutMs,
@@ -233,17 +243,23 @@ async function configure(api, options) {
     enabled: swarm,
     defaultSelfClaim: swarm,
     defaultReview: swarm ? "peer" : "human",
-    autoApproveSubtasks: options.condition === "C3",
-    secretaryBrainAgentId: options.condition === "C1" ? secretaryId : null,
-    conflictEscalation: options.condition === "C3" ? [] : ["human"],
+    autoApproveSubtasks: isFullAuto(options.condition),
+    secretaryBrainAgentId: ["C1", "C4"].includes(options.condition) ? secretaryId : null,
+    conflictEscalation: isFullAuto(options.condition) ? [] : ["human"],
+    preReviewCheck: exp2 && swarm,
+    reviewerCostRank: exp2 ? reviewerCostRank : [],
+    claimMode: options.condition === "C4" ? "bid" : "race",
+    bidWindowMs: options.dryRun ? 3_000 : 60_000,
+    maxOpenCardsPerMember: options.condition === "C4" ? 2 : 0,
+    memberProfileBrief: options.condition === "C4" ? profileBrief : "",
   });
   return autonomy;
 }
 
 async function seed(api, tasks, options) {
   const ids = new Map();
-  const swarm = options.condition === "C2" || options.condition === "C3";
-  const communication = options.condition === "C3"
+  const swarm = isSwarm(options.condition);
+  const communication = isFullAuto(options.condition)
     ? "可用 Keel 邮件、分歧和子卡与成员协作。"
     : "本条件只执行卡片与复核，请勿主动发邮件或拆子卡。互审有争议时按 Keel 流程升级。";
   await api("POST", "/api/intent", {
@@ -263,6 +279,7 @@ async function seed(api, tasks, options) {
       payload: {
         ...task.payload, keel, dependsOn,
         exp: { key: task.key, category: keel.tag ?? null, acceptance: task.acceptance },
+        ...(options.protocol === 2 ? { acceptanceCommand: task.acceptance } : {}),
         autonomy: { selfClaim: false, review: swarm ? "peer" : "human" },
       },
     });
@@ -302,7 +319,7 @@ export async function dispatchReadyTasks({ tasks, agentIds, idle, cursor, recomm
 
 export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, log, events, actions, recovery, deadline }) {
   const { condition, agentIds, itemIds, stallMs, budgetUsd } = metadata;
-  const swarm = condition === "C2" || condition === "C3";
+  const swarm = isSwarm(condition);
   const assigned = new Set();
   const claimable = new Set();
   const metered = budgetUsd > 0 || prices !== undefined;
@@ -468,12 +485,21 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
               || isOpenMergeConflict(item)) continue;
           const first = item.payload.options?.[0];
           if (!first?.id) throw new Error("升级分歧缺少可选方案");
+          const reviewTask = metadata.protocol === 2 && item.payload.reason === "peer_review_escalated"
+            ? tasks.find((task) => itemIds[task.key] === item.payload.refItemId) : undefined;
+          let chosen = first.id;
+          let note = "实验按预先约定采纳第一个选项。";
+          if (reviewTask) {
+            const workspace = acceptanceWorkspace(cwd, events, item.payload.refItemId);
+            const { passed } = await runAcceptance(reviewTask, workspace);
+            chosen = passed ? "opt-accept" : "opt-revise";
+            note = passed ? "模拟用户先跑验收，通过，采纳当前提交。" : "模拟用户先跑验收，未通过，按复核意见修改。";
+          }
           await guardDispatch();
           await api("POST", "/api/sovereign/decide", {
-            divergenceId: item.id, actor: human, action: "adopt", chosenOptionId: first.id,
-            note: "实验按预先约定采纳第一个选项。",
+            divergenceId: item.id, actor: human, action: "adopt", chosenOptionId: chosen, note,
           });
-          await log(`分歧 ${item.id} 已选第一个方案 ${first.id}`);
+          await log(`分歧 ${item.id} 已选方案 ${chosen}`);
         }
       } else {
         for (const task of pending) {
@@ -551,7 +577,7 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
   await mkdir(stateDir);
   const log = (message) => appendFile(path.join(out, "run.log"), `${new Date().toISOString()} ${message}\n`);
   const configPath = path.join(stateDir, "keel.agents.json");
-  const agents = await loadExperimentAgents({ ...options, secretary: options.condition === "C1" });
+  const agents = await loadExperimentAgents({ ...options, secretary: ["C1", "C4"].includes(options.condition) });
   await writeAgents(configPath, agents);
   const modelConfigs = await readModelConfigs(agents);
   await writeJson(path.join(out, "tasks.json"), tasks);
@@ -577,7 +603,11 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
     metadata.kernelPort = address.port;
     await api("GET", "/api/health");
     await log(`内核已启动，PID ${child.pid}，端口 ${address.port}`);
-    metadata.autonomy = await configure(api, options);
+    const profileFile = path.join(path.dirname(cwd), "profiles", "profiles.json");
+    const profileBrief = options.condition === "C4" && existsSync(profileFile)
+      ? formatProfileBrief(await readJson(profileFile)) : "";
+    metadata.profileBrief = profileBrief;
+    metadata.autonomy = await configure(api, options, profileBrief);
     metadata.itemIds = await seed(api, tasks, options);
     metadata.outcome = await supervise({ api, quiesce: child.quiesce, cwd, tasks, metadata, prices,
       log, events, actions, recovery, deadline });

@@ -143,6 +143,21 @@ export function formatProfiles(profile) {
   return lines.join("\n") + "\n";
 }
 
+/** Compact per-member summary the secretary reads when allocating cards. */
+export function formatProfileBrief(profile) {
+  return Object.entries(profile.members ?? {}).sort().map(([id, m]) => {
+    const types = Object.entries(m.types)
+      .filter(([, s]) => s.finished)
+      .map(([type, s]) => `${type} ${s.finished} 张/一次过 ${pct(s.firstPass, s.finished)}`)
+      .join("，") || "暂无完成记录";
+    const rejected = Object.values(m.types).reduce((sum, s) => sum + s.rejectedTimes, 0);
+    const lastReason = m.rejectionReasons.at(-1)?.comment;
+    const r = m.reviews;
+    return `- ${id}（${m.rounds} 轮）：${types}；被打回 ${rejected} 次${lastReason ? `（最近：${clip(lastReason, 80)}）` : ""}；`
+      + `审活 ${r.given} 次，打回 ${r.changes} 次`;
+  }).join("\n");
+}
+
 async function loadRound(dir, prices) {
   const out = path.join(dir, "out");
   const [metadata, rawTasks, events, runs] = await Promise.all(

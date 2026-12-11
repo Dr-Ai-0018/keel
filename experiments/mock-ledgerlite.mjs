@@ -152,6 +152,21 @@ export async function mockLedgerlite(agent, packet, options) {
     usage: { inputTokens: 800, outputTokens: 200, cachedInputTokens: 100, cacheCreationTokens: 50,
       ...(agent.id === "claude-member" ? { totalCostUsd: 0.0001 } : {}) },
   });
+  if (agent.id === secretaryId && packet.prompt.includes("Allocate the open cards")) {
+    // Mock secretary: each card to its first bidder with capacity; unbid cards wait for the next round.
+    const line = (label) => JSON.parse(packet.prompt.split("\n").find((l) => l.startsWith(label)).slice(label.length));
+    const open = line("Open cards: ");
+    const bids = line("Bids: ");
+    const left = new Map(line("Members: ").map((m) => [m.agentId, m.remainingCapacity === "unlimited" ? 99 : m.remainingCapacity]));
+    const assignments = [];
+    for (const card of open) {
+      const bid = bids.find((b) => b.itemId === card.itemId && left.get(b.agentId) > 0);
+      if (!bid) continue;
+      left.set(bid.agentId, left.get(bid.agentId) - 1);
+      assignments.push({ itemId: card.itemId, agentId: bid.agentId, reason: "Mock 小秘书：给第一个报名者" });
+    }
+    return mockResult(JSON.stringify({ assignments }));
+  }
   if (agent.id === secretaryId) {
     const members = JSON.parse(packet.prompt.split("\n").at(-1).slice("Members: ".length));
     const title = /^Task \[[^\]]+\]: (.+)$/m.exec(packet.prompt)?.[1] ?? "";
@@ -181,6 +196,26 @@ export async function mockLedgerlite(agent, packet, options) {
       output: agent.id === "agy-member" || agent.id === "codex-member" ? fallback : "已写自我介绍",
       usage: { inputTokens: 10, outputTokens: 5, totalCostUsd: 0.01 },
     };
+  }
+  if (run.purpose === "swarm_bid") {
+    if (process.argv.includes("--mock-decline-offers")) return mockResult("Mock 按场景不报名");
+    const { items } = await json("/api/board?zone=tasks&status=active");
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const eligible = [...packet.prompt.matchAll(/^\s*- \[([^\]]+)\]/gm)]
+      .map((match) => byId.get(match[1]))
+      .filter((item) => item && !item.owner && item.payload.autonomy?.selfClaim
+        && (Object.hasOwn(steps, item.payload.exp?.key) || hasExtension(item.payload.exp?.key)));
+    if (!eligible.length) return mockResult("Mock 本轮不报名");
+    // Spread bids across members so one window can fill several cards.
+    const offset = [...agent.id].reduce((sum, char) => sum + char.codePointAt(0), 0) % eligible.length;
+    const pick = eligible[offset];
+    try {
+      await keel("bid", pick.id, `Mock 报名：${agent.id} 想做 ${pick.payload.exp?.key}`);
+    } catch (error) {
+      const code = /"code":"([A-Z_]+)"/.exec(error.stderr ?? "")?.[1];
+      if (!["ITEM_NOT_OPEN", "BID_LIMIT"].includes(code)) throw new Error(`Mock 报名失败（${code ?? "CLI"}）`);
+    }
+    return mockResult("Mock 已报名");
   }
   if (run.purpose === "swarm_offer") {
     if (process.argv.includes("--mock-decline-offers")) return mockResult("Mock 按场景明确不领");

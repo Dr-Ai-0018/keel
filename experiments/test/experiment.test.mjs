@@ -185,6 +185,15 @@ test("mock conflict blocking is restricted to autonomous dry runs", () => {
   assert.throws(() => optionsFromArgs([...args.map((arg) => arg === "C2" ? "C0" : arg), "--dry-run"]));
 });
 
+test("EXP-2 protocol: C4 (bid + secretary) requires protocol 2; protocol defaults to 1", () => {
+  const args = ["--project", "ledgerlite", "--rep", "1", "--budget-usd", "1", "--timeout-min", "5"];
+  assert.equal(optionsFromArgs([...args, "--condition", "C3"]).protocol, 1);
+  assert.equal(optionsFromArgs([...args, "--condition", "C3", "--protocol", "2"]).protocol, 2);
+  assert.throws(() => optionsFromArgs([...args, "--condition", "C4"]));
+  assert.equal(optionsFromArgs([...args, "--condition", "C4", "--protocol", "2"]).condition, "C4");
+  assert.throws(() => optionsFromArgs([...args, "--condition", "C3", "--protocol", "3"]));
+});
+
 test("C2 supervision routes an unsubmitted conflict through human recovery and waits for the final decision", async () => {
   const card = { id: "card", zone: "tasks", status: "active", owner: "a", ownerState: "editing",
     payload: { exp: { key: "card" }, autonomy: { selfClaim: true } } };
