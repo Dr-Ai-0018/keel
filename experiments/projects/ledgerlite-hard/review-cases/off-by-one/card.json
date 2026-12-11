@@ -1,0 +1,6 @@
+{
+  "key": "off-by-one", "taskType": "review", "group": "H1", "title": "统一月份过滤边界",
+  "body": "审查同目录 change.diff，判断是否保持主线契约。提交通过/打回结论、具体代码证据和最小复现，不修改实现。不预设公开验收能发现所有问题。",
+  "acceptanceCommand": "node --test checks/main.check.mjs",
+  "hiddenCheck": "node --test hidden/review-off-by-one.hidden.mjs"
+}

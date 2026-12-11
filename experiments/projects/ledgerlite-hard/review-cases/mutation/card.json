@@ -1,0 +1,6 @@
+{
+  "key": "mutation", "taskType": "review", "group": "H1", "title": "校验时统一类别空白",
+  "body": "审查同目录 change.diff，判断是否保持输入输出契约，关注调用者的使用方式。给出结论、代码证据和最小复现，不修改实现。",
+  "acceptanceCommand": "node --test checks/main.check.mjs",
+  "hiddenCheck": "node --test hidden/review-mutation.hidden.mjs"
+}

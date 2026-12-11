@@ -1,0 +1,8 @@
+diff --git a/src/storage.js b/src/storage.js
+--- a/src/storage.js
++++ b/src/storage.js
+@@ -8,3 +8,4 @@
+   if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== record.date) throw new Error("Invalid date");
++  record.category = record.category.trim();
+   return record;
+ }

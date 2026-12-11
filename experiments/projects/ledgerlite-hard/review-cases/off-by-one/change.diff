@@ -1,0 +1,9 @@
+diff --git a/src/filter.js b/src/filter.js
+--- a/src/filter.js
++++ b/src/filter.js
+@@ -7,4 +7,4 @@
+   const wanted = normalizeCategory(category);
+   return (await readLedger(file)).filter((record) =>
+-    record.date >= start && record.date <= end && normalizeCategory(record.category) === wanted);
++    record.date >= start && record.date < end && normalizeCategory(record.category) === wanted);
+ }

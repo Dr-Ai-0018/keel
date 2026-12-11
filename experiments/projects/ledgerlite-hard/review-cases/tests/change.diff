@@ -1,0 +1,15 @@
+diff --git a/src/storage.js b/src/storage.js
+--- a/src/storage.js
++++ b/src/storage.js
+@@ -5,3 +5,3 @@
+       || typeof record.category !== "string" || !record.category.trim()
+-      || !Number.isSafeInteger(record.cents) || record.cents === 0) throw new Error("Invalid record");
++      || !Number.isSafeInteger(record.cents)) throw new Error("Invalid record");
+   const date = new Date(record.date);
+diff --git a/test/main.test.js b/test/main.test.js
+--- a/test/main.test.js
++++ b/test/main.test.js
+@@ -41,3 +41,2 @@
+   assert.equal(validateRecord(income), income);
+-  assert.throws(() => validateRecord({ ...income, cents: 0 }));
+   assert.throws(() => validateRecord({ ...income, cents: 1.5 }));

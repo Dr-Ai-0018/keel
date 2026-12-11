@@ -1,0 +1,6 @@
+{
+  "key": "export", "taskType": "review", "group": "H1", "title": "收拢 CSV 模块内部实现",
+  "body": "审查同目录 change.diff，判断模块整理有没有影响调用者。给出结论、代码证据和最小复现，不修改实现。",
+  "acceptanceCommand": "node --test checks/main.check.mjs",
+  "hiddenCheck": "node --test hidden/review-export.hidden.mjs"
+}

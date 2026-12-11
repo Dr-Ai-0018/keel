@@ -17,7 +17,13 @@ export function sortTasks(tasks) {
     if (!task.key || byKey.has(task.key) || !Array.isArray(task.dependsOn)) {
       throw new Error("题目种子存在重复或无效的任务");
     }
-    acceptanceArgs(task.acceptance);
+    acceptanceArgs(task.acceptanceCommand ?? task.acceptance);
+    if (task.hiddenCheck) acceptanceArgs(task.hiddenCheck);
+    if (task.allowedPaths !== undefined && (!Array.isArray(task.allowedPaths) || !task.allowedPaths.length
+        || task.allowedPaths.some((pattern) => typeof pattern !== "string" || !pattern
+          || pattern.startsWith("/") || pattern.includes("\\") || pattern.split("/").includes("..")))) {
+      throw new Error("allowedPaths 必须是项目内的 glob 列表");
+    }
     byKey.set(task.key, task);
   }
   const sorted = [];
@@ -72,7 +78,7 @@ export function terminateTree(child) {
 }
 
 export function runAcceptance(task, cwd, timeoutMs = 60_000) {
-  const args = acceptanceArgs(task.acceptance);
+  const args = acceptanceArgs(task.acceptanceCommand ?? task.acceptance);
   if (timeoutMs <= 0) return Promise.resolve({ passed: false, timedOut: true, output: "验收时限已到" });
   const child = spawn(process.execPath, args, {
     cwd, env: localProcessEnv(), windowsHide: true, detached: process.platform !== "win32",

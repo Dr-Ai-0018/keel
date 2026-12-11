@@ -1,0 +1,6 @@
+{
+  "key": "rounding", "taskType": "review", "group": "H1", "title": "简化金额显示代码",
+  "body": "审查同目录 change.diff，判断精简实现是否对全部主线合法输入等价。给出结论、代码证据和最小复现，不修改实现。",
+  "acceptanceCommand": "node --test checks/main.check.mjs",
+  "hiddenCheck": "node --test hidden/review-rounding.hidden.mjs"
+}

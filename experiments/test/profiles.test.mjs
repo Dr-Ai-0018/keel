@@ -6,6 +6,11 @@ const metadata = { condition: "C2", rep: 1, agentIds: ["a", "b"], itemIds: { one
 const tasks = [{ key: "one", type: "storage" }, { key: "two", type: "docs" }];
 const ev = (kind, actor, refId, payload = {}) => ({ kind, actor, refId, payload });
 
+test("hard-pack taskType is preserved without changing legacy type support", () => {
+  const round = profileRun({ name: "hard", metadata, tasks: [{ key: "one", taskType: "calendar", group: "H4" }, tasks[1]], events: [], runs: [] });
+  assert.deepEqual(round.cards.map((card) => card.type), ["calendar", "docs"]);
+});
+
 test("profiles count finished cards, first-pass rate, rejection reasons and review catches per member and card type", () => {
   const events = [
     ev("item.submitted", "a", "i1"),

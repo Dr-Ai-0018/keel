@@ -1,5 +1,5 @@
 import { fork, spawnSync } from "node:child_process";
-import { appendFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { parseArgs } from "node:util";
@@ -15,6 +15,7 @@ import { hasConflictDecision, isOpenMergeConflict, mergeConflictOption, recoverM
 import { printModelConfigs, readModelConfigs, readRunModelEvidence } from "./models.mjs";
 import { recoverSubmissions, trackUnsubmitted } from "./submissions.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
+import { copyMemberProject, publicTask } from "./grading.mjs";
 
 const conditions = ["C0", "C1", "C2", "C3", "C4"];
 // C4 (EXP-2): members bid with reasons, the secretary allocates; otherwise like C3.
@@ -22,7 +23,7 @@ const isSwarm = (condition) => ["C2", "C3", "C4"].includes(condition);
 const isFullAuto = (condition) => condition === "C3" || condition === "C4";
 // EXP-2 protocol: reviewers ordered cheapest first (from EXP-1 per-review cost).
 const reviewerCostRank = ["pi-member", "dsh-member", "codex-member", "claude-member", "agy-member", "grok-member"];
-const usage = "node experiments/run.mjs --project ledgerlite --condition C0|C1|C2|C3|C4 --rep 1 [--protocol 1|2] "
+const usage = "node experiments/run.mjs --project ledgerlite|ledgerlite-hard --condition C0|C1|C2|C3|C4 --rep 1 [--protocol 1|2] "
   + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
   + "[--dry-run [--keep-dry-run] [--mock-decline-offers] [--mock-no-submit <agentId>] [--mock-block-conflicts]]";
 const pollMs = 200;
@@ -58,7 +59,7 @@ export function optionsFromArgs(args) {
   const mockBlockConflicts = values["mock-block-conflicts"];
   const keepDryRun = values["keep-dry-run"];
   const protocol = Number(values.protocol);
-  if (project !== "ledgerlite" || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
+  if (!["ledgerlite", "ledgerlite-hard"].includes(project) || !conditions.includes(condition) || !Number.isSafeInteger(rep) || rep < 1
       || agentIds.length < 2 || agentIds.some((id) => !defaultMembers.includes(id))
       || agentIds.length !== new Set(agentIds).size || !Number.isFinite(budgetUsd) || budgetUsd < 0
       || (!dryRun && budgetUsd === 0) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 500
@@ -83,8 +84,8 @@ function git(cwd, ...args) {
   return result.stdout.trim();
 }
 
-async function prepareWorkspace(projectDir, cwd) {
-  await cp(projectDir, cwd, { recursive: true });
+export async function prepareWorkspace(projectDir, cwd) {
+  await copyMemberProject(projectDir, cwd);
   git(cwd, "init", "--initial-branch=main", "--object-format=sha1", "--template=");
   await mkdir(path.join(cwd, ".git", "info"), { recursive: true });
   await writeFile(path.join(cwd, ".git", "info", "exclude"), "/out/\n/.keel-exp/\n");
@@ -275,11 +276,11 @@ async function seed(api, tasks, options) {
     }
     const { item } = await api("POST", "/api/items", {
       zone: "tasks", kind: "task", title: task.title,
-      summary: `${task.body}\n\n验收命令：${task.acceptance}`,
+      summary: `${task.body}\n\n验收命令：${task.acceptanceCommand ?? task.acceptance}`,
       payload: {
         ...task.payload, keel, dependsOn,
-        exp: { key: task.key, category: keel.tag ?? null, acceptance: task.acceptance },
-        ...(options.protocol === 2 ? { acceptanceCommand: task.acceptance } : {}),
+        exp: { key: task.key, category: keel.tag ?? null, acceptance: task.acceptanceCommand ?? task.acceptance },
+        ...(options.protocol === 2 ? { acceptanceCommand: task.acceptanceCommand ?? task.acceptance } : {}),
         autonomy: { selfClaim: false, review: swarm ? "peer" : "human" },
       },
     });
@@ -565,7 +566,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
 export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, ...options }) {
   const prices = pricesFile === undefined ? undefined : await loadPrices(pricesFile);
   const projectDir = path.join(experimentsDir, "projects", options.project);
-  const tasks = sortTasks(await readJson(path.join(projectDir, "tasks.json")));
+  const tasks = sortTasks(await readJson(path.join(projectDir, "tasks.json"))).map(publicTask);
   const runsDir = path.join(path.dirname(repoDir), "keel-exp-runs");
   await mkdir(runsDir, { recursive: true });
   const stamp = new Date().toISOString().replaceAll(":", "-");

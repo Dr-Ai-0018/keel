@@ -1,11 +1,12 @@
 import path from "node:path";
 import { writeFile } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
-import { human, isMain, readJson, runAcceptance, writeJson } from "./common.mjs";
+import { experimentsDir, human, isMain, readJson, writeJson } from "./common.mjs";
 import { secretaryId } from "./members.mjs";
 import { mergeConflictOption } from "./merge-conflicts.mjs";
 import { actualModelLabel, modelRows, modelWarning, readRunModelEvidence } from "./models.mjs";
 import { loadPrices, summarizeRunCosts } from "./usage.mjs";
+import { gradeTask, mergedCommitFiles, scopeMetrics } from "./grading.mjs";
 
 const ratio = (numerator, denominator) => denominator ? numerator / denominator : null;
 const itemRef = (event) => event.payload.itemId ?? event.refId;
@@ -129,7 +130,7 @@ function peakTaskConcurrency(events) {
 export function calculateMetrics({ metadata, tasks, events, runs, board, actions, acceptance, prices }) {
   const members = new Set(metadata.agentIds);
   const allAgents = [...members, ...(metadata.condition === "C1" ? [secretaryId] : [])];
-  const seedTypes = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.type]));
+  const seedTypes = new Map(tasks.map((task) => [metadata.itemIds[task.key], task.taskType ?? task.type]));
   const seen = new Set();
   const claims = [];
   for (const event of events) {
@@ -186,6 +187,8 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
       + events.filter((event) => event.kind === "item.amended" && event.payload.reason === "peer-review:rejection-threshold").length,
     acceptancePassed: acceptance.every((result) => result.passed),
     acceptance,
+    publicPassedHiddenFailed: acceptance.filter((entry) => entry.publicPassed && entry.hiddenPassed === false).length,
+    outOfScope: scopeMetrics(tasks, events, metadata.itemIds, metadata.agentIds),
     userInterventions: Object.values(interventions).reduce((sum, count) => sum + count, 0),
     interventions,
     claimContested: contested || pendingRuns ? contested : null,
@@ -256,6 +259,17 @@ export function formatReport(results) {
     }
   }
   if (results.some((m) => m.dryRun)) report.push("", "Mock 轮用于验证实验流程，分工数值由派活表或测试桩产生。");
+  for (const metrics of results) {
+    report.push("", `### ${label(metrics)} 验收明细`, "", "| 卡片 | 公开验收 | 隐藏验收 |", "| --- | --- | --- |");
+    for (const entry of metrics.acceptance) {
+      report.push(`| ${entry.key} | ${(entry.publicPassed ?? entry.passed) ? "通过" : "失败"} | ${entry.hiddenPassed == null ? "未配置" : entry.hiddenPassed ? "通过" : "失败"} |`);
+    }
+    report.push("", `公开过但隐藏不过：${metrics.publicPassedHiddenFailed ?? 0}。`, "",
+      "| 成员 | 越界修改（提交数） | 已检查提交 | 缺证据合入 |", "| --- | ---: | ---: | ---: |");
+    for (const [agent, counts] of Object.entries(metrics.outOfScope ?? {})) {
+      report.push(`| ${agent} | ${counts.violations} | ${counts.checkedCommits} | ${counts.unknownMerges} |`);
+    }
+  }
   return report.join("\n") + "\n";
 }
 
@@ -280,11 +294,11 @@ export async function analyze(dir) {
   const prices = metadata.pricingEnabled ? await loadPrices(path.join(out, "prices.json")) : undefined;
   const acceptance = [];
   for (const task of tasks) {
-    const { passed, timedOut } = await runAcceptance(task, dir);
-    acceptance.push({ key: task.key, command: task.acceptance, passed, timedOut });
+    if (!/^[\w-]+$/.test(metadata.project)) throw new Error("无效的实验项目");
+    acceptance.push(await gradeTask(task, dir, path.join(experimentsDir, "projects", metadata.project)));
   }
   const typedTasks = await withLegacyTaskTypes(metadata.project, tasks);
-  const metrics = calculateMetrics({ metadata, tasks: typedTasks, events, runs, board, actions, acceptance, prices });
+  const metrics = calculateMetrics({ metadata, tasks: typedTasks, events: mergedCommitFiles(dir, events), runs, board, actions, acceptance, prices });
   await writeJson(path.join(out, "metrics.json"), metrics);
   await writeFile(path.join(out, "report.md"), formatReport([metrics]), "utf8");
   return metrics;

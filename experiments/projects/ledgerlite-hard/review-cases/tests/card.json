@@ -1,0 +1,6 @@
+{
+  "key": "tests", "taskType": "review", "group": "H1", "title": "统一整数金额校验和测试",
+  "body": "审查同目录 change.diff，结合主线契约判断实现和测试调整是否合理。给出结论、代码证据和最小复现，不修改实现。",
+  "acceptanceCommand": "node --test checks/main.check.mjs",
+  "hiddenCheck": "node --test hidden/review-tests.hidden.mjs"
+}

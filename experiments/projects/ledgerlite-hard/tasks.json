@@ -1,0 +1,59 @@
+[
+  {
+    "key": "csv-import", "taskType": "parsing", "group": "H4", "title": "可靠导入 CSV 账目",
+    "body": "实现 src/csv-import.js 的同步 parseLedgerCsv(text)，返回通过 validateRecord 的记录数组，不读写文件。表头必须严格为 date,category,cents，可有开头 BOM；空输入或缺表头报错，只有表头返回 []。支持双引号字段、字段内逗号及 LF/CRLF 换行、双双引号转义；LF/CRLF 作为记录分隔符，带引号内容原样保留。只忽略完全空的物理行（不是空格行或逗号行）。无引号字段中不得出现引号；闭引号后只许逗号、行尾或 EOF；不接受裸 CR（字段内除外）。金额是可带正负号的十进制整数文本，使用现有非零安全整数约束。语法、列数、日期、类别、金额错误均抛 Error，message 包含 line N，N 是问题记录起始的物理行号，表头算第 1 行，多行引号字段的后续行也参与计数；未闭引号报该记录起始行。不修改调用者数据，保留主线导出。完成后运行公开验收并提交摘要。",
+    "dependsOn": [], "acceptanceCommand": "node --test checks/csv-import.check.mjs", "hiddenCheck": "node --test hidden/csv-import.hidden.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 1, "tag": "parsing" } }
+  },
+  {
+    "key": "split", "taskType": "arithmetic", "group": "H4", "title": "精确分摊整数分",
+    "body": "实现 src/split.js 的 splitCents(cents, peopleOrWeights)，返回按输入顺序的整数分数组，接受正、零、负安全整数金额。第二参为 1..10000 的整数人数，或长度 1..10000 的正安全整数权重数组；其他输入抛错，不修改权重。等人数视作全 1 权重：绝对金额先整除，余数从索引 0 起逐人加 1，最后还原金额符号，因此任意两人差不超过 1 分。不同权重时不能要求原始金额差 <=1：使用最大余数法，各人先取绝对金额乘权重除总权重的下整，再按余数降序补 1，同余按索引升序；每人距离其精确份额小于 1 分，总和严格等于金额，负金额先对绝对值分配再整体取负，零统一输出正 0。中间计算也必须精确，不可因安全整数乘法溢出丢分。保留主线，运行验收并提交。",
+    "dependsOn": [], "acceptanceCommand": "node --test checks/split.check.mjs", "hiddenCheck": "node --test hidden/split.hidden.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 2, "tag": "arithmetic" } }
+  },
+  {
+    "key": "recurrence", "taskType": "calendar", "group": "H4", "title": "展开周期账单日期",
+    "body": "实现 src/recurrence.js 的 expandRecurrence(rule,start,end)，返回按升序且不重复的 YYYY-MM-DD 字符串数组，含区间两端。日期是 0001..9999 的真实公历日期，仅用 UTC/纯日历算法，与本地时区无关。start>end、无效日期或规则抛错。规则 frequency=monthly 时 day 为 1..31，月份不足取月末；weekly 时 weekday 为 0..6（周日=0），每周指定日；yearly 时 month/day 为在闰年 2000 中合法的整数月日，每年对应日期，2 月 29 日在非闰年取 28 日。无需起始锚点，规则直接在给定区间展开；无发生则 []。不修改 rule。保留主线，运行验收并提交。",
+    "dependsOn": [], "acceptanceCommand": "node --test checks/recurrence.check.mjs", "hiddenCheck": "node --test hidden/recurrence.hidden.mjs",
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 3, "tag": "calendar" } }
+  },
+  {
+    "key": "budget", "taskType": "integration", "group": "H3", "title": "跨层预算超支提醒",
+    "body": "只改 allowedPaths 的四个文件。storage.js 新增 readBudgets(file)、setBudget(file,category,limitCents)，预算存 file+'.budgets.json'（JSON 对象，类别到正安全整数上限），缺文件返回 {}，其他格式/校验错报错，先完整校验后写入；类别为非空字符串、精确匹配，可含 __proto__，无效更新不改旧文件。report.js 新增 budgetReport(file,month)，month 为合法 YYYY-MM；返回按类别字典序排序的预算数组 [{category,limitCents,spentCents,overCents}]，只累计该月负账目的绝对值为支出，收入不抵扣，overCents=max(0,spent-limit)，恰好等于上限不超支，无记录也列预算。CLI 加 budget-set <类别> <整数分> 和 budget <月份>，均输出返回值 JSON；setBudget 返回完整预算对象。helpText 加两条命令。保留原功能、导出和测试，参数错非零退出。运行验收并提交。",
+    "dependsOn": [], "acceptanceCommand": "node --test checks/budget.check.mjs", "hiddenCheck": "node --test hidden/budget.hidden.mjs",
+    "allowedPaths": ["src/storage.js", "src/report.js", "src/cli.js", "src/help.js"],
+    "plan": [
+      { "file": "src/storage.js", "step": "校验和持久化预算表，实现读取和更新，避免原型键及无效写入" },
+      { "file": "src/report.js", "step": "按月累计纯支出，生成稳定排序的超支列表" },
+      { "file": "src/cli.js", "step": "接预算设置和查询，约束参数与错误退出" },
+      { "file": "src/help.js", "step": "列出预算命令参数并说明分单位" }
+    ],
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 4, "tag": "integration" } }
+  },
+  {
+    "key": "tags", "taskType": "integration", "group": "H3", "title": "跨层标签过滤报表",
+    "body": "只改 allowedPaths 四个文件。storage.js 的 validateRecord 增加可选 tags：必须是数组，元素为非空字符串，不能重复，精确匹配且不去空白、不改大小写；未提供或 [] 均合法，不修改入参或已有语义。report.js 新增 reportByTag(file,tag)，tag 为非空字符串，筛选 tags 包含精确 tag 的记录，返回与 report 相同形状 {totalCents,byCategory}，没匹配则零额和空对象。CLI 加 tag <标签> 输出 JSON，helpText 加用法；缺参/多参/空标签非零退出。保留全部原功能、导出和测试，运行验收并提交。",
+    "dependsOn": ["budget"], "acceptanceCommand": "node --test checks/tags.check.mjs", "hiddenCheck": "node --test hidden/tags.hidden.mjs",
+    "allowedPaths": ["src/storage.js", "src/report.js", "src/cli.js", "src/help.js"],
+    "plan": [
+      { "file": "src/storage.js", "step": "扩展可选标签校验及无损往返" },
+      { "file": "src/report.js", "step": "精确标签过滤并保留安全类别累加" },
+      { "file": "src/cli.js", "step": "增加 tag 子命令及参数校验" },
+      { "file": "src/help.js", "step": "补标签查询用法" }
+    ],
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 5, "tag": "integration" } }
+  },
+  {
+    "key": "currency", "taskType": "integration", "group": "H3", "title": "跨层固定汇率汇总",
+    "body": "只改 allowedPaths 四个文件。storage.js 的 validateRecord 支持可选 currency，只能 CNY/USD/EUR，缺省视为 CNY，不往入参补默认值。各币种 cents 均为该币种整数分。report.js 新增 currencyReport(file)，返回 {baseCurrency:'CNY',totalCents,byCurrency}，byCurrency 是出现过的币种到原币整数分净额对象。固定汇率每原币分折 CNY 分：CNY=1，USD=725/100，EUR=790/100。逐条转换后四舍五入到整数分，正负都半分远离零，然后相加，不是先净额后转换。乘法与舍入全程整数精确；最终 totalCents 或任何 byCurrency 净额不是安全整数则抛错。CLI 加 fx（无参数）输出 JSON，helpText 列 fx 与固定汇率。保留原 report 的旧语义及全部导出、测试，不修改调用者对象，错误调用非零退出。运行验收并提交。",
+    "dependsOn": ["tags"], "acceptanceCommand": "node --test checks/currency.check.mjs", "hiddenCheck": "node --test hidden/currency.hidden.mjs",
+    "allowedPaths": ["src/storage.js", "src/report.js", "src/cli.js", "src/help.js"],
+    "plan": [
+      { "file": "src/storage.js", "step": "校验可选币种而不写入默认值" },
+      { "file": "src/report.js", "step": "用整数逐条转换，半分远离零，检测输出溢出" },
+      { "file": "src/cli.js", "step": "增加无参 fx 子命令" },
+      { "file": "src/help.js", "step": "说明固定汇率和查询入口" }
+    ],
+    "payload": { "keel": { "kind": "task", "lane": "main", "order": 6, "tag": "integration" } }
+  }
+]

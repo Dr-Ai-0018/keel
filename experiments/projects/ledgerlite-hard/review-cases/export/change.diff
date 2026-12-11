@@ -1,0 +1,7 @@
+diff --git a/src/csv.js b/src/csv.js
+--- a/src/csv.js
++++ b/src/csv.js
+@@ -4,2 +4,2 @@
+-export async function ledgerCsv(file) {
++async function ledgerCsv(file) {
+   return ["date,category,cents", ...(await readLedger(file))

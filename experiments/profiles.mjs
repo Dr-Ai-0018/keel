@@ -17,7 +17,7 @@ export function profileRun({ name, metadata, tasks, events, runs, costs }) {
   const cards = new Map();
   for (const task of tasks) {
     const itemId = metadata.itemIds?.[task.key];
-    if (itemId) cards.set(itemId, { key: task.key, type: task.type ?? "unknown", submitters: [], reviews: [] });
+    if (itemId) cards.set(itemId, { key: task.key, type: task.taskType ?? task.type ?? "unknown", submitters: [], reviews: [] });
   }
   for (const event of events) {
     const card = cards.get(itemRef(event));
