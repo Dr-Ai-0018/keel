@@ -124,8 +124,15 @@ export function createKernel(
       secretary.dispose();
       db.close();
       if (ephemeralWorkspace) {
-        fs.rmSync(ephemeralWorkspace, { recursive: true, force: true });
-        fs.rmSync(`${ephemeralWorkspace}-worktrees`, { recursive: true, force: true });
+        // On Windows a just-finished child process (e.g. git) can briefly hold the directory.
+        const options = { recursive: true, force: true, maxRetries: 5, retryDelay: 100 } as const;
+        for (const dir of [ephemeralWorkspace, `${ephemeralWorkspace}-worktrees`]) {
+          try {
+            fs.rmSync(dir, options);
+          } catch {
+            setTimeout(() => void fs.promises.rm(dir, { ...options, maxRetries: 20 }).catch(() => {}), 500);
+          }
+        }
       }
     },
   };

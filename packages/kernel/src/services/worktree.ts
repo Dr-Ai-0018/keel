@@ -125,6 +125,7 @@ export class WorktreeService {
   private readonly board: BlackboardService;
   private config: WorktreeConfig;
   private readonly activeWorktrees = new Map<string, WorktreeInfo>();
+  private readonly repoRootCache = new Map<string, string | null>();
 
   constructor(board: BlackboardService, config: Partial<WorktreeConfig> = {}) {
     this.board = board;
@@ -256,6 +257,82 @@ export class WorktreeService {
       item.id,
     );
 
+    return info;
+  }
+
+  /**
+   * Repo root of a workspace with at least one commit, or null. A workspace does not change between
+   * runs, so the answer is cached: runs then start without waiting on git (non-repo workspaces stay instant).
+   */
+  private async resolveRepoRootCached(workspaceDir: string): Promise<string | null> {
+    const key = path.resolve(workspaceDir);
+    const cached = this.repoRootCache.get(key);
+    if (cached !== undefined) return cached;
+    // One quick synchronous probe per workspace keeps run start-up deterministic; the slow part
+    // (checking out a worktree) stays asynchronous.
+    let root: string | null = null;
+    const top = runGit(workspaceDir, ["rev-parse", "--show-toplevel"]);
+    if (top.status === 0 && top.stdout) {
+      const candidate = path.resolve(top.stdout);
+      if (runGit(candidate, ["rev-parse", "--verify", "HEAD"]).status === 0) root = candidate;
+    }
+    // Only cache a negative answer for non-repos; a repo without commits may gain one later.
+    if (root || top.status !== 0) this.repoRootCache.set(key, root);
+    return root;
+  }
+
+  /** Same as ensureWorktree, but git runs without blocking the kernel (used when starting runs). */
+  async ensureWorktreeAsync(item: BoardItem, workspaceDir: string): Promise<WorktreeInfo | null> {
+    if (!this.config.enabled) return null;
+    const autonomy = item.payload.autonomy as ItemAutonomy | undefined;
+    if (autonomy?.useWorktree === false || !fs.existsSync(workspaceDir)) return null;
+    const cachedEarly = this.activeWorktrees.get(item.id);
+    if (cachedEarly && fs.existsSync(cachedEarly.path)) return { ...cachedEarly, created: false };
+
+    const repoRoot = await this.resolveRepoRootCached(workspaceDir);
+    if (!repoRoot) return null;
+
+    const branch = this.branchNameFor(item.id);
+    let targetBranch = this.config.targetBranch?.trim() || "";
+    if (!targetBranch) {
+      const head = await runGitAsync(repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
+      targetBranch = head.status === 0 && head.stdout && head.stdout !== "HEAD" ? head.stdout : "main";
+    }
+    const baseDir = this.resolveWorktreeBaseDir(repoRoot);
+    const worktreePath = path.join(baseDir, sanitizeSegment(item.id));
+    const reuse = (created: boolean): WorktreeInfo => {
+      const info: WorktreeInfo = { itemId: item.id, repoRoot, branch, targetBranch, path: worktreePath, created };
+      this.activeWorktrees.set(item.id, info);
+      return info;
+    };
+
+    if (fs.existsSync(worktreePath)) {
+      const verify = await runGitAsync(worktreePath, ["rev-parse", "--is-inside-work-tree"]);
+      if (verify.status === 0 && verify.stdout === "true") return reuse(false);
+    }
+
+    await fs.promises.mkdir(baseDir, { recursive: true });
+    const branchExists =
+      (await runGitAsync(repoRoot, ["show-ref", "--verify", `refs/heads/${branch}`])).status === 0;
+    const added = await runGitAsync(
+      repoRoot,
+      branchExists
+        ? ["worktree", "add", worktreePath, branch]
+        : ["worktree", "add", "-b", branch, worktreePath, targetBranch],
+    );
+    if (added.status !== 0) {
+      // Another start may have created it concurrently; reuse if it is valid now.
+      const cached = this.activeWorktrees.get(item.id);
+      if (cached && fs.existsSync(cached.path)) return { ...cached, created: false };
+      throw new Error(`Failed to create worktree for ${item.id}: ${added.stderr || added.stdout}`);
+    }
+    const info = reuse(true);
+    this.board.appendEvent(
+      "tianqing-secretary",
+      "worktree.created",
+      { itemId: item.id, branch, path: worktreePath, baseBranch: targetBranch },
+      item.id,
+    );
     return info;
   }
 

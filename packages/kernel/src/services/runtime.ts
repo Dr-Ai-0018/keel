@@ -1064,7 +1064,7 @@ export class RuntimeService {
     let effectiveCwd = baseCwd;
     if (purpose === "task" && packet.slice && options.useWorktree !== false && this.worktree) {
       try {
-        const wt = this.worktree.ensureWorktree(packet.slice, baseCwd);
+        const wt = await this.worktree.ensureWorktreeAsync(packet.slice, baseCwd);
         if (wt) {
           effectiveCwd = wt.path;
         }
@@ -1169,6 +1169,10 @@ export class RuntimeService {
       });
 
     try {
+      // Preparing the working copy is async; a cancel may land before the adapter starts.
+      if (controller.signal.aborted) {
+        throw new Error("Cancelled by user");
+      }
       let result: AdapterInvokeResult;
       let usedResumeId = effectiveResumeSessionId;
       const isAutoSavedResume = !options.resumeSessionId && Boolean(effectiveResumeSessionId);
