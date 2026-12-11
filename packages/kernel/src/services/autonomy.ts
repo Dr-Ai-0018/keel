@@ -133,7 +133,7 @@ export class AutonomyService {
   private readonly worktree: WorktreeService;
   private config: AutonomyConfig;
   private readonly unsubscribers: Array<() => void> = [];
-  private readonly lastOfferByAgent = new Map<string, { at: number; claimableKey: string }>();
+  private readonly lastOfferByAgent = new Map<string, { at: number; itemIds: ReadonlySet<string> }>();
   private swarmTimer: ReturnType<typeof setTimeout> | null = null;
   private swarmRecheckTimer: ReturnType<typeof setTimeout> | null = null;
   private bidTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1512,7 +1512,6 @@ export class AutonomyService {
       return 0;
     }
     const itemIds = claimable.map((c) => c.id);
-    const claimableKey = itemIds.slice().sort().join(",");
     const now = Date.now();
     const cooldownMs = Math.max(0, this.config.swarmCooldownMs);
     const reofferMs = Math.max(cooldownMs, this.config.swarmReofferMs);
@@ -1539,7 +1538,10 @@ export class AutonomyService {
       const prev = this.lastOfferByAgent.get(member.id);
       if (prev) {
         const elapsed = now - prev.at;
-        const requiredWait = prev.claimableKey === claimableKey ? reofferMs : cooldownMs;
+        // Only cards this member has not been offered yet justify a quick re-wake; a list that merely
+        // shrank (cards taken by others) waits for the slow re-offer (EXP-2: 56 bid wake-ups a round).
+        const hasNewCards = itemIds.some((id) => !prev.itemIds.has(id));
+        const requiredWait = hasNewCards ? cooldownMs : reofferMs;
         if (elapsed < requiredWait) {
           recordNextWait(requiredWait - elapsed);
           continue;
@@ -1580,7 +1582,7 @@ export class AutonomyService {
           useWorktree: false,
           requireSubmission: false,
         });
-        this.lastOfferByAgent.set(member.id, { at: now, claimableKey });
+        this.lastOfferByAgent.set(member.id, { at: now, itemIds: new Set(itemIds) });
         recordNextWait(reofferMs);
         this.board.appendEvent(
           "tianqing-secretary",

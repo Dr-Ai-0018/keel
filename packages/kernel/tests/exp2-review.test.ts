@@ -261,3 +261,27 @@ test("a configured adapter gets one fresh-session self-check in its worktree bef
     await ctx.close();
   }
 });
+
+test("an idle member is re-woken quickly only for cards it has not been offered yet", async () => {
+  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false, mockHandler: async () => "nothing for me" });
+  try {
+    kernel.db.prepare(`DELETE FROM agents WHERE id != 'tianqing-secretary'`).run();
+    kernel.runtime.registerAgent({ id: "m1", name: "m1", adapter: "mock", role: "member", capabilities: [], status: "idle" });
+    const card = (title: string) =>
+      kernel.board.createItem({ zone: "tasks", kind: "task", title, summary: title, author: "human-owner", payload: { autonomy: { selfClaim: true, review: "none" } } });
+    const a = card("A");
+    card("B");
+    kernel.autonomy.updateConfig({ enabled: true, defaultSelfClaim: true, swarmCooldownMs: 0, swarmReofferMs: 60_000 });
+    await settle(kernel, 4);
+    const offers = () => kernel.board.listEvents(0, 1000).filter((e) => e.kind === "swarm.offered").length;
+    assert.equal(offers(), 1);
+
+    kernel.board.amendItem({ itemId: a.id, actor: "human-owner", status: "resolved", reason: "taken elsewhere" });
+    assert.equal(kernel.autonomy.triggerSwarmOffers(), 0, "a shrunken list holds nothing new");
+    card("C");
+    await settle(kernel, 4);
+    assert.equal(offers(), 2, "a new card wakes the member again");
+  } finally {
+    kernel.close();
+  }
+});
