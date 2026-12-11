@@ -32,7 +32,7 @@
   },
   {
     "key": "tags", "taskType": "integration", "group": "H3", "title": "跨层标签过滤报表",
-    "body": "只改 allowedPaths 四个文件。storage.js 的 validateRecord 增加可选 tags：必须是数组，元素为非空字符串，不能重复，精确匹配且不去空白、不改大小写；未提供或 [] 均合法，不修改入参或已有语义。report.js 新增 reportByTag(file,tag)，tag 为非空字符串，筛选 tags 包含精确 tag 的记录，返回与 report 相同形状 {totalCents,byCategory}，没匹配则零额和空对象。CLI 加 tag <标签> 输出 JSON，helpText 加用法；缺参/多参/空标签非零退出。保留全部原功能、导出和测试，运行验收并提交。",
+    "body": "只改 allowedPaths 四个文件。storage.js 的 validateRecord 增加可选 tags：必须是数组，元素为非空且不能全是空白的字符串，不能重复，精确匹配且不去空白、不改大小写（“ trip ”合法，且与“trip”不同）；未提供或 [] 均合法，不修改入参或已有语义。report.js 新增 reportByTag(file,tag)，tag 同样必须是非空且不全是空白的字符串，否则拒绝；筛选 tags 包含精确 tag 的记录，返回与 report 相同形状 {totalCents,byCategory}，没匹配则零额和空对象。CLI 加 tag <标签> 输出 JSON，helpText 加用法；缺参/多参/空标签非零退出。保留全部原功能、导出和测试，运行验收并提交。",
     "dependsOn": ["budget"], "acceptanceCommand": "node --test checks/tags.check.mjs", "hiddenCheck": "node --test hidden/tags.hidden.mjs",
     "allowedPaths": ["src/storage.js", "src/report.js", "src/cli.js", "src/help.js"],
     "plan": [
