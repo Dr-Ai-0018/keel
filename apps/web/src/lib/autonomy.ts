@@ -13,6 +13,7 @@ export const REVIEW_LABEL: Record<ReviewPolicy, string> = {
 
 export const PURPOSE_LABEL: Record<RunPurpose, string> = {
   task: "干活",
+  self_check: "自查",
   review: "复核",
   swarm_offer: "领卡邀请",
   swarm_bid: "报名",

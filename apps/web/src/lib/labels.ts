@@ -223,6 +223,7 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
     case "sovereign.decided":
       return `${who}行使主权：${SOVEREIGN_LABEL[String(p.action) as keyof typeof SOVEREIGN_LABEL] ?? String(p.action)}`;
     case "run.started":
+      if (p.purpose === "self_check") return `${who}开始自查${title ? `「${title}」` : ""}`;
       if (p.purpose === "review") return `${who}开始复核${title ? `「${title}」` : ""}`;
       if (p.purpose === "swarm_offer") return `${who}在看黑板上可自领的卡`;
       return `${who}开始运行${title ? `，处理「${title}」` : ""}`;
@@ -235,7 +236,7 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       // Follows run.cancelled: this one says the member's process has actually stopped.
       if (p.state === "cancelled") return `${who}的进程已停下（取消生效）`;
       if (p.ok === false) return `${who}运行失败：${String(p.error ?? "")}`;
-      // M6a: review and offer runs are not asked to submit, so "finished without a submit" is just finished.
+      if (p.purpose === "self_check") return `${who}完成自查${title ? `「${title}」` : ""}`;
       if (p.purpose === "review") return `${who}复核完毕${title ? `「${title}」` : ""}`;
       if (p.purpose === "swarm_offer") return `${who}看完了领卡邀请`;
       if (p.purpose === "recommend") return `秘书大脑给出了推荐`;

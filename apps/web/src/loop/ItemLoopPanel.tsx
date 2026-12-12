@@ -105,7 +105,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       <SelfClaimNote item={item} />
       <EscalationNotice item={item} />
 
-      {(reviewing || legacyDone) && !peerLive && (
+      {(reviewing || legacyDone) && !peerLive && live?.purpose !== "self_check" && (
         <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={unsupported || legacyDone} legacy={legacyDone} peer={peerCard} />
       )}
 
@@ -115,7 +115,9 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
             {live.state === "queued" ? <Hourglass size={14} className="text-ink-2" aria-hidden="true" /> : <span className="keel-breathe size-2 rounded-full bg-write" aria-hidden="true" />}
             <span className="min-w-0 flex-1">
               <b className="font-semibold">{actorName(live.agentId)}</b>
-              {live.purpose === "review"
+              {live.purpose === "self_check"
+                ? live.state === "queued" ? " 等待自查" : " 正在自查"
+                : live.purpose === "review"
                 ? live.state === "queued"
                   ? ` 排队等着复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""}`
                   : ` 正在复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""} · 成员互审，结论会写回这里`
@@ -582,7 +584,10 @@ function RunHistory({ item }: { item: BoardItem }) {
 
 type HistoryRow = { kind: "run"; at: string; run: RunSummary } | { kind: "offer"; at: string; agentId: string; runId: string | null; count: number };
 
-const PURPOSE_TONE: Record<RunPurpose, ChipTone> = { task: "neutral", review: "attention", swarm_offer: "intent", swarm_bid: "intent", recommend: "intent" };
+const PURPOSE_TONE: Record<RunPurpose, ChipTone> = {
+  task: "neutral", self_check: "neutral", review: "attention",
+  swarm_offer: "intent", swarm_bid: "intent", recommend: "intent",
+};
 
 function PurposeChip({ purpose }: { purpose: RunPurpose }) {
   return (

@@ -16,7 +16,7 @@ export interface LedgerRun {
 }
 
 const FINAL_STATES = new Set<RunState>(["finished", "failed", "cancelled", "unsubmitted"]);
-const PURPOSES = new Set<string>(["task", "review", "swarm_offer", "recommend"]);
+const PURPOSES = new Set<string>(["task", "self_check", "review", "swarm_offer", "recommend"]);
 
 function purposeOf(event: LedgerEvent): RunPurpose | null {
   const p = event.payload.purpose;
@@ -88,8 +88,7 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
 export function latestRunByItem(runs: Record<string, LedgerRun>): Map<string, LedgerRun> {
   const out = new Map<string, LedgerRun>();
   for (const run of Object.values(runs)) {
-    // Task and peer-review runs sit on the card; offers and recommendations do not.
-    if (!run.itemId || (run.purpose !== "task" && run.purpose !== "review")) continue;
+    if (!run.itemId || (run.purpose !== "task" && run.purpose !== "self_check" && run.purpose !== "review")) continue;
     const prev = out.get(run.itemId);
     if (!prev || prev.at <= run.at) out.set(run.itemId, run);
   }
