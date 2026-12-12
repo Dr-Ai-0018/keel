@@ -135,7 +135,7 @@ test("CLI saves and reports an expense", async (t) => {
 `],
   docs: ["README.md", `# LedgerLite
 
-账本以 JSON 保存在本地。金额单位为分，收入为正，支出为负。
+活动记录以 JSON 保存在本地。金额单位为分，收入为正，支出为负。
 
     node src/cli.js ledger.json add 2026-12-10 food -450
     node src/cli.js ledger.json report
@@ -163,7 +163,7 @@ export async function mockLedgerlite(agent, packet, options) {
       const bid = bids.find((b) => b.itemId === card.itemId && left.get(b.agentId) > 0);
       if (!bid) continue;
       left.set(bid.agentId, left.get(bid.agentId) - 1);
-      assignments.push({ itemId: card.itemId, agentId: bid.agentId, reason: "Mock 小秘书：给第一个报名者" });
+      assignments.push({ itemId: card.itemId, agentId: bid.agentId, reason: "Mock 调度助手：给第一个报名者" });
     }
     return mockResult(JSON.stringify({ assignments }));
   }
@@ -226,7 +226,7 @@ export async function mockLedgerlite(agent, packet, options) {
       const key = item?.payload.exp?.key;
       if (!item || item.owner || !item.payload.autonomy?.selfClaim || !(Object.hasOwn(steps, key) || hasExtension(key))) continue;
       try {
-        await keel("claim", item.id, "Mock 自领实验卡");
+        await keel("claim", item.id, "Mock 主动认领实验卡");
         return mockResult("Mock 已认领");
       } catch (error) {
         const code = /"code":"([A-Z_]+)"/.exec(error.stderr ?? "")?.[1];
@@ -252,7 +252,7 @@ export async function mockLedgerlite(agent, packet, options) {
     const { passed, output } = await runAcceptance(experiment, cwd);
     const verdict = passed ? "approve" : "changes";
     await keel("review", verdict, tailFeedback(output) || "Mock 验收无输出");
-    return mockResult(`Mock 互审 ${verdict}`);
+    return mockResult(`Mock 交叉审核 ${verdict}`);
   }
   const key = experiment?.key;
   if (!Object.hasOwn(steps, key) && !hasExtension(key)) return "Mock 没有需要修改的实验卡";

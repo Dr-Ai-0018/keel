@@ -161,11 +161,11 @@ test("a task run on a divergence card uses a throwaway checkout and leaves no wo
   );
   try {
     kernel.runtime.registerAgent({ id: "member-a", name: "member-a", adapter: "mock", role: "member", capabilities: ["coding"], status: "idle" });
-    const divergence = kernel.board.openDivergence("tianqing-secretary", "复核升级", "需要拍板", [
+    const divergence = kernel.board.openDivergence("tianqing-secretary", "审核升级", "需要决策", [
       { id: "opt-accept", proposedBy: "tianqing-secretary", label: "采纳", rationale: "a" },
       { id: "opt-revise", proposedBy: "member-a", label: "修改", rationale: "b" },
     ]);
-    const queued = kernel.runtime.enqueueRun("member-a", "分歧已拍板", { sliceId: divergence.id, purpose: "task" });
+    const queued = kernel.runtime.enqueueRun("member-a", "分歧已决策", { sliceId: divergence.id, purpose: "task" });
     await queued.done;
     await kernel.runtime.waitIdle();
 

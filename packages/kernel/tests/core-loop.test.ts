@@ -9,7 +9,7 @@ import { ensureKeelCliBinDir } from "../src/infrastructure/keel-bin.ts";
 import { parseClaudeEvents, parseCodexEvents } from "../src/adapters/cli-harness.ts";
 import { JsonlStreamParser } from "../src/infrastructure/jsonl-stream.ts";
 
-test("P1 core loop: assign -> token writeback -> review changes (session resume) -> approve resolved", async () => {
+test("core loop: assign -> token writeback -> review changes (session resume) -> approve resolved", async () => {
   const seenSessions: Array<string | undefined> = [];
   let attempt = 0;
 
@@ -343,7 +343,7 @@ test("queueing, cancellation, leaf/lock rules, and localhost CORS", async () => 
     const milestone = kernel.board.createItem({
       zone: "tasks",
       kind: "milestone",
-      title: "M5.2",
+      title: "阶段 5.2",
       summary: "Milestone",
       author: "human-owner",
     });
@@ -378,7 +378,7 @@ test("queueing, cancellation, leaf/lock rules, and localhost CORS", async () => 
   }
 });
 
-test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review guard, cancel actor & sessionId", async () => {
+test("drill regressions: env policy, keel PATH shim, usage parsing, review guard, cancel actor & sessionId", async () => {
   // 1. Env policy inherits custom provider keys and strips host session vars
   process.env.CUSTOM_PROVIDER_API_KEY = "keep-me";
   process.env.CLAUDE_CODE_SESSION_ID = "strip-host-session";
@@ -531,7 +531,7 @@ test("P3 drill regressions: env policy, keel PATH shim, usage parsing, review gu
   }
 });
 
-test("P3b regressions: finalizing cancel guard, extended host env strip, Claude cost delta, cancelled usage, artifact dedup & kind inference", async () => {
+test("Runtime regressions: finalizing cancel guard, extended host env strip, Claude cost delta, cancelled usage, artifact dedup & kind inference", async () => {
   // 1. Extended host session env vars stripped
   const hostVars = {
     CLAUDE_CODE_HOST_TOKEN: "x",
@@ -615,7 +615,7 @@ test("P3b regressions: finalizing cancel guard, extended host env strip, Claude 
   try {
     kernel.runtime.registerAgent({
       id: "p3b-worker",
-      name: "P3b Worker",
+      name: "Runtime Worker",
       adapter: "mock",
       role: "member",
       capabilities: ["coding"],

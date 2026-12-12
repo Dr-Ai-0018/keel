@@ -18,10 +18,10 @@ import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 import { copyMemberProject, publicTask } from "./grading.mjs";
 
 const conditions = ["C0", "C1", "C2", "C3", "C4"];
-// C4 (EXP-2): members bid with reasons, the secretary allocates; otherwise like C3.
+
 const isSwarm = (condition) => ["C2", "C3", "C4"].includes(condition);
 const isFullAuto = (condition) => condition === "C3" || condition === "C4";
-// EXP-2 protocol: reviewers ordered cheapest first (from EXP-1 per-review cost).
+
 const reviewerCostRank = ["pi-member", "dsh-member", "codex-member", "claude-member", "agy-member", "grok-member"];
 const usage = "node experiments/run.mjs --project ledgerlite|ledgerlite-hard --condition C0|C1|C2|C3|C4 --rep 1 [--protocol 1|2] "
   + "[--agents <ids>] --budget-usd <n> [--prices <file>] --timeout-min <n> [--stall-min <n>] "
@@ -202,7 +202,7 @@ export async function readEvents(api, events) {
   for (;;) {
     const { events: page } = await api("GET", `/api/events?afterSeq=${cursor}&limit=100`);
     if (page.length === 0) return;
-    if (!(page.at(-1).seq > cursor)) throw new Error("账本分页游标没有前进");
+    if (!(page.at(-1).seq > cursor)) throw new Error("活动记录分页游标没有前进");
     events.push(...page);
     cursor = page.at(-1).seq;
   }
@@ -261,8 +261,8 @@ async function seed(api, tasks, options) {
   const ids = new Map();
   const swarm = isSwarm(options.condition);
   const communication = isFullAuto(options.condition)
-    ? "可用 Keel 邮件、分歧和子卡与成员协作。"
-    : "本条件只执行卡片与复核，请勿主动发邮件或拆子卡。互审有争议时按 Keel 流程升级。";
+    ? "可用 Keel 邮件、分歧和子任务与成员协作。"
+    : "本条件只执行任务与审核，请勿主动发邮件或拆子任务。交叉审核有争议时按 Keel 流程升级。";
   await api("POST", "/api/intent", {
     title: "LedgerLite", summary: `${communication} 保留题目种子和 checks/ 验收用例，可新增项目自己的测试。`,
   });
@@ -298,7 +298,7 @@ export async function dispatchReadyTasks({ tasks, agentIds, idle, cursor, recomm
       const recommendation = await recommend(task);
       const candidates = recommendation.candidates ?? [];
       if (candidates.some((candidate) => !agentIds.includes(candidate.agentId))) {
-        throw new Error("秘书推荐包含本轮成员名单之外的人选");
+        throw new Error("成员推荐包含本轮成员名单之外的人选");
       }
       agentId = candidates.find((candidate) => idle.has(candidate.agentId))?.agentId;
       source = recommendation.source ?? "recommend";
@@ -336,7 +336,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     // Use the kernel's admission control to stop automatic peer reviews and offers during the drain.
     await api("PATCH", "/api/budget", { maxRuns: 0 });
     await quiesce();
-    await log("预算耗尽，停止派活，等待已开始的运行");
+    await log("预算耗尽，停止分配，等待已开始的运行");
   }
 
   async function checkBudget() {
@@ -360,7 +360,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
   }
 
   async function guardDispatch() {
-    if (Date.now() >= deadline) throw new DOMException("派活时限已到", "TimeoutError");
+    if (Date.now() >= deadline) throw new DOMException("分配时限已到", "TimeoutError");
     if (await checkBudget()) throw Object.assign(new Error("实验预算耗尽"), { code: "BUDGET_EXHAUSTED" });
   }
 
@@ -370,7 +370,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
     const busy = new Set(active.map(({ agentId }) => agentId));
     const idle = new Set(agentIds.filter((agentId) => !busy.has(agentId)));
     const activeItems = new Set(active.map(({ itemId }) => itemId));
-    // A failed conflict run may also be unsubmitted. Let C2's conflict path own its recovery and accounting.
+
     if (condition === "C2") {
       for (const divergence of byId.values()) {
         if (isOpenMergeConflict(divergence)) activeItems.add(divergence.payload.refItemId);
@@ -415,9 +415,9 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
         await guardDispatch();
         await api("POST", "/api/sovereign/decide", {
           divergenceId: divergence.id, actor: human, action: "adopt", chosenOptionId: mergeConflictOption,
-          note: "原成员重新提交，实验验收通过，内核已合回主线。",
+          note: "原成员重新提交，实验验收通过，内核已合并到主线。",
         });
-        await log(`冲突结案 ${item.payload.exp?.key ?? item.id} → 合回通过`);
+        await log(`冲突结案 ${item.payload.exp?.key ?? item.id} → 合并成功`);
       },
     });
   }
@@ -467,7 +467,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
           return [key, item?.ownerState ?? item?.status ?? "missing"];
         })),
       };
-      await log(`账本停滞 ${JSON.stringify(metadata.stall)}`);
+      await log(`活动记录停滞 ${JSON.stringify(metadata.stall)}`);
       return "stalled";
     }
     try {
@@ -494,7 +494,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
             const workspace = acceptanceWorkspace(cwd, events, item.payload.refItemId);
             const { passed } = await runAcceptance(reviewTask, workspace);
             chosen = passed ? "opt-accept" : "opt-revise";
-            note = passed ? "模拟用户先跑验收，通过，采纳当前提交。" : "模拟用户先跑验收，未通过，按复核意见修改。";
+            note = passed ? "模拟用户先跑验收，通过，采纳当前提交。" : "模拟用户先跑验收，未通过，按审核意见修改。";
           }
           await guardDispatch();
           await api("POST", "/api/sovereign/decide", {
@@ -518,11 +518,11 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
               comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
             });
             byId.set(id, item);
-            await log(`复核 ${task.key} → ${verdict}`);
+            await log(`审核 ${task.key} → ${verdict}`);
           } catch (error) {
             if (error.code !== "WORKTREE_CONFLICT") throw error;
             actions.push({ kind: "review_conflict", itemId: id });
-            await log(`复核 ${task.key} → 合并冲突，保留副本待处理`);
+            await log(`审核 ${task.key} → 合并冲突，保留副本待处理`);
           }
         }
         await readEvents(api, events);
@@ -547,7 +547,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
             });
             assigned.add(task.key);
             actions.push({ kind: "assign", itemId: id, agentId, runId, source });
-            await log(`派活 ${task.key} → ${agentId}`);
+            await log(`分配 ${task.key} → ${agentId}`);
           },
         });
       }

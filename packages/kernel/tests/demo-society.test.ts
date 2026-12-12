@@ -11,7 +11,7 @@ test("run.started records what the context packet read from the shared backgroun
     const task = kernel.board.createItem({
       zone: "tasks",
       kind: "task",
-      title: "切片",
+      title: "任务",
       summary: "",
       author: "human-owner",
       payload: { links: { derivedFrom: [intent.id] } },

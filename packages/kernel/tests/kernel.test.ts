@@ -9,7 +9,7 @@ test("blackboard enforces single-owner slices, append-only ledger, and sovereign
   try {
     // 1. Intent set and superseded history preserved
     const intent1 = kernel.board.setIntent("chenglin", "初版构想", "先验证多模型协同");
-    const intent2 = kernel.board.setIntent("chenglin", "Keel 核心构想", "轻主导 + 固定秘书 + 自治蜂群");
+    const intent2 = kernel.board.setIntent("chenglin", "Keel 核心构想", "项目目标、任务调度和成员协作");
     assert.equal(kernel.board.getActiveIntent()?.id, intent2.id);
     assert.equal(kernel.board.getItem(intent1.id)?.status, "superseded");
     assert.equal(kernel.board.getItem(intent1.id)?.supersededBy, intent2.id);
@@ -30,8 +30,8 @@ test("blackboard enforces single-owner slices, append-only ledger, and sovereign
     // 3. Divergence triggers fixed secretary briefing automatically
     const divergence = kernel.board.openDivergence(
       "codex-member",
-      "黑板通信机制选型",
-      "Codex 与 Claude 对 Agent 回写黑板方式存在分歧",
+      "项目看板通信机制选型",
+      "Codex 与 Claude 对 Agent 回写项目看板方式存在分歧",
       [
         { id: "opt-http", proposedBy: "codex-member", label: "HTTP + 超薄 CLI", rationale: "跨语言 Worker 友好" },
         { id: "opt-json", proposedBy: "claude-member", label: "stdout JSON 解析", rationale: "零网络接口" },
@@ -65,7 +65,7 @@ test("blackboard enforces single-owner slices, append-only ledger, and sovereign
     kernel.board.sendMail({
       from: "codex-member",
       to: "mock-researcher",
-      subject: "请看实验切片",
+      subject: "请看实验任务",
       body: "帮我核对一下 WAL 并发延迟",
       refItemId: decision.experimentTask.id,
     });

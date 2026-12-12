@@ -125,7 +125,7 @@ async function smokeMember(row, { api, cwd, child }) {
     if (!row.passed) {
       row.note = run.state === "unsubmitted" ? "CLI 已返回，但没有提交"
         : run.state === "failed" || run.state === "cancelled" ? diagnostic(run.error)
-        : !fileOk ? "没有可验收的单行自我介绍" : "账本未证实提交";
+        : !fileOk ? "没有可验收的单行自我介绍" : "活动记录未证实提交";
     }
   } finally {
     row.durationMs = Date.now() - started;

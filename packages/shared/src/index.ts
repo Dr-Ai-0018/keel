@@ -284,7 +284,7 @@ export interface KeelPayload {
   order?: number;
   /** "side" and "experiment" grow as small keels off the parent. */
   lane?: KeelLaneHint;
-  /** Short label such as "M5.1". */
+  /** Short label such as "阶段 5.1". */
   tag?: string;
 }
 

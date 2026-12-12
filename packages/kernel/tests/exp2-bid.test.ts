@@ -76,7 +76,7 @@ test("bid mode: members bid with reasons, the secretary allocates with reasons, 
     return JSON.stringify({ assignments: [
       { itemId: storage, agentId: "careful", reason: "报名理由和画像都更贴合存储" },
       { itemId: report, agentId: "fast", reason: "fast 也报了这张" },
-      { itemId: docs, agentId: "quiet", reason: "无人报名，派给空闲的 quiet" },
+      { itemId: docs, agentId: "quiet", reason: "无人报名，负责人空闲的 quiet" },
     ] });
   });
   try {

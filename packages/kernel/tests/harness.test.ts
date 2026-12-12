@@ -15,7 +15,7 @@ import { createKernel } from "../src/kernel.ts";
 
 test("JsonlStreamParser decodes multi-byte UTF-8 across chunk boundaries and drops oversized lines", () => {
   const parser = new JsonlStreamParser(128);
-  const chinesePayload = Buffer.from('{"type":"msg","text":"天晴小秘书和程林"}\n', "utf8");
+  const chinesePayload = Buffer.from('{"type":"msg","text":"调度助手和项目成员"}\n', "utf8");
 
   // Split right in the middle of a 3-byte UTF-8 Chinese character
   const part1 = chinesePayload.subarray(0, 23);
@@ -24,7 +24,7 @@ test("JsonlStreamParser decodes multi-byte UTF-8 across chunk boundaries and dro
   assert.equal(parser.push(part1).length, 0);
   const events = parser.push(part2);
   assert.equal(events.length, 1);
-  assert.equal(events[0]?.parsed?.text, "天晴小秘书和程林");
+  assert.equal(events[0]?.parsed?.text, "调度助手和项目成员");
 
   // Oversized line is safely skipped without breaking the next valid line
   const oversized = Buffer.from(`{"blob":"${"x".repeat(200)}"}\n{"ok":true}\n`, "utf8");

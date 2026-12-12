@@ -35,7 +35,7 @@ test("orders tasks by prerequisites and Dragon Spine parents", () => {
   assert.throws(() => sortTasks([task("a"), task("a")]), /重复/);
 });
 
-test("a single C0 poll assigns to every idle member once and advances rotation", async () => {
+test("a single manual poll assigns to every idle member once and advances rotation", async () => {
   const agentIds = ["a", "b", "c", "d"];
   const calls = [];
   const assign = async ({ key }, agentId, source) => calls.push([key, agentId, source]);
@@ -47,7 +47,7 @@ test("a single C0 poll assigns to every idle member once and advances rotation",
   ]);
 });
 
-test("C1 defers a card without an idle candidate and continues to the next card", async () => {
+test("assisted defers a card without an idle candidate and continues to the next card", async () => {
   const calls = [];
   const recommended = [];
   await dispatchReadyTasks({ tasks: [task("wait"), task("next"), task("last")],
@@ -112,7 +112,7 @@ test("a task run that fails before submitting (e.g. network drop) is retried lik
   assert.deepEqual(actions.map(({ kind, runId }) => [kind, runId]), [["failed", "net"]]);
 });
 
-test("human-led conditions and escalated C2 conflicts reassign and close only after a kernel merge", async () => {
+test("human-led conditions and escalated supervised conflicts reassign and close only after a kernel merge", async () => {
   const card = { id: "card", status: "active", owner: "original", ownerState: "waiting" };
   const conflict = { id: "d1", zone: "divergences", status: "active", payload: {
     reason: "worktree_merge_conflict", refItemId: card.id, options: [{ id: "opt-manual" }, { id: "opt-rework" }],
@@ -153,7 +153,7 @@ test("human-led conditions and escalated C2 conflicts reassign and close only af
     card.status = "resolved";
     await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 1 }]);
     assert.deepEqual(calls, [["assign", card.id, "original"]]);
-    // Autonomous C2 closes on merge before the simulated human's final decision.
+
     if (condition === "C2") conflict.status = "resolved";
     await recover(["original"], [...events, { kind: "worktree.merged", refId: card.id, seq: 7 }]);
     assert.deepEqual(calls, [["assign", card.id, "original"], ["decide", conflict.id, card.id]]);
@@ -166,7 +166,7 @@ test("human-led conditions and escalated C2 conflicts reassign and close only af
   }
 });
 
-test("escalated C2 can recover an editing card using its latest holder, without borrowing a busy member", async () => {
+test("escalated supervised can recover an editing card using its latest holder, without borrowing a busy member", async () => {
   const card = { id: "card", status: "active", owner: null, ownerState: "editing" };
   const conflict = { id: "d1", zone: "divergences", status: "active", payload: {
     reason: "worktree_merge_conflict", refItemId: card.id, escalationPath: "human", options: [{ id: "opt-rework" }],
@@ -200,7 +200,7 @@ test("mock conflict blocking is restricted to autonomous dry runs", () => {
   assert.throws(() => optionsFromArgs([...args.map((arg) => arg === "C2" ? "C0" : arg), "--dry-run"]));
 });
 
-test("EXP-2 protocol: C4 (bid + secretary) requires protocol 2; protocol defaults to 1", () => {
+test("bid allocation protocol requires protocol 2; protocol defaults to 1", () => {
   const args = ["--project", "ledgerlite", "--rep", "1", "--budget-usd", "1", "--timeout-min", "5"];
   assert.equal(optionsFromArgs([...args, "--condition", "C3"]).protocol, 1);
   assert.equal(optionsFromArgs([...args, "--condition", "C3", "--protocol", "2"]).protocol, 2);
@@ -209,13 +209,13 @@ test("EXP-2 protocol: C4 (bid + secretary) requires protocol 2; protocol default
   assert.throws(() => optionsFromArgs([...args, "--condition", "C3", "--protocol", "3"]));
 });
 
-test("only C0 accepts a single agent as a solo baseline", () => {
+test("only manual accepts a single agent as a solo baseline", () => {
   const args = ["--project", "ledgerlite-hard", "--rep", "1", "--budget-usd", "1", "--timeout-min", "5", "--agents", "pi-member"];
   assert.deepEqual(optionsFromArgs([...args, "--condition", "C0"]).agentIds, ["pi-member"]);
   assert.throws(() => optionsFromArgs([...args, "--condition", "C3"]));
 });
 
-test("C2 supervision routes an unsubmitted conflict through human recovery and waits for the final decision", async () => {
+test("supervised supervision routes an unsubmitted conflict through human recovery and waits for the final decision", async () => {
   const card = { id: "card", zone: "tasks", status: "active", owner: "a", ownerState: "editing",
     payload: { exp: { key: "card" }, autonomy: { selfClaim: true } } };
   const conflict = { id: "d", zone: "divergences", status: "active", payload: {
@@ -281,7 +281,7 @@ test("human resolution paths and escalated member closures do not count as membe
   ]), { resolved: 0, total: 1, rate: 0 });
 });
 
-test("C3 blocked conflicts report zero member self resolutions once conflict handling is observed", () => {
+test("autonomous blocked conflicts report zero member self resolutions once conflict handling is observed", () => {
   const input = { metadata: { condition: "C3", rep: 1, agentIds: ["a"], itemIds: {} },
     tasks: [], runs: [], board: [], actions: [], acceptance: [] };
   const opened = ["d1", "d2"].map((refId) => ({ kind: "divergence.opened", refId, payload: {} }));

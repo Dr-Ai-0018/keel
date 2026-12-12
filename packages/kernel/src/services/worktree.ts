@@ -569,12 +569,12 @@ export class WorktreeService {
       this.board.openDivergence(
         "tianqing-secretary",
         `工作副本合并冲突：${item.title}`,
-        `分支 ${info.branch} 合回 ${info.targetBranch} 冲突，涉及文件：${fileList}。工作副本已保留在 ${info.path}。`,
+        `分支 ${info.branch} 合并到 ${info.targetBranch} 冲突，涉及文件：${fileList}。工作副本已保留在 ${info.path}。`,
         [
           {
             id: "opt-manual",
             proposedBy: "tianqing-secretary",
-            label: "人工解决冲突后合回",
+            label: "人工解决冲突后合并",
             rationale: `在 ${info.path} 中手工解决冲突并合并分支 ${info.branch}`,
           },
           {
