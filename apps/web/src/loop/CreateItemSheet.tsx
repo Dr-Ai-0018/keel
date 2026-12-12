@@ -19,6 +19,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
   const [summary, setSummary] = useState("");
   const [parent, setParent] = useState(defaultParent ?? "");
   const [milestone, setMilestone] = useState(false);
+  const [critical, setCritical] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const agents = useSociety((s) => s.agents);
@@ -51,7 +52,10 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
     setError(null);
     const keel: KeelPayload = milestone ? { kind: "milestone" } : parent ? { parent } : {};
     try {
-      const item = await api.createItem({ title: title.trim(), summary: summary.trim(), kind: milestone ? "milestone" : "task", keel, autonomy: milestone ? undefined : autonomy });
+      const item = await api.createItem({
+        title: title.trim(), summary: summary.trim(), kind: milestone ? "milestone" : "task", keel,
+        autonomy: milestone ? undefined : autonomy, critical: !milestone && critical,
+      });
       society.refreshNow();
       toast.success(t("createItemSheet.created", { value1: item.title }));
       // Straight to its drawer: the next step is usually to hand it to someone.
@@ -153,7 +157,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
           <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
             <legend className="px-1 text-body font-medium">{t("keelTimeline.automation")}</legend>
             {autonomySupport === "no" && <p className="mb-1.5 text-meta text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
-            <AutonomyFields value={autonomy} onChange={setAutonomy} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
+            <AutonomyFields value={autonomy} onChange={setAutonomy} critical={critical} onCriticalChange={setCritical} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
           </fieldset>
         )}
       </form>

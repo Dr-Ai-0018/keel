@@ -109,6 +109,7 @@ export interface AutonomyConfig {
    * that are not overloaded; empty = use each member's cost tier.
    */
   reviewerCostRank: string[];
+  keyReviewer: string | null;
   /** Share (0..1) of peer approvals that get a second, independent review before merging. */
   reviewSpotCheckRate: number;
   /** Adapters whose submissions first get one fresh-session self-check run before review. */

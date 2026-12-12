@@ -16,6 +16,8 @@ test("member activity stays filtered across views", async ({ page }) => {
   await page.goto("/?loop=mock");
   await page.getByRole("button", { name: "列表", exact: true }).click();
   await page.getByRole("button", { name: /Codex/ }).click();
+  await expect(page.getByRole("dialog").getByText("价格档位")).toBeVisible();
+  await expect(page.getByRole("dialog").getByText("2 · 中等")).toBeVisible();
   await page.getByRole("button", { name: "在时间线中查看此成员" }).click();
   await expect(page.locator("#keel-ledger")).toBeVisible();
   await page.getByRole("button", { name: "路线图", exact: true }).click();

@@ -31,6 +31,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   conflictEscalation: ["human"],
   preReviewCheck: false,
   reviewerCostRank: [],
+  keyReviewer: null,
   // Off by default so runs stay deterministic; projects turn it on (e.g. 0.1) in keel.agents.json.
   reviewSpotCheckRate: 0,
 

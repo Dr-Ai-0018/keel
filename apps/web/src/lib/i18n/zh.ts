@@ -397,6 +397,7 @@ export const zh = {
   "autonomyPanel.couldNotSaveAutomationSettings": "保存自治设置失败",
   "autonomyPanel.notAvailableToClaim": "不可主动认领",
   "autonomyPanel.isolatedCopy": "独立副本",
+  "autonomyPanel.critical": "关键任务",
   "autonomyPanel.sharedDirectory": "共享目录",
   "createItemSheet.automationSettings": "自治设置",
   "autonomySheet.saving": "保存中…",

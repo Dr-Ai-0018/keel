@@ -36,8 +36,15 @@ test("空项目可以设置和修改目标、创建任务并在刷新后查看",
   await header.getByRole("button", { name: "新建任务" }).click();
   const task = page.getByRole("dialog", { name: "新建任务" });
   await task.getByLabel("标题").fill("核对参考文献");
+  await task.getByLabel("关键任务").check();
   await task.getByRole("button", { name: "创建任务" }).click();
-  await expect(page.getByRole("dialog", { name: "核对参考文献" })).toBeVisible();
+  const drawer = page.getByRole("dialog", { name: "核对参考文献" });
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
+  await expect(drawer.getByLabel("关键任务")).toBeChecked();
+  await drawer.getByLabel("关键任务").click();
+  await expect(drawer.getByLabel("关键任务")).not.toBeChecked();
+  const tasks = await (await request.get("/api/board?zone=tasks")).json();
+  expect(tasks.items[0].payload.critical).toBe(false);
 
   await page.reload();
   await expect(page.getByRole("group", { name: /核对参考文献/ })).toBeVisible();

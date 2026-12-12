@@ -154,6 +154,7 @@ export class MockKernel {
     conflictEscalation: ["human"],
     preReviewCheck: false,
     reviewerCostRank: [],
+    keyReviewer: null,
     reviewSpotCheckRate: 0,
     selfCheckAdapters: ["pi-cli"],
     claimMode: "race",

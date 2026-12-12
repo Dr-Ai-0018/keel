@@ -65,7 +65,7 @@ export interface CreateItemInput {
   zone?: string;
   kind?: string;
   keel?: KeelPayload;
-
+  critical?: boolean;
   autonomy?: ItemAutonomy;
 }
 

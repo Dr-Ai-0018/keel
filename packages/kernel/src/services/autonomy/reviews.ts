@@ -19,16 +19,20 @@ export class ReviewService {
     authorId: string,
     preferredReviewer?: string,
     exclude: ReadonlySet<string> = new Set(),
+    keyReview = false,
   ): AgentDescriptor | null {
-    const members = this.context.runtime
-      .listAgents()
-      .filter((a) => a.role === "member" && a.id !== authorId && !exclude.has(a.id));
+    const pool = keyReview ? this.context.runtime.taskMembers() : this.context.runtime.listAgents();
+    const members = pool.filter((agent) => agent.role === "member" && agent.id !== authorId && !exclude.has(agent.id));
     if (members.length === 0) {
       return null;
     }
     if (preferredReviewer && preferredReviewer !== authorId) {
       const explicit = members.find((m) => m.id === preferredReviewer);
       if (explicit) return explicit;
+    }
+    if (keyReview) {
+      const configured = members.find((member) => member.id === this.context.config.keyReviewer);
+      return configured ?? members.sort((left, right) => (right.costTier ?? 2) - (left.costTier ?? 2))[0]!;
     }
     const author = this.context.runtime.getAgent(authorId);
 
@@ -198,7 +202,7 @@ export class ReviewService {
     const fresh = this.context.board.getItem(item.id);
     if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing" || this.context.disposed) return;
     if (result.passed) {
-      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, new Set(), command);
+      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, { passedCheck: command });
       return;
     }
     this.submitPeerReview(
@@ -209,16 +213,24 @@ export class ReviewService {
     );
   }
 
+  private needsKeyReview(item: BoardItem, authorId: string): boolean {
+    if (item.payload.critical === true) return true;
+    const chain = item.payload.escalationChain;
+    if (!Array.isArray(chain) || chain.at(-1)?.to !== authorId) return false;
+    const tier = this.context.runtime.getAgent(authorId)?.costTier ?? 2;
+    return this.context.runtime.taskMembers().every((member) => (member.costTier ?? 2) <= tier);
+  }
+
   private requestPeerReview(
     item: BoardItem,
     authorId: string,
     submitSummary: string,
     preferredReviewer?: string,
-    exclude: ReadonlySet<string> = new Set(),
-    passedCheck?: string,
+    options: { exclude?: ReadonlySet<string>; passedCheck?: string; spotCheck?: boolean } = {},
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
-    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude);
+    const { exclude, passedCheck, spotCheck } = options;
+    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude, spotCheck || this.needsKeyReview(item, authorId));
     if (!reviewer) {
       this.context.board.flagHighlight(
         itemId,
@@ -326,7 +338,11 @@ export class ReviewService {
       return;
     }
     const summary = typeof lastSubmission?.summary === "string" ? lastSubmission.summary : "";
-    const retried = this.requestPeerReview(fresh, authorId, summary, undefined, new Set(failedReviewers));
+    const firstReviewer = (fresh.payload.spotCheck as { by?: string } | undefined)?.by;
+    const exclude = new Set(failedReviewers);
+    if (firstReviewer) exclude.add(firstReviewer);
+    const retried = this.requestPeerReview(fresh, authorId, summary, this.context.resolveItemAutonomy(fresh).reviewer,
+      { exclude, spotCheck: Boolean(firstReviewer) });
     if (!retried.peerReviewRunId) {
       this.stallReview(fresh, `找不到其他成员接手审核（${reason}）。`);
     }
@@ -400,7 +416,8 @@ export class ReviewService {
     if (verdict === "approve" && this.shouldSpotCheck(existing, reviewerId)) {
       const author = this.submissionAuthor(existing);
       const summary = String((existing.payload.lastSubmission as { summary?: unknown } | undefined)?.summary ?? "");
-      const second = this.requestPeerReview(existing, author, summary, undefined, new Set([reviewerId]));
+      const second = this.requestPeerReview(existing, author, summary, this.context.resolveItemAutonomy(existing).reviewer,
+        { exclude: new Set([reviewerId]), spotCheck: true });
       if (second.peerReviewRunId) {
         this.context.board.amendItem({
           itemId,

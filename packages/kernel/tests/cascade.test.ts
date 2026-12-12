@@ -149,3 +149,37 @@ test("a busy higher tier takes over when free without another claim invitation",
   assert.equal(kernel.board.getItem(item.id)?.owner, "expert");
   assert.equal(kernel.board.getItem(item.id)?.payload.pendingEscalation, null);
 });
+
+test("key reviews respect card overrides, exclude authors and use the highest tier as fallback", async (context) => {
+  const reviewers: string[] = [];
+  const { kernel, member, task } = setup(context, {
+    mockHandler: (agent, packet) => {
+      if (agent.id === "author") return '```keel-result\n{"submit":"draft"}\n```';
+      reviewers.push(agent.id);
+      kernel.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
+      return "approved";
+    },
+  });
+  member("author", 3);
+  member("cheap", 0);
+  member("key", 1);
+  member("highest", 2);
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", keyReviewer: "key" });
+  const submit = async (payload: Record<string, unknown>) => {
+    const item = task(payload);
+    kernel.runtime.assignItem(item.id, "author");
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.board.getItem(item.id)?.status, "resolved");
+  };
+  await submit({ critical: true });
+  await submit({ critical: true, autonomy: { reviewer: "cheap" } });
+  await submit({ escalationChain: [{ from: "cheap", to: "author", at: new Date().toISOString(), reason: "changes" }] });
+  kernel.autonomy.updateConfig({ keyReviewer: null });
+  await submit({ critical: true });
+  kernel.autonomy.updateConfig({ keyReviewer: "author" });
+  await submit({ critical: true });
+  assert.deepEqual(reviewers, ["key", "cheap", "key", "highest", "highest"]);
+  kernel.autonomy.updateConfig({ keyReviewer: "key", reviewSpotCheckRate: 1 });
+  await submit({});
+  assert.deepEqual(reviewers.slice(5), ["cheap", "key"]);
+});

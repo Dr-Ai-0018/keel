@@ -399,6 +399,7 @@ export const en = {
   "autonomyPanel.couldNotSaveAutomationSettings": "Could not save automation settings",
   "autonomyPanel.notAvailableToClaim": "Not available to claim",
   "autonomyPanel.isolatedCopy": "Isolated copy",
+  "autonomyPanel.critical": "Critical task",
   "autonomyPanel.sharedDirectory": "Shared directory",
   "createItemSheet.automationSettings": "Automation settings",
   "autonomySheet.saving": "Saving…",

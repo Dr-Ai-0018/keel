@@ -1,6 +1,7 @@
 {
   "defaultTimeoutMs": 10800000,
   "autonomy": {
+    "keyReviewer": "codex-member",
     "enabled": false,
     "defaultSelfClaim": false,
     "defaultReview": "human",
