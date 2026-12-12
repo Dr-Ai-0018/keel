@@ -259,8 +259,20 @@ export class AutonomyService {
         }
       }),
       this.bus.subscribe("run.finished", (event) => {
-        if (!this.config.enabled || this.disposed || !event.refId) return;
-        if (event.payload.purpose !== "review" || event.payload.state === "cancelled") return;
+        if (this.disposed || !event.refId || event.payload.state === "cancelled") return;
+        if (!this.config.enabled && !event.payload.interrupted) return;
+        if (event.payload.purpose === "self_check" && event.payload.interrupted) {
+          const item = this.board.getItem(event.refId);
+          if (item?.status !== "active" || item.ownerState !== "reviewing") return;
+          if (!this.config.enabled || this.budget.isExhausted()) {
+            this.stallReview(item, "自查因重启中断，请人工复核。");
+            return;
+          }
+          const submission = item.payload.lastSubmission as { summary?: string } | undefined;
+          this.continueToReview(item, event.actor, submission?.summary ?? "", this.resolveItemAutonomy(item).reviewer);
+          return;
+        }
+        if (event.payload.purpose !== "review") return;
         const runId = typeof event.payload.runId === "string" ? event.payload.runId : null;
         if (!runId) return;
         const reason =
@@ -1037,6 +1049,10 @@ export class AutonomyService {
     );
 
     const fresh = this.board.getItem(itemId)!;
+    if (!this.config.enabled) {
+      this.stallReview(fresh, "复核因重启中断，请人工复核。");
+      return;
+    }
     if (failedReviewers.length >= MAX_REVIEW_RUN_FAILURES) {
       this.stallReview(fresh, `复核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
       return;

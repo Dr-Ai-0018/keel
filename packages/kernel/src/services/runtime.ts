@@ -406,26 +406,31 @@ export class RuntimeService {
   recoverInterruptedRuns(): number {
     const now = new Date().toISOString();
     const staleRuns = this.db
-      .prepare(`SELECT id, agent_id, slice_id, purpose FROM runs WHERE status IN ('queued', 'running')`)
-      .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string | null }>;
+      .prepare(`SELECT id, agent_id, slice_id, purpose, submitted FROM runs WHERE status IN ('queued', 'running')`)
+      .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string; submitted: number }>;
 
+    // Listeners may start replacement runs immediately.
+    const error = "Interrupted by kernel restart";
+    this.db.prepare(`UPDATE runs SET status = 'failed', error = ?, finished_at = ?
+      WHERE status IN ('queued', 'running')`).run(error, now);
+    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE status = 'running'`).run();
     for (const row of staleRuns) {
-      this.db
-        .prepare(
-          `UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`,
-        )
-        .run("Interrupted by kernel restart", now, row.id);
-      if (row.slice_id && (!row.purpose || row.purpose === "task")) {
-        const item = this.board.getItem(row.slice_id);
-        if (item && item.status !== "resolved" && item.owner === row.agent_id) {
-          this.db
-            .prepare(`UPDATE board_items SET owner_state = 'editing', updated_at = ? WHERE id = ?`)
-            .run(now, row.slice_id);
+      const item = row.slice_id ? this.board.getItem(row.slice_id) : null;
+      const check = item?.payload.selfCheck as { runId?: string } | undefined;
+      const purpose = check?.runId === row.id ? "self_check" : mapPurpose(row.purpose);
+      if (purpose === "task" && !row.submitted && item?.status === "active" &&
+          item.owner === row.agent_id && item.ownerState === "editing") {
+        if (item.payload.activeConflictRunId === row.id) {
+          this.board.flagBlocked(item.id, "tianqing-secretary", "处理合并冲突时运行中断，请检查工作副本。");
+        } else {
+          this.board.releaseOwner(item.id, row.agent_id, "idle");
         }
       }
+      this.board.appendEvent(row.agent_id, "run.finished", {
+        runId: row.id, purpose, state: "failed", ok: false, error, summary: error,
+        submitted: Boolean(row.submitted), interrupted: true,
+      }, row.slice_id);
     }
-
-    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE status = 'running'`).run();
     return staleRuns.length;
   }
 
@@ -1338,7 +1343,7 @@ export class RuntimeService {
           `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
         )
         .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
-      this.db.prepare(`UPDATE agents SET status = ? WHERE id = ?`).run(wasCancelled ? "idle" : "error", agentId);
+      this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
       this.board.appendEvent(
         agentId,
         "run.finished",
