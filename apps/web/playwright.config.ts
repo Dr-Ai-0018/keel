@@ -23,11 +23,13 @@ function webServer(port: number, kernelPort: number) {
 
 export default defineConfig({
   testDir: "./e2e",
+  outputDir: path.join(tmpdir(), `keel-web-results-${randomUUID()}`),
   timeout: 45_000,
   fullyParallel: false,
   reporter: "list",
   use: {
     baseURL: `http://127.0.0.1:${WEB_PORT}`,
+    locale: "zh-CN",
     viewport: { width: 1440, height: 900 },
     trace: "retain-on-failure",
   },

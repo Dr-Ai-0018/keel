@@ -1,11 +1,12 @@
-import type { BoardItem,DivergencePayload,SovereignActionType } from "@keel/shared";
+import { t } from "../lib/i18n";
+import type { BoardItem, DivergencePayload, SovereignActionType } from "@keel/shared";
 import { X } from "lucide-react";
-import { motion,useReducedMotion } from "motion/react";
-import { useEffect,useId,useRef,useState } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../lib/api";
-import { SOVEREIGN_LABEL,actorName,agentInitials } from "../lib/labels";
-import { society,useSociety } from "../store/society";
+import { SOVEREIGN_LABEL, actorName, agentInitials } from "../lib/labels";
+import { society, useSociety } from "../store/society";
 
 type Action = SovereignActionType;
 
@@ -38,12 +39,12 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
 
   const submit = async (action: Action) => {
     if (action === "adopt" && !chosen) {
-      setError({ field: "option", text: "请选择要采纳的方案" });
+      setError({ field: "option", text: t("decisionTheater.selectAProposalToAdopt") });
       firstOption.current?.focus();
       return;
     }
     if (action !== "adopt" && !note.trim()) {
-      setError({ field: "note", text: action === "debate" ? "请输入继续讨论的问题" : "请输入实验假设，实验任务将以此命名" });
+      setError({ field: "note", text: action === "debate" ? t("decisionTheater.enterAQuestionForFurtherDiscussion") : t("decisionTheater.enterAnExperimentHypothesisToUseAsThe") });
       noteRef.current?.focus();
       return;
     }
@@ -60,14 +61,14 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
       const label = options.find((o) => o.id === chosen)?.label;
       toast.success(
         action === "adopt"
-          ? `已采纳「${label}」，反对理由一并存档`
+          ? t("decisionTheater.adoptedObjectionsRetained", { value1: label })
           : action === "debate"
-            ? "已将追问发送给参与讨论的成员"
-            : "已创建实验任务并保留反对意见",
+            ? t("decisionTheater.followUpSentToTheDiscussionParticipants")
+            : t("decisionTheater.experimentTaskCreatedObjectionsRetained"),
       );
       onClose();
     } catch (err) {
-      setError({ field: "submit", text: err instanceof Error ? err.message : "提交失败，请重试" });
+      setError({ field: "submit", text: err instanceof Error ? err.message : t("decisionTheater.couldNotSubmitTryAgain") });
     } finally {
       setPending(null);
     }
@@ -92,25 +93,25 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
     >
       <header className="flex items-start gap-3 px-5 pt-4">
         <div className="min-w-0 flex-1">
-          <div className="eyebrow">{resolved ? "已决定" : "待你决定"} · 第 {round} 轮</div>
+          <div className="eyebrow">{resolved ? t("decisionTheater.decided") : t("decisionTheater.pendingDecision")}{t("decisionTheater.round", { round })}</div>
           <h2 id={headingId} className="mt-0.5 text-title leading-snug font-semibold">
             {item.title}
           </h2>
           {item.summary && <p className="mt-0.5 text-body text-ink-2">{item.summary}</p>}
         </div>
-        <button type="button" className="icon-btn -mr-2" aria-label="关闭决策面板" onClick={onClose}>
+        <button type="button" className="icon-btn -mr-2" aria-label={t("decisionTheater.closeDecisionPanel")} onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
         </button>
       </header>
 
       {resolved ? (
         <p className="px-5 pt-3 pb-5 text-body text-ink-2">
-          此分歧已由{actorName(item.payload.resolution?.decidedBy)}
-          {item.payload.resolution ? SOVEREIGN_LABEL[item.payload.resolution.action] : "解决"}。
+          {t("decisionTheater.thisDiscussionWasResolvedBy")}{actorName(item.payload.resolution?.decidedBy)}
+          {item.payload.resolution ? SOVEREIGN_LABEL[item.payload.resolution.action] : t("decisionTheater.resolved")}{t("common.period")}
         </p>
       ) : (
         <div className="px-5 pt-3 pb-4">
-          <div role="radiogroup" aria-label="各方方案" aria-describedby={error?.field === "option" ? `${noteId}-opt-err` : undefined} className="grid gap-2 sm:grid-cols-2">
+          <div role="radiogroup" aria-label={t("decisionTheater.proposals")} aria-describedby={error?.field === "option" ? `${noteId}-opt-err` : undefined} className="grid gap-2 sm:grid-cols-2">
             {options.map((option, index) => {
               const agent = agents.find((a) => a.id === option.proposedBy);
               const selected = chosen === option.id;
@@ -141,7 +142,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
                     <span className="grid size-5 place-items-center rounded-full border border-line-strong bg-surface text-meta font-medium text-ink-2">
                       {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
                     </span>
-                    <span>{actorName(option.proposedBy, agents)} 提出</span>
+                    <span>{actorName(option.proposedBy, agents)} {t("decisionTheater.proposed")}</span>
                     <span
                       aria-hidden="true"
                       className={`ml-auto grid size-4 place-items-center rounded-full border ${selected ? "border-ink" : "border-line-strong"}`}
@@ -152,7 +153,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
                   <div className="mt-1.5 text-body font-medium">{option.label}</div>
                   {option.rationale && <p className="mt-0.5 text-body leading-relaxed text-ink-2">{option.rationale}</p>}
                   {option.risks && option.risks.length > 0 && (
-                    <p className="mt-1 text-label text-attention">风险：{option.risks.join("；")}</p>
+                    <p className="mt-1 text-label text-attention">{t("decisionTheater.risk")}{option.risks.join(t("common.semicolon"))}</p>
                   )}
                 </button>
               );
@@ -165,7 +166,8 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
           )}
 
           <label htmlFor={noteId} className="mt-3 block text-body text-ink-2">
-            决策说明或实验假设 <span className="text-ink-3">（采纳时可不填）</span>
+            {t("decisionTheater.decisionNoteOrExperimentHypothesis")}<span className="text-ink-3">{t("decisionTheater.optionalWhenAdopting")}
+          </span>
           </label>
           <textarea
             id={noteId}
@@ -178,7 +180,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
             }}
             aria-invalid={error?.field === "note"}
             aria-describedby={error?.field === "note" ? `${noteId}-err` : undefined}
-            placeholder="例如：我理解包体的顾虑，但想先验证动画体验"
+            placeholder={t("decisionTheater.forExampleValidateTheAnimationExperienceBeforeDeciding")}
             className="field mt-1 resize-none"
           />
           {error?.field === "note" && (
@@ -189,15 +191,15 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
 
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button type="button" className="btn btn-primary" disabled={pending !== null} onClick={() => void submit("adopt")}>
-              {pending === "adopt" ? "提交中…" : "采纳所选方案"}
+              {pending === "adopt" ? t("decisionTheater.submitting") : t("decisionTheater.adoptSelectedProposal")}
             </button>
             <button type="button" className="btn" disabled={pending !== null} onClick={() => void submit("debate")}>
-              {pending === "debate" ? "提交中…" : "继续辩论一轮"}
+              {pending === "debate" ? t("decisionTheater.submitting") : t("decisionTheater.continueDiscussion")}
             </button>
             <button type="button" className="btn" disabled={pending !== null} onClick={() => void submit("override_experiment")}>
-              {pending === "override_experiment" ? "提交中…" : "坚持我的实验"}
+              {pending === "override_experiment" ? t("decisionTheater.submitting") : t("decisionTheater.runMyExperiment")}
             </button>
-            <span className="ml-auto text-label text-ink-3">任何选择都会保留反对理由</span>
+            <span className="ml-auto text-label text-ink-3">{t("decisionTheater.objectionsAreRetainedForEveryDecision")}</span>
           </div>
           {error?.field === "submit" && (
             <p role="alert" className="mt-2 text-body text-danger">

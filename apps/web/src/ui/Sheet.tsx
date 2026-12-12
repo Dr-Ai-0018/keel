@@ -1,6 +1,7 @@
+import { t } from "../lib/i18n";
 import { X } from "lucide-react";
-import { motion,useReducedMotion } from "motion/react";
-import { useEffect,useId,useRef } from "react";
+import { motion, useReducedMotion } from "motion/react";
+import { useEffect, useId, useRef } from "react";
 
 /**
  * Non-modal side sheet over the canvas. The ground stays live and pannable
@@ -56,7 +57,7 @@ export function Sheet({
             {title}
           </h2>
         </div>
-        <button type="button" className="icon-btn -mt-1 -mr-1.5" aria-label="关闭" onClick={onClose}>
+        <button type="button" className="icon-btn -mt-1 -mr-1.5" aria-label={t("autonomySheet.close")} onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
         </button>
       </header>

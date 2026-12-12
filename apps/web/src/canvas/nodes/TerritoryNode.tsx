@@ -1,5 +1,6 @@
 import type { Node,NodeProps } from "@xyflow/react";
 import { memo } from "react";
+import { formatNumber } from "../../lib/i18n";
 import type { ZoneKey } from "../../lib/labels";
 import { useScene } from "../scene";
 import { ZONE_ICON } from "./parts";
@@ -21,7 +22,7 @@ function TerritoryNodeImpl({ data }: NodeProps<TerritoryNodeType>) {
       >
         <Icon size={level === "overview" ? 22 : 15} strokeWidth={1.6} />
         <span className="font-medium">{data.label}</span>
-        {data.count > 0 && <span className="font-normal text-ink-3/80 tabular-nums">{data.count}</span>}
+        {data.count > 0 && <span className="font-normal text-ink-3/80 tabular-nums">{formatNumber(data.count)}</span>}
       </div>
     </div>
   );

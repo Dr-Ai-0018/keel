@@ -1,4 +1,4 @@
-
+import { t, localized, formatCost, formatTokens, formatNumber } from "./i18n";
 import type { AutonomyConfig, BoardItem, BudgetLimits, BudgetSnapshot, BudgetUsage, ItemAutonomy, LedgerEvent, PeerReviewVerdict, RecommendCandidate, ReviewPolicy } from "@keel/shared";
 
 /** The card's own settings, lenient: malformed fields are dropped. */
@@ -42,18 +42,16 @@ export function selfClaimable(item: BoardItem, config: AutonomyConfig | null): b
 
 /* ───────── budget ───────── */
 
-const usd = (n: number) => `$${n.toFixed(n > 0 && n < 0.01 ? 4 : 2)}`;
-const tokens = (n: number) => (n >= 10_000 ? `${(n / 10_000).toFixed(n >= 1_000_000 ? 0 : 1)} 万` : n.toLocaleString("zh-CN"));
-export const minutes = (ms: number) => (ms >= 3_600_000 ? `${(ms / 3_600_000).toFixed(1)} 小时` : `${Math.max(0, Math.round(ms / 60_000))} 分钟`);
+export const minutes = (ms: number) => (ms >= 3_600_000 ? t("autonomy.h", { value1: formatNumber(ms / 3_600_000, { minimumFractionDigits: 1, maximumFractionDigits: 1 }) }) : t("autonomy.min", { value1: Math.max(0, Math.round(ms / 60_000)) }));
 
 export type BudgetDim = "cost" | "tokens" | "runs" | "wall";
 
-export const BUDGET_DIMS: Array<{ key: BudgetDim; label: string; limit: keyof BudgetLimits; used: keyof BudgetUsage; fmt: (n: number) => string }> = [
-  { key: "cost", label: "费用", limit: "maxCostUsd", used: "costUsd", fmt: usd },
-  { key: "tokens", label: "token", limit: "maxTokens", used: "tokens", fmt: tokens },
-  { key: "runs", label: "运行次数", limit: "maxRuns", used: "runs", fmt: (n) => `${n} 次` },
-  { key: "wall", label: "时长", limit: "maxWallMs", used: "wallMs", fmt: minutes },
-];
+export const BUDGET_DIMS: Array<{ key: BudgetDim; label: string; limit: keyof BudgetLimits; used: keyof BudgetUsage; fmt: (n: number) => string }> = localized(() => ([
+  { key: "cost", label: t("autonomy.cost"), limit: "maxCostUsd", used: "costUsd", fmt: formatCost },
+  { key: "tokens", label: t("autonomy.tokens"), limit: "maxTokens", used: "tokens", fmt: formatTokens },
+  { key: "runs", label: t("autonomySheet.runs"), limit: "maxRuns", used: "runs", fmt: (n) => t("autonomy.runs", { value1: n }) },
+  { key: "wall", label: t("autonomy.duration"), limit: "maxWallMs", used: "wallMs", fmt: minutes },
+]));
 
 export interface BudgetLine {
   key: BudgetDim;
@@ -90,13 +88,13 @@ export function budgetReasonText(reason: string | null | undefined): string | nu
   if (!m) return null;
   const key: BudgetDim = /^token/i.test(m[1]!) ? "tokens" : /^cost/i.test(m[1]!) ? "cost" : /^run/i.test(m[1]!) ? "runs" : "wall";
   const dim = BUDGET_DIMS.find((d) => d.key === key)!;
-  return `${dim.label}已用 ${dim.fmt(Number(m[2]))}，上限 ${dim.fmt(Number(m[3]))}`;
+  return t("autonomy.usedLimit", { value1: dim.label, value2: dim.fmt(Number(m[2])), value3: dim.fmt(Number(m[3])) });
 }
 
 /** A briefing's summary, with the budget sentence the kernel writes in English said in Chinese. */
 export function briefingText(summary: string): string {
   const said = budgetReasonText(summary);
-  return said ? `预算已用完：${said}。要继续就到顶栏「自治与预算」里放宽上限或重新计数。` : summary;
+  return said ? t("autonomy.budgetExhaustedRaiseLimitsOrResetUsageIn", { value1: said }) : summary;
 }
 
 /** The kernel's reason is English ("Run count budget exhausted (3 / 3)"); say which limit, in Chinese. */
@@ -105,7 +103,7 @@ export function exhaustedText(snap: Pick<BudgetSnapshot, "exhaustedReason" | "li
   const pick = /^Token/i.test(reason) ? "tokens" : /^Cost/i.test(reason) ? "cost" : /^Run/i.test(reason) ? "runs" : /^Wall/i.test(reason) ? "wall" : null;
   const lines = budgetLines(snap as BudgetSnapshot);
   const line = (pick && lines.find((l) => l.key === pick)) || lines.filter((l) => l.ratio !== null && l.ratio >= 1)[0];
-  return line ? `${line.label}已用 ${line.used}，上限 ${line.limit ?? "—"}` : "预算已用完";
+  return line ? t("autonomy.usedLimit", { value1: line.label, value2: line.used, value3: line.limit ?? "—" }) : t("autonomy.budgetExhausted");
 }
 
 /* ───────── recommend ───────── */
@@ -113,14 +111,14 @@ export function exhaustedText(snap: Pick<BudgetSnapshot, "exhaustedReason" | "li
 /** Why the secretary fell back to rule scoring, as one Chinese sentence. The raw reason goes in a tooltip. */
 export function fallbackText(source: "llm" | "rule", brainAgentId: string | null, fallbackReason?: string): string | null {
   if (source === "llm") return null;
-  if (!brainAgentId) return "未配置调度助手，已按能力、空闲状态和近期表现进行规则评分。";
+  if (!brainAgentId) return t("autonomy.noAssistantConfiguredCandidatesAreRankedByCapabilities");
   const r = fallbackReason ?? "";
-  if (!r) return "已按能力、空闲状态和近期表现进行规则评分。";
-  if (/not registered/i.test(r)) return `调度助手 ${brainAgentId} 未注册，已改用规则评分。`;
-  if (/timed? ?out|timeout|超时/i.test(r)) return "调度助手响应超时，已改用规则评分。";
-  if (/json|parse|candidates|agentIds/i.test(r)) return "调度助手未返回有效的成员推荐，已改用规则评分。";
-  if (/adapter/i.test(r)) return "调度助手连接不可用，已改用规则评分。";
-  return "调度助手未返回有效结果，已改用规则评分。";
+  if (!r) return t("autonomy.candidatesAreRankedByCapabilitiesAvailabilityAndRecent");
+  if (/not registered/i.test(r)) return t("autonomy.assistantIsNotRegisteredUsingRuleBasedRanking", { value1: brainAgentId });
+  if (/timed? ?out|timeout|超时/i.test(r)) return t("autonomy.theAssistantTimedOutUsingRuleBasedRanking");
+  if (/json|parse|candidates|agentIds/i.test(r)) return t("autonomy.theAssistantReturnedNoValidRecommendationsUsingRule");
+  if (/adapter/i.test(r)) return t("autonomy.theAssistantIsUnavailableUsingRuleBasedRanking");
+  return t("autonomy.theAssistantReturnedNoValidResultUsingRule");
 }
 
 /* ───────── ledger fold ───────── */

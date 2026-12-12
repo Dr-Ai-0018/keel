@@ -1,11 +1,11 @@
-import { Check,ChevronRight,Compass,CornerUpLeft,Eye,X } from "lucide-react";
-import { animate,motion,useMotionValue,useMotionValueEvent,usePresence } from "motion/react";
-import { useCallback,useEffect,useLayoutEffect,useRef } from "react";
-import { agentColor,initialsOf } from "../lib/labels";
+import { formatNumber, t } from "../lib/i18n";
+import { Check, ChevronRight, Compass, CornerUpLeft, Eye, X } from "lucide-react";
+import { animate, motion, useMotionValue, useMotionValueEvent, usePresence } from "motion/react";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
-import { type LLane,type LStage,type LVertebra } from "./layout";
+import { type LLane, type LStage, type LVertebra } from "./layout";
 import { type KeelNode } from "./model";
-
 
 const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
 const NODE_SIZE = [22, 18, 15, 12, 11];
@@ -71,7 +71,7 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
         : "border border-dashed border-ink-3/60 bg-surface text-ink-2";
   const deep = s.node.children.length > 0;
   const name = `${s.node.tag ?? ""} ${s.node.title}`.trim();
-  const hint = s.folded ? "展开这一段" : "收起这一段";
+  const hint = s.folded ? t("roadmapNodes.expandSection") : t("roadmapNodes.collapseSection");
   return (
     <motion.div
       initial={false}
@@ -85,23 +85,23 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
         onClick={onPress}
         title={hint}
         aria-expanded={deep ? !s.folded : undefined}
-        aria-label={`${name}，${s.done}/${s.total}，${hint}`}
+        aria-label={`${name}${t("common.comma")}${formatNumber(s.done)}/${formatNumber(s.total)}${t("common.comma")}${hint}`}
         className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-[7px] pl-2.5"
       >
         {s.when === "past" && <Check size={12} strokeWidth={2.6} className="text-write" aria-hidden="true" />}
-        {s.when === "current" && <span className="text-meta font-semibold opacity-85">{live ? "现在" : "回放"}</span>}
+        {s.when === "current" && <span className="text-meta font-semibold opacity-85">{live ? t("roadmapNodes.now") : t("roadmapNodes.replay")}</span>}
         <b className="font-semibold">{s.node.tag}</b>
         <span>{s.node.title}</span>
         <span className={`text-meta tabular-nums ${s.when === "current" ? "opacity-75" : "text-ink-3"}`}>
-          {s.done}/{s.total}
+          {formatNumber(s.done)}/{formatNumber(s.total)}
         </span>
       </button>
       {deep && (
         <button
           type="button"
           onClick={onDrill}
-          title="查看下级任务"
-          aria-label={`查看下级任务 ${name}`}
+          title={t("roadmapNodes.exploreSubtasks")}
+          aria-label={t("roadmapNodes.exploreNamedTask", { value1: name })}
           className={`grid h-full w-[22px] shrink-0 place-items-center rounded-r-[7px] ${s.when === "current" ? "hover:bg-white/15" : "hover:bg-ink/5"}`}
         >
           <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
@@ -114,7 +114,7 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
 export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; transition: object; appear: number | null; highlighted: boolean; onPress(el: HTMLElement): void }) {
   const node = l.node;
   const color = node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : node.state === "todo" ? "text-ink-2" : "text-ink";
-  const prefix = node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : "";
+  const prefix = node.lane === "side" ? t("roadmapNodes.branch") : node.lane === "experiment" ? t("roadmapNodes.experiment") : "";
   const deep = node.children.length > 0 || node.branches.length > 0;
   return (
     <motion.button
@@ -126,9 +126,9 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
       data-state={node.state}
-      aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，查看下级任务" : ""}`}
+      aria-label={`${prefix}${node.title}${t("common.separator")}${describeNode(node)}${deep ? t("roadmapNodes.subtaskHint") : ""}`}
       // The name may be cut short on the bone; the full one is always a hover away.
-      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击查看下级任务" : null].filter(Boolean).join("\n")}
+      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? t("roadmapNodes.clickToExploreSubtasks") : null].filter(Boolean).join("\n")}
       className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
@@ -136,7 +136,7 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
         {prefix}
         {node.title}
       </span>
-      {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-meta leading-[15px] font-bold text-white">新</span>}
+      {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-meta leading-[15px] font-bold text-white">{t("roadmapNodes.new")}</span>}
       <span className="text-meta text-ink-3">{describeNode(node)}</span>
     </motion.button>
   );
@@ -145,11 +145,11 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
 export function Breadcrumb({ path, onPick }: { path: KeelNode[]; onPick(id: string): void }) {
   if (path.length < 2) return null;
   return (
-    <nav aria-label="路线图层级" className="panel absolute top-3 left-3 z-10 flex items-center gap-1 rounded-full px-2 py-1 text-body">
+    <nav aria-label={t("roadmapNodes.roadmapHierarchy")} className="panel absolute top-3 left-3 z-10 flex items-center gap-1 rounded-full px-2 py-1 text-body">
       <CornerUpLeft size={13} strokeWidth={1.75} className="mx-1 text-ink-3" aria-hidden="true" />
       {path.map((node, i) => {
         const last = i === path.length - 1;
-        const label = i === 0 ? "项目路线图" : `${node.tag ? `${node.tag} ` : ""}${node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : ""}${node.title}`;
+        const label = i === 0 ? t("roadmapNodes.projectRoadmap") : `${node.tag ? `${node.tag} ` : ""}${node.lane === "side" ? t("roadmapNodes.branch") : node.lane === "experiment" ? t("roadmapNodes.experiment") : ""}${node.title}`;
         return (
           <span key={node.id} className="flex items-center gap-1">
             {i > 0 && <ChevronRight size={13} className="text-ink-3" aria-hidden="true" />}
@@ -165,7 +165,7 @@ export function Breadcrumb({ path, onPick }: { path: KeelNode[]; onPick(id: stri
           </span>
         );
       })}
-      <span className="ml-1 pr-1 text-meta text-ink-3">Esc 退回</span>
+      <span className="ml-1 pr-1 text-meta text-ink-3">{t("roadmapNodes.escToGoBack")}</span>
     </nav>
   );
 }
@@ -182,7 +182,7 @@ export function HeadCard({ focus, isRoot, onOpen }: { focus: KeelNode; isRoot: b
     >
       <span className="flex items-center gap-1 text-meta font-medium text-intent">
         <Compass size={11} strokeWidth={2} aria-hidden="true" />
-        {isRoot ? "项目目标" : focus.tag ? `${focus.tag} · 当前层级` : "当前层级"}
+        {isRoot ? t("intentNode.projectGoal") : focus.tag ? t("roadmapNodes.currentLevel", { value1: focus.tag }) : t("roadmapNodes.untaggedLevel")}
       </span>
       <span className="mt-0.5 line-clamp-2 block text-body leading-[1.35] font-semibold">{focus.title}</span>
     </button>
@@ -210,10 +210,10 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
       data-state={node.state}
-      aria-label={`${node.title}：${describeNode(node)}${deep ? "，查看下级任务" : ""}`}
+      aria-label={`${node.title}${t("common.separator")}${describeNode(node)}${deep ? t("roadmapNodes.subtaskHint") : ""}`}
       aria-hidden={v.self || undefined}
       tabIndex={v.self ? -1 : undefined}
-      title={`${node.title} · ${describeNode(node)}${deep ? " · 点击查看下级任务" : ""}`}
+      title={`${node.title} · ${describeNode(node)}${deep ? t("roadmapNodes.drillHint") : ""}`}
       className="group absolute top-0 left-0"
       style={{ width: size, height: size }}
     >

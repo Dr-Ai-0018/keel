@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { keelParentCycles, readItemLinks, readKeelPayload, type BoardItem, type DivergencePayload, type KeelNodeChange, type KeelNodeMeta, type KeelPayload, type LedgerEvent, type OwnerState } from "@keel/shared";
 import { awaitingReview } from "../lib/loop-types";
 import type { AgentRun } from "../store/society";
@@ -41,7 +42,6 @@ function hints(item: BoardItem): KeelPayload {
   if (read.invalid.length === 1 && read.invalid[0] === "kind" && raw?.kind === "subtask") return read.keel;
   return {};
 }
-
 
 export function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState {
   if (item.status === "archived") return "abandoned";
@@ -110,9 +110,9 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
       itemId: item.id,
       caption:
         lane === "experiment"
-          ? `来自分歧「${divergence?.title ?? ""}」· 不合并即放弃`
+          ? t("source.fromDecisionAbandonWithoutMerging", { value1: divergence?.title ?? "" })
           : lane === "side"
-            ? "支线 · 完成合并主线"
+            ? t("source.branchMergeIntoMainWhenComplete")
             : undefined,
       children: [],
       branches: [],
@@ -133,7 +133,7 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
   }
   const parentOf = resolveParents(wanted, nodes);
 
-  const current: KeelNode = { id: CURRENT_ID, kind: "milestone", title: "当前任务", state: "todo", lane: "main", children: [], branches: [] };
+  const current: KeelNode = { id: CURRENT_ID, kind: "milestone", title: t("source.currentTasks"), state: "todo", lane: "main", children: [], branches: [] };
   const milestones: KeelNode[] = [];
   const byOrder = (a: KeelNode, b: KeelNode) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0);
 
@@ -163,14 +163,14 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
   const root: KeelNode = {
     id: "keel:root",
     kind: "root",
-    title: intent?.title ?? "尚未设置项目目标",
+    title: intent?.title ?? t("source.noProjectGoalYet"),
     itemId: intent?.id,
     state: "todo",
     lane: "main",
     children: ribs,
     branches: [],
   };
-  return { root: rollUp(root), goal: { title: "目标", caption: structure?.size ? "任务列表" : "尚未添加路线图结构" }, sample: false };
+  return { root: rollUp(root), goal: { title: t("labels.goal"), caption: structure?.size ? t("source.taskList") : t("source.noRoadmapStructureYet") }, sample: false };
 }
 
 /* ───────── Replay: the board as it stood after event #seq ───────── */

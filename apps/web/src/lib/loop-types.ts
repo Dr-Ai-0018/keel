@@ -1,4 +1,4 @@
-
+import { t, formatCost, formatTokens } from "./i18n";
 import type { ArtifactKind, BoardItem, ItemAutonomy, KeelPayload, LedgerEvent, ReviewVerdict, RunPurpose, RunResultBlock, RunState, RunUsage } from "@keel/shared";
 
 export type { ArtifactKind, ReviewVerdict, RunPurpose, RunState };
@@ -25,7 +25,6 @@ export interface RunSummary {
   usage?: RunUsage | null;
 }
 
-
 export type ResultBlock = RunResultBlock;
 
 export interface RunProgressEntry {
@@ -33,7 +32,6 @@ export interface RunProgressEntry {
   at: string;
   text: string;
 }
-
 
 export interface RunDetail extends RunSummary {
   output: string;
@@ -79,7 +77,6 @@ export interface PatchItemInput {
   payload?: Record<string, unknown>;
 }
 
-
 export const LOOP_EVENT_KINDS = [
   "run.queued",
   "run.progress",
@@ -98,6 +95,11 @@ export const LOOP_EVENT_KINDS = [
   "worktree.removed",
 ] as const satisfies readonly LedgerEvent["kind"][];
 export type LoopEventKind = (typeof LOOP_EVENT_KINDS)[number];
+
+export function escalationComment(summary: string): string | undefined {
+  const comment = /最新意见：(.*)）/.exec(summary)?.[1];
+  return comment === "无补充说明" ? "" : comment;
+}
 
 export const DEFAULT_TIMEOUT_MS = 3 * 60 * 60 * 1000;
 
@@ -120,14 +122,6 @@ export function lastReview(item: Pick<BoardItem, "payload">): ReviewNote | null 
   return { verdict: raw.verdict, comment: typeof raw.comment === "string" ? raw.comment : "", by: raw.by, at: raw.at };
 }
 
-function tokens(n: number): string {
-  return n >= 10_000 ? `${(n / 10_000).toFixed(1)} 万` : n.toLocaleString("zh-CN");
-}
-
-function usd(n: number): string {
-  return `$${n.toFixed(n < 0.01 ? 4 : 2)}`;
-}
-
 /**
  * The usage fields as reported, one label each. The CLIs count differently (Claude's input excludes
  * cache reads, Codex's includes them), so nothing is summed here.
@@ -135,19 +129,19 @@ function usd(n: number): string {
 export function usageParts(usage: RunUsage | null | undefined): string[] {
   if (!usage) return [];
   const parts: string[] = [];
-  if (usage.inputTokens != null) parts.push(`输入 ${tokens(usage.inputTokens)}`);
-  if (usage.cachedInputTokens) parts.push(`缓存读 ${tokens(usage.cachedInputTokens)}`);
-  if (usage.cacheCreationTokens) parts.push(`缓存写 ${tokens(usage.cacheCreationTokens)}`);
-  if (usage.outputTokens != null) parts.push(`输出 ${tokens(usage.outputTokens)}`);
-  if (usage.totalCostUsd != null) parts.push(`费用 ${usd(usage.totalCostUsd)}`);
+  if (usage.inputTokens != null) parts.push(t("loop-types.input", { value1: formatTokens(usage.inputTokens) }));
+  if (usage.cachedInputTokens) parts.push(t("loop-types.cacheRead", { value1: formatTokens(usage.cachedInputTokens) }));
+  if (usage.cacheCreationTokens) parts.push(t("loop-types.cacheWrite", { value1: formatTokens(usage.cacheCreationTokens) }));
+  if (usage.outputTokens != null) parts.push(t("loop-types.output", { value1: formatTokens(usage.outputTokens) }));
+  if (usage.totalCostUsd != null) parts.push(t("loop-types.cost", { value1: formatCost(usage.totalCostUsd) }));
   return parts;
 }
 
 /** Short tag for the run row: the cost when known, else the output tokens. */
 export function usageTag(usage: RunUsage | null | undefined): string | null {
   if (!usage) return null;
-  if (usage.totalCostUsd != null) return usd(usage.totalCostUsd);
-  if (usage.outputTokens != null) return `出 ${tokens(usage.outputTokens)} token`;
+  if (usage.totalCostUsd != null) return formatCost(usage.totalCostUsd);
+  if (usage.outputTokens != null) return t("loop-types.outputTokens", { value1: formatTokens(usage.outputTokens) });
   return null;
 }
 

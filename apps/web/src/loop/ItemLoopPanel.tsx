@@ -1,19 +1,19 @@
-import { readKeelPayload,type BoardItem } from "@keel/shared";
-import { AlertTriangle,Hourglass } from "lucide-react";
-import { useEffect,useMemo,useRef } from "react";
-import { UNSUPPORTED_HINT } from "../lib/api";
+import { t } from "../lib/i18n";
+import { readKeelPayload, type BoardItem } from "@keel/shared";
+import { AlertTriangle, Hourglass } from "lucide-react";
+import { useEffect, useMemo, useRef } from "react";
 import { resolveAutonomy } from "../lib/autonomy";
-import { HUMAN_ID,actorName,relativeTime } from "../lib/labels";
-import { lastReview,needsApproval } from "../lib/loop-types";
+import { HUMAN_ID, actorName, relativeTime } from "../lib/labels";
+import { lastReview, needsApproval } from "../lib/loop-types";
 import { useSociety } from "../store/society";
-import { EscalationNotice,ItemAutonomyEditor,SelfClaimNote,WorktreeBox } from "./AutonomyPanel";
-import { useLatestRuns,useQueueLengths } from "./hooks";
+import { EscalationNotice, ItemAutonomyEditor, SelfClaimNote, WorktreeBox } from "./AutonomyPanel";
+import { useLatestRuns, useQueueLengths } from "./hooks";
 import { peerReviewing } from "./status";
 
 import { DetailGroup } from "../ui/DetailGroup";
 import { AssignForm } from "./AssignForm";
 import { RunHistory } from "./RunHistory";
-import { ApproveSubtask,CancelButton,Notice,ReviewBox } from "./TaskActions";
+import { ApproveSubtask, CancelButton, Notice, ReviewBox } from "./TaskActions";
 
 function hasChildren(item: BoardItem, items: Map<string, BoardItem>): boolean {
   for (const other of items.values()) {
@@ -23,7 +23,6 @@ function hasChildren(item: BoardItem, items: Map<string, BoardItem>): boolean {
   }
   return false;
 }
-
 
 export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const items = useSociety((s) => s.items);
@@ -76,10 +75,10 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const legacyDone = item.status === "active" && item.ownerState === "done";
 
   return (
-    <section ref={sectionRef} aria-label="分配与审核" className="mt-3 space-y-2.5">
+    <section ref={sectionRef} aria-label={t("itemLoopPanel.assignmentAndReview")} className="mt-3 space-y-2.5">
       {unsupported && (
         <p className="rounded-[8px] border border-dashed border-line-strong px-3 py-2 text-body text-ink-3">
-          任务分配、审核和运行记录{UNSUPPORTED_HINT}。
+          {t("itemLoopPanel.actionsUnavailable")}
         </p>
       )}
 
@@ -99,21 +98,21 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
             <span className="min-w-0 flex-1">
               <b className="font-semibold">{actorName(live.agentId)}</b>
               {live.purpose === "self_check"
-                ? live.state === "queued" ? " 等待自查" : " 正在自查"
+                ? live.state === "queued" ? t("itemLoopPanel.waitingForSelfCheck") : t("itemLoopPanel.runningASelfCheck")
                 : live.purpose === "review"
                 ? live.state === "queued"
-                  ? ` 排队等着审核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""}`
-                  : ` 正在审核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""} · 成员交叉审核，结论会写回这里`
+                  ? t("itemLoopPanel.queuedForReview", { value1: submission?.by ? t("runHistory.ofSSubmission", { value1: actorName(submission.by) }) : "" })
+                  : t("itemLoopPanel.reviewingPeerReviewResultsWillAppearHere", { value1: submission?.by ? t("runHistory.ofSSubmission", { value1: actorName(submission.by) }) : "" })
                 : live.state === "queued"
-                ? ` 排队中 · 等待该成员完成当前任务${(queues.get(live.agentId) ?? 0) > 1 ? `（共 ${queues.get(live.agentId)} 项在排）` : ""}`
+                ? t("itemLoopPanel.queuedWaitingForTheMemberSCurrentTask", { value1: (queues.get(live.agentId) ?? 0) > 1 ? t("itemLoopPanel.tasksQueued", { value1: queues.get(live.agentId) }) : "" })
                 : wrappingUp
-                  ? " 已提交，正在结束运行"
-                  : ` 运行中 · 始于 ${relativeTime(live.at)}`}
+                  ? t("itemLoopPanel.submittedFinishingTheRun")
+                  : t("itemLoopPanel.runningStarted", { value1: relativeTime(live.at) })}
             </span>
             {!wrappingUp && <CancelButton runId={live.runId} disabled={unsupported} />}
           </div>
           {progress && (
-            <p className="mt-1 text-body text-ink-2" title={progress.fromOutput ? "暂无进度记录，显示最近输出" : undefined}>
+            <p className="mt-1 text-body text-ink-2" title={progress.fromOutput ? t("itemLoopPanel.noProgressUpdatesShowingTheLatestOutput") : undefined}>
               {progress.fromOutput ? "… " : "› "}
               {progress.text}
             </p>
@@ -123,31 +122,30 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
       {!live && item.owner && item.ownerState === "waiting" && (
         <Notice tone="danger" icon={<AlertTriangle size={14} aria-hidden="true" />}>
-          受阻{blockedBy ? `：${String(blockedBy.payload.reason ?? "")}` : ""}。解决后可重新分配负责人。
+          {t("itemLoopPanel.blocked")}{blockedBy ? `${t("common.separator")}${String(blockedBy.payload.reason ?? "")}` : ""}{t("itemLoopPanel.resolveTheIssueThenReassignTheTask")}
         </Notice>
       )}
       {!live && !reviewing && latest?.state === "unsubmitted" && item.ownerState !== "waiting" && item.status === "active" && (
         <Notice tone="attention" icon={<AlertTriangle size={14} aria-hidden="true" />}>
-          {actorName(latest.agentId)} 上次运行未提交。请查看输出后重新分配或修改任务。
-        </Notice>
+          {actorName(latest.agentId)} {t("itemLoopPanel.didNotSubmitOnTheLastRunCheck")}</Notice>
       )}
       {!live && !reviewing && latest?.state === "failed" && item.status === "active" && (
         <Notice tone="danger" icon={<AlertTriangle size={14} aria-hidden="true" />}>
-          {actorName(latest.agentId)} 的上一次运行失败{latest.error ? `：${latest.error}` : ""}。
+          {t("itemLoopPanel.lastRunFailed", { member: actorName(latest.agentId) })}{latest.error ? `${t("common.separator")}${latest.error}` : ""}{t("common.period")}
         </Notice>
       )}
       {review?.verdict === "changes" && item.status === "active" && !reviewing && (
         <p className="border-l-2 border-attention pl-2 text-body text-ink-2">
-          {!review.by || review.by === HUMAN_ID ? "上次退回意见" : `${actorName(review.by)} 交叉审核退回的意见`}
-          {typeof item.payload.rejectionCount === "number" && review.by && review.by !== HUMAN_ID ? `（第 ${item.payload.rejectionCount} 次）` : ""}：<span className="text-ink">{review.comment}</span>
+          {!review.by || review.by === HUMAN_ID ? t("itemLoopPanel.previousChangeRequest") : t("itemLoopPanel.changesRequestedBy", { value1: actorName(review.by) })}
+          {typeof item.payload.rejectionCount === "number" && review.by && review.by !== HUMAN_ID ? t("runHistory.attempt", { value1: item.payload.rejectionCount }) : ""}{t("common.separator")}<span className="text-ink">{review.comment}</span>
         </p>
       )}
 
       {item.status === "active" && !reviewing && !live && <AssignForm item={item} parent={hasChildren(item, items) || readKeelPayload(item).keel.kind === "milestone"} disabled={unsupported} />}
 
-      <DetailGroup title="运行与推荐记录"><RunHistory item={item} /></DetailGroup>
-      <DetailGroup title="工作副本"><WorktreeBox item={item} /></DetailGroup>
-      <DetailGroup title="自动化设置"><ItemAutonomyEditor item={item} /></DetailGroup>
+      <DetailGroup title={t("itemLoopPanel.runAndRecommendationHistory")}><RunHistory item={item} /></DetailGroup>
+      <DetailGroup title={t("itemLoopPanel.workingCopy")}><WorktreeBox item={item} /></DetailGroup>
+      <DetailGroup title={t("itemLoopPanel.automationSettings")}><ItemAutonomyEditor item={item} /></DetailGroup>
     </section>
   );
 }

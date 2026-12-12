@@ -1,10 +1,11 @@
-import { useId,useMemo,useState } from "react";
+import { t } from "../lib/i18n";
+import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useUi } from "../app/ui";
-import { api,errorText } from "../lib/api";
-import { OWNER_STATE_LABEL,actorName,agentInitials,describeEvent,relativeTime } from "../lib/labels";
+import { api, errorText } from "../lib/api";
+import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
 import { useSociety } from "../store/society";
-import { Field,Sheet } from "../ui/Sheet";
+import { Field, Sheet } from "../ui/Sheet";
 
 /** Bypass the secretary: see what a member is doing and call on it directly. */
 export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void }) {
@@ -39,21 +40,21 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
 
   const send = async () => {
     if (!prompt.trim()) {
-      setError("请输入指令内容");
+      setError(t("agentPanel.enterAnInstruction"));
       return;
     }
     setError(null);
     setSending(true);
     const text = prompt.trim();
     setPrompt("");
-    toast(`已发送指令给 ${name}`, { description: "运行结果会出现在项目看板中" });
+    toast(t("agentPanel.instructionSentTo", { value1: name }), { description: t("agentPanel.resultsWillAppearOnTheProjectBoard") });
     try {
       const answer = await api.invoke(agent.id, text, withSlice ? slice?.id : undefined);
-      if (answer.kind === "started") toast(answer.queued ? `${name} 正忙，已排队` : `${name} 开始运行`, { description: "进度会出现在项目看板中" });
-      else if (answer.result.ok) toast.success(`${name} 已回复`, { description: answer.result.output.slice(0, 140) });
-      else toast.error(`${name} 运行失败`, { description: answer.result.error });
+      if (answer.kind === "started") toast(answer.queued ? t("assignForm.isBusyRunQueued", { value1: name }) : t("agentPanel.startedARun", { value1: name }), { description: t("agentPanel.progressWillAppearOnTheProjectBoard") });
+      else if (answer.result.ok) toast.success(t("agentPanel.replied", { value1: name }), { description: answer.result.output.slice(0, 140) });
+      else toast.error(t("agentPanel.runFailed", { value1: name }), { description: answer.result.error });
     } catch (err) {
-      toast.error(errorText(err, "发送指令失败"));
+      toast.error(errorText(err, t("agentPanel.couldNotSendInstruction")));
     } finally {
       setSending(false);
     }
@@ -69,7 +70,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
           <span className="grid size-5 place-items-center rounded-full border border-line-strong text-meta font-semibold text-ink">
             {agentInitials(agent)}
           </span>
-          成员 · {agent.adapter}
+          {t("agentPanel.member")}{agent.adapter}
         </>
       }
       title={name}
@@ -81,7 +82,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
           }}
         >
           <label htmlFor={promptId} className="text-body font-medium">
-            直接向成员发送指令
+            {t("agentPanel.sendAnInstructionToThisMember")}
           </label>
           <textarea
             id={promptId}
@@ -95,7 +96,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
               if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void send();
             }}
             aria-invalid={Boolean(error)}
-            placeholder="这个调度为什么要设跳数上限？"
+            placeholder={t("agentPanel.whyDoesThisSchedulerNeedAHopLimit")}
             className="field mt-1.5 resize-none"
           />
           {error && <p className="mt-1 text-body text-danger">{error}</p>}
@@ -103,31 +104,31 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
             {slice && (
               <label className="flex items-center gap-1.5 text-body text-ink-2">
                 <input type="checkbox" checked={withSlice} onChange={(event) => setWithSlice(event.target.checked)} />
-                带上「{slice.title}」
+                {t("agentPanel.include", { task: slice.title })}
               </label>
             )}
             <button type="submit" className="btn btn-primary ml-auto" disabled={sending}>
-              {sending ? "运行中…" : "发送指令"}
+              {sending ? t("agentPanel.running") : t("agentPanel.sendInstruction")}
             </button>
           </div>
-          <p className="mt-2 text-meta leading-relaxed text-ink-3">会立即运行这名成员；接入真实 CLI 时会消耗对应额度。</p>
+          <p className="mt-2 text-meta leading-relaxed text-ink-3">{t("agentPanel.startsThisMemberImmediatelyConnectedCliServicesMay")}</p>
         </form>
       }
     >
       <dl>
-        <Field label="状态">
-          {run ? <span className="text-write">运行中 · 始于 {relativeTime(run.startedAt)}</span> : agent.status === "error" ? <span className="text-danger">上次运行出错</span> : "空闲"}
+        <Field label={t("itemDrawer.status")}>
+          {run ? <span className="text-write">{t("agentPanel.runningStarted")}{relativeTime(run.startedAt)}</span> : agent.status === "error" ? <span className="text-danger">{t("agentPanel.lastRunFailed")}</span> : t("listView.idle")}
         </Field>
-        <Field label="持有">
+        <Field label={t("itemDrawer.assignee")}>
           {slice ? (
             <button type="button" className="text-left underline decoration-line-strong underline-offset-2 hover:decoration-ink" onClick={() => ui.focusItem(slice.id)}>
               {slice.title} · {OWNER_STATE_LABEL[slice.ownerState]}
             </button>
           ) : (
-            <span className="text-ink-3">未负责其他任务</span>
+            <span className="text-ink-3">{t("agentPanel.noAssignedTask")}</span>
           )}
         </Field>
-        <Field label="能力">
+        <Field label={t("agentPanel.capabilities")}>
           <span className="flex flex-wrap gap-1">
             {agent.capabilities.map((cap) => (
               <span key={cap} className="rounded bg-ink/[0.06] px-1.5 text-label text-ink-2">
@@ -138,12 +139,12 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
         </Field>
       </dl>
 
-      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">最近活动</h3>
+      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">{t("agentPanel.recentActivity")}</h3>
       <button type="button" className="mb-2 text-label text-intent underline underline-offset-2" onClick={() => ui.openActivity({ kind: "agent", id: agentId })}>
-        在时间线中查看此成员
+        {t("agentPanel.viewThisMemberInActivity")}
       </button>
       {recent.length === 0 ? (
-        <p className="text-body text-ink-3">暂无活动记录。</p>
+        <p className="text-body text-ink-3">{t("agentPanel.noActivityYet")}</p>
       ) : (
         <ol className="space-y-1.5">
           {recent.map((event) => (

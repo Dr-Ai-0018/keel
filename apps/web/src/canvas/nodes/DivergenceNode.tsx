@@ -1,12 +1,13 @@
+import { t } from "../../lib/i18n";
 import type { DivergencePayload } from "@keel/shared";
-import type { Node,NodeProps } from "@xyflow/react";
-import { GitFork,Scale } from "lucide-react";
+import type { Node, NodeProps } from "@xyflow/react";
+import { GitFork, Scale } from "lucide-react";
 import { memo } from "react";
 import { useUi } from "../../app/ui";
-import { PRODUCT_LABEL,SOVEREIGN_LABEL,actorName,agentInitials } from "../../lib/labels";
+import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
 import { DIVERGENCE_W } from "../layout";
-import { useScene,type NodeData } from "../scene";
-import { Beacon,Chip,SideHandles } from "./parts";
+import { useScene, type NodeData } from "../scene";
+import { Beacon, Chip, SideHandles } from "./parts";
 
 export type DivergenceNodeType = Node<NodeData, "divergence">;
 
@@ -34,12 +35,12 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
       <SideHandles />
       <div className={`flex items-center gap-1.5 text-label ${open ? "text-attention" : "text-decision"}`}>
         {open ? <GitFork size={13} strokeWidth={2} aria-hidden="true" /> : <Scale size={13} strokeWidth={2} aria-hidden="true" />}
-        <span className="font-medium">{open ? "分歧" : "决策"}</span>
+        <span className="font-medium">{open ? t("divergenceNode.discussion") : t("divergenceNode.decision")}</span>
         <span className="ml-auto">
           {open ? (
-            <Chip tone="attention">{debating ? "辩论中" : PRODUCT_LABEL.pendingDecision}</Chip>
+            <Chip tone="attention">{debating ? t("divergenceNode.inDiscussion") : PRODUCT_LABEL.pendingDecision}</Chip>
           ) : (
-            <Chip tone="decision">{resolution ? SOVEREIGN_LABEL[resolution.action] : "已解决"}</Chip>
+            <Chip tone="decision">{resolution ? SOVEREIGN_LABEL[resolution.action] : t("divergenceNode.resolved")}</Chip>
           )}
         </span>
       </div>
@@ -77,7 +78,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
           className="nodrag btn mt-2.5 w-full border-attention-line text-attention hover:bg-surface"
           onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}
         >
-          查看决策
+          {t("itemDrawer.viewDecision")}
         </button>
       )}
     </div>

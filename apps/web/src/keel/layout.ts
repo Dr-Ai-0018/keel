@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { countDone, currentIndex, isFinished, type KeelNode } from "./model";
 
 /**
@@ -211,7 +212,7 @@ function bowed(a: Pt, b: Pt, bow: number): Pt {
   return [m[0] - (b[1] - a[1]) * bow, m[1] + (b[0] - a[0]) * bow];
 }
 
-const prefixOf = (n: KeelNode) => (n.lane === "side" ? "支线 · " : n.lane === "experiment" ? "试验 · " : "");
+const prefixOf = (n: KeelNode) => (n.lane === "side" ? t("roadmapNodes.branch") : n.lane === "experiment" ? t("roadmapNodes.experiment") : "");
 const spurLabelW = (n: KeelNode) => Math.min(LABEL_MAX, textWidth(n.title, 11) + 6);
 
 const isExperiment = (n: KeelNode) => n.lane === "experiment";

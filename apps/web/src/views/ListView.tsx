@@ -1,16 +1,16 @@
+import { formatNumber, t } from "../lib/i18n";
 import type { BoardItem } from "@keel/shared";
 import { useMemo } from "react";
 import { useUi } from "../app/ui";
 import { membersOf } from "../canvas/layers/spots";
 import { ZONE_ICON } from "../canvas/nodes/parts";
-import { PRODUCT_LABEL,ZONE_META,actorName,agentInitials,type ZoneKey } from "../lib/labels";
+import { PRODUCT_LABEL, ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
-import { useLatestRuns,useQueueLengths } from "../loop/hooks";
+import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { cardStatus } from "../loop/status";
 import { useSociety } from "../store/society";
 
 const ORDER: ZoneKey[] = ["divergences", "tasks", "artifacts", "ideas", "proposals"];
-
 
 /**
  * The same shared ground as a reading list: the keyboard and narrow-screen
@@ -45,7 +45,7 @@ export function ListView() {
   if (!loaded) {
     return (
       <div className="grid h-full place-items-center px-6 text-center text-body text-ink-2">
-        {error ?? "正在加载项目…"}
+        {error ?? t("listView.loadingProject")}
       </div>
     );
   }
@@ -56,7 +56,7 @@ export function ListView() {
         <div className="min-w-0 space-y-6">
           {intent && (
             <section aria-labelledby="list-intent" className="rounded-[14px] border-[1.5px] border-intent bg-surface p-4">
-              <div className="text-label font-medium text-intent">项目目标</div>
+              <div className="text-label font-medium text-intent">{t("intentNode.projectGoal")}</div>
               <h2 id="list-intent" className="mt-1 text-title font-semibold">
                 <button type="button" className="text-left hover:underline" onClick={(e) => ui.openItem(intent.id, { returnFocus: e.currentTarget })}>
                   {intent.title}
@@ -68,7 +68,7 @@ export function ListView() {
 
           <section aria-labelledby="list-members">
             <h2 id="list-members" className="mb-2 text-body font-semibold text-ink-2">
-              成员
+              {t("listView.members")}
             </h2>
             <ul className="flex flex-wrap gap-2">
               {members.map((agent) => {
@@ -86,8 +86,8 @@ export function ListView() {
                       <span className="text-left">
                         <span className="block leading-tight">{actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}</span>
                         <span className="block text-meta leading-tight text-ink-3">
-                          {running[agent.id] ? "运行中" : owned ? `持有「${owned.title}」` : "空闲"}
-                          {(queues.get(agent.id) ?? 0) > 0 && ` · 排队 ${queues.get(agent.id)}`}
+                          {running[agent.id] ? t("listView.running") : owned ? t("listView.assigned", { value1: owned.title }) : t("listView.idle")}
+                          {(queues.get(agent.id) ?? 0) > 0 && t("listView.queued", { value1: queues.get(agent.id) })}
                         </span>
                       </span>
                     </button>
@@ -106,7 +106,7 @@ export function ListView() {
                 <h2 id={`list-${zone}`} className="mb-1.5 flex items-center gap-1.5 text-body font-semibold text-ink-2">
                   <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
                   {ZONE_META[zone].label}
-                  <span className="font-normal text-ink-3 tabular-nums">{list.length}</span>
+                  <span className="font-normal text-ink-3 tabular-nums">{formatNumber(list.length)}</span>
                 </h2>
                 <ul className="divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-surface">
                   {list.map((item) => {

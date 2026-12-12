@@ -1,3 +1,4 @@
+import { t, localized } from "./i18n";
 import type {
   AgentDescriptor,
   AutonomyConfig,
@@ -34,7 +35,6 @@ export class ApiError extends Error {
     super(message);
   }
 
-
   get unsupported(): boolean {
     if (this.status === 405 || this.status === 501) return true;
     if (this.status !== 404) return false;
@@ -42,33 +42,31 @@ export class ApiError extends Error {
   }
 }
 
-export const UNSUPPORTED_HINT = "暂不可用";
-
 /** Kernel reasons whose English message a person should not have to read. */
-const CODE_TEXT: Record<string, string> = {
-  ITEM_NOT_FOUND: "任务不存在或已被替代，请刷新后重试",
-  RUN_NOT_FOUND: "运行记录不存在",
-  AGENT_NOT_FOUND: "成员未配置，请检查成员设置",
+const CODE_TEXT: Record<string, string> = localized(() => ({
+  ITEM_NOT_FOUND: t("api.taskNotFoundOrSupersededRefreshAndTry"),
+  RUN_NOT_FOUND: t("api.runNotFound"),
+  AGENT_NOT_FOUND: t("api.memberIsNotConfiguredCheckMemberSettings"),
   // 409s from review: the page was behind the kernel (another tab, or the card moved on meanwhile).
-  ITEM_NOT_REVIEWING: "任务不在待审核状态，请刷新后查看最新状态",
-  ITEM_NO_OWNER: "任务没有负责人，请重新分配",
-  ITEM_ALREADY_RESOLVED: "任务已完成",
-  SLICE_ALREADY_OWNED: "任务已由其他成员认领，请释放后重新分配",
-  RUN_NOT_CANCELLABLE: "运行已结束，无法取消",
-  INVALID_KEEL_NODE: "任务结构字段有误",
-  INVALID_KEEL_KIND: "请选择里程碑或任务",
-  INVALID_KEEL_LANE: "请选择主线、支线或试验",
-  KEEL_PARENT_NOT_FOUND: "上级任务不存在，请刷新后重新选择",
-  KEEL_PARENT_CYCLE: "任务层级存在循环，请选择其他上级任务",
-  KEEL_MERGE_TARGET_NOT_FOUND: "合并目标不存在，请刷新后重新选择",
+  ITEM_NOT_REVIEWING: t("api.thisTaskIsNotPendingReviewRefreshTo"),
+  ITEM_NO_OWNER: t("api.thisTaskHasNoAssigneeAssignItAgain"),
+  ITEM_ALREADY_RESOLVED: t("api.taskCompleted"),
+  SLICE_ALREADY_OWNED: t("api.anotherMemberHasClaimedThisTaskReleaseIt"),
+  RUN_NOT_CANCELLABLE: t("api.thisRunHasEndedAndCannotBeCancelled"),
+  INVALID_KEEL_NODE: t("api.invalidTaskStructure"),
+  INVALID_KEEL_KIND: t("api.selectAMilestoneOrTask"),
+  INVALID_KEEL_LANE: t("api.selectMainBranchOrExperiment"),
+  KEEL_PARENT_NOT_FOUND: t("api.parentTaskNotFoundRefreshAndSelectAgain"),
+  KEEL_PARENT_CYCLE: t("api.thisParentWouldCreateACycleChooseAnother"),
+  KEEL_MERGE_TARGET_NOT_FOUND: t("api.mergeTargetNotFoundRefreshAndSelectAgain"),
 
-  BUDGET_EXHAUSTED: "预算已耗尽。请在「自治与预算」中调高上限或重新计数后分配任务",
-  WORKTREE_CONFLICT: "工作副本合并到主分支时发生冲突。请在任务详情的「工作副本」中查看冲突文件并处理分歧",
-};
+  BUDGET_EXHAUSTED: t("api.budgetExhaustedRaiseTheLimitOrResetUsage"),
+  WORKTREE_CONFLICT: t("api.theWorkingCopyCouldNotMergeIntoThe"),
+}));
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
 export function errorText(err: unknown, fallback: string): string {
-  if (err instanceof ApiError && err.unsupported) return "当前连接不支持此操作";
+  if (err instanceof ApiError && err.unsupported) return t("api.thisConnectionDoesNotSupportThisAction");
   if (err instanceof ApiError && err.code && CODE_TEXT[err.code]) return CODE_TEXT[err.code]!;
   return err instanceof Error ? err.message : fallback;
 }
@@ -83,11 +81,11 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
       body: json === undefined ? rest.body : JSON.stringify(json),
     });
   } catch {
-    throw new ApiError("连接失败，请确认项目服务已启动后重试", 0);
+    throw new ApiError(t("api.connectionFailedCheckThatTheProjectServerIs"), 0);
   }
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
   if (!response.ok) {
-    throw new ApiError(data.error ?? `请求失败（${response.status}）`, response.status, typeof data.code === "string" ? data.code : null);
+    throw new ApiError(data.error ?? t("api.requestFailed", { value1: response.status }), response.status, typeof data.code === "string" ? data.code : null);
   }
   return data;
 }
@@ -142,8 +140,6 @@ export const api = {
       json: { from: "human-owner", to, subject, body, refItemId },
     }).then((r) => r.event),
 
-
-
   /** Existing route; `keel` goes into `payload.keel`. */
   createItem: (input: CreateItemInput) =>
     request<{ item: BoardItem }>("/api/board/items", {
@@ -173,8 +169,6 @@ export const api = {
     request<ReviewResult>(`/api/items/${id(itemId)}/review`, { method: "POST", json: { verdict, comment } }),
   approveSubtask: (itemId: string) =>
     request<{ item: BoardItem }>(`/api/items/${id(itemId)}/approve-subtask`, { method: "POST", json: {} }).then((r) => r.item),
-
-
 
   autonomyConfig: () => request<{ autonomy: AutonomyConfig; worktree?: WorktreeConfig }>("/api/config/autonomy"),
   patchAutonomyConfig: (patch: { autonomy?: Partial<AutonomyConfig>; worktree?: Partial<WorktreeConfig> }) =>

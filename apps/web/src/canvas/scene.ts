@@ -1,3 +1,4 @@
+import { t, localized } from "../lib/i18n";
 import { createContext, useContext } from "react";
 import type { AgentDescriptor, BoardItem, SecretaryBriefing } from "@keel/shared";
 import type { AgentRun } from "../store/society";
@@ -12,11 +13,11 @@ export function zoomLevelOf(zoom: number): ZoomLevel {
   return "detail";
 }
 
-export const ZOOM_LEVEL_LABEL: Record<ZoomLevel, string> = {
-  overview: "全景 · 查看项目概况",
-  near: "近景 · 查看进展",
-  detail: "详情 · 查看产出与讨论",
-};
+export const ZOOM_LEVEL_LABEL: Record<ZoomLevel, string> = localized(() => ({
+  overview: t("scene.overviewProjectSummary"),
+  near: t("scene.progressTaskStatus"),
+  detail: t("scene.detailOutputsAndDiscussion"),
+}));
 
 export interface SceneContextValue {
   level: ZoomLevel;

@@ -1,3 +1,4 @@
+import { t } from "../../lib/i18n";
 import { StrictMode, useMemo, useState } from "react";
 import { createRoot } from "react-dom/client";
 import "../../styles.css";
@@ -123,7 +124,7 @@ function AtlasPreviewApp() {
             color: "var(--color-ink)",
           }}
         >
-          <span className="font-medium">图鉴预览</span>
+          <span className="font-medium">{t("atlas.preview")}</span>
           {(["3", "7", "12"] as const).map((k) => (
             <button
               key={k}
@@ -135,7 +136,7 @@ function AtlasPreviewApp() {
                 color: preset === k ? "var(--color-intent)" : "var(--color-ink-2)",
               }}
             >
-              {k} 里程碑
+              {t("atlas.milestones", { count: k })}
             </button>
           ))}
           <button
@@ -147,10 +148,10 @@ function AtlasPreviewApp() {
               color: "var(--color-ink-2)",
             }}
           >
-            {dark ? "亮色" : "暗色"}
+            {dark ? t("atlas.light") : t("atlas.dark")}
           </button>
           {selectedId && (
-            <span style={{ color: "var(--color-ink-3)" }}>已选: {selectedId}</span>
+            <span style={{ color: "var(--color-ink-3)" }}>{t("atlas.selected", { id: selectedId })}</span>
           )}
         </div>
       )}

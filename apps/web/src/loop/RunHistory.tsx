@@ -1,22 +1,22 @@
-import { type BoardItem,type RunPurpose } from "@keel/shared";
-import { ChevronDown,ChevronRight } from "lucide-react";
-import { useEffect,useMemo,useState } from "react";
-import { Chip,type ChipTone } from "../canvas/nodes/parts";
-import { ApiError,api,errorText } from "../lib/api";
+import { t, localized, formatScore, formatNumber } from "../lib/i18n";
+import { type BoardItem, type RunPurpose } from "@keel/shared";
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Chip, type ChipTone } from "../canvas/nodes/parts";
+import { ApiError, api, errorText } from "../lib/api";
 import { type PeerReview } from "../lib/autonomy";
-import { PURPOSE_LABEL,actorName,relativeTime } from "../lib/labels";
-import { artifactRunId,usageParts,usageTag,type RunDetail,type RunState,type RunSummary } from "../lib/loop-types";
-import { society,useSociety } from "../store/society";
+import { PURPOSE_LABEL, actorName, relativeTime } from "../lib/labels";
+import { escalationComment, artifactRunId, usageParts, usageTag, type RunDetail, type RunState, type RunSummary } from "../lib/loop-types";
+import { society, useSociety } from "../store/society";
 
-
-const RUN_STATE: Record<RunState, { text: string; tone: ChipTone }> = {
-  queued: { text: "排队中", tone: "neutral" },
-  running: { text: "运行中", tone: "write" },
-  finished: { text: "已提交", tone: "decision" },
-  failed: { text: "失败", tone: "danger" },
-  cancelled: { text: "已取消", tone: "muted" },
-  unsubmitted: { text: "未提交", tone: "attention" },
-};
+const RUN_STATE: Record<RunState, { text: string; tone: ChipTone }> = localized(() => ({
+  queued: { text: t("status.queued"), tone: "neutral" },
+  running: { text: t("listView.running"), tone: "write" },
+  finished: { text: t("runHistory.submitted"), tone: "decision" },
+  failed: { text: t("runHistory.failed"), tone: "danger" },
+  cancelled: { text: t("runHistory.cancelled"), tone: "muted" },
+  unsubmitted: { text: t("runHistory.noSubmission"), tone: "attention" },
+}));
 
 /* ───────── run history ───────── */
 
@@ -72,7 +72,7 @@ export function RunHistory({ item }: { item: BoardItem }) {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.unsupported) society.markLoopUnsupported();
-        setError(errorText(err, "读取运行记录失败"));
+        setError(errorText(err, t("runHistory.couldNotLoadRunHistory")));
       });
     return () => {
       cancelled = true;
@@ -82,25 +82,25 @@ export function RunHistory({ item }: { item: BoardItem }) {
   if (support === "no") return null;
   return (
     <div>
-      <h3 className="mt-1 mb-1 text-body font-medium text-ink-2">运行记录</h3>
+      <h3 className="mt-1 mb-1 text-body font-medium text-ink-2">{t("runHistory.runHistory")}</h3>
       {error ? (
         <p className="text-body text-danger">{error}</p>
       ) : rows === null ? (
-        <p className="text-body text-ink-3">读取中…</p>
+        <p className="text-body text-ink-3">{t("runHistory.loading")}</p>
       ) : rows.length === 0 ? (
-        <p className="text-body text-ink-3">暂无运行记录。</p>
+        <p className="text-body text-ink-3">{t("runHistory.noRunsYet")}</p>
       ) : (
-        <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label="运行记录">
+        <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label={t("runHistory.runHistory")}>
           {rows.map((row) => {
             const runId = row.kind === "run" ? row.run.runId : row.runId;
             const expanded = runId !== null && open === runId;
             const purpose: RunPurpose = row.kind === "run" ? (row.run.purpose ?? "task") : "swarm_offer";
             const agentId = row.kind === "run" ? row.run.agentId : row.agentId;
             const run = row.kind === "run" ? row.run : null;
-            const state = !run ? null : run.state === "running" && run.submitted ? { text: "已提交 · 正在结束", tone: "write" as const } : purpose !== "task" && run.state === "finished" ? { text: "已结束", tone: "neutral" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
+            const state = !run ? null : run.state === "running" && run.submitted ? { text: t("runHistory.submittedFinishing"), tone: "write" as const } : purpose !== "task" && run.state === "finished" ? { text: t("runHistory.ended"), tone: "neutral" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
             const usage = run ? usageTag(run.usage) : null;
             const peer = runId ? reviewByRun.get(runId) : undefined;
-            const summary = row.kind === "offer" ? `收到认领邀请：可认领 ${row.count} 项可认领任务（含这张）` : (run?.summary ?? "");
+            const summary = row.kind === "offer" ? t("runHistory.claimInvitationAvailableTasksIncludingThisTask", { value1: row.count }) : (run?.summary ?? "");
             return (
               <li key={runId ?? `offer:${row.at}:${agentId}`} data-purpose={purpose}>
                 <button
@@ -116,7 +116,7 @@ export function RunHistory({ item }: { item: BoardItem }) {
                   {state && <Chip tone={state.tone}>{state.text}</Chip>}
                   <span className="min-w-0 flex-1 truncate text-ink-3">{summary}</span>
                   {usage && run && (
-                    <span className="shrink-0 font-mono text-meta text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={`用量 ${usage}`}>
+                    <span className="shrink-0 font-mono text-meta text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={t("runHistory.usage", { value1: usage })}>
                       {usage}
                     </span>
                   )}
@@ -130,7 +130,7 @@ export function RunHistory({ item }: { item: BoardItem }) {
         </ol>
       )}
       {lastRec && (
-        <ul className="mt-1.5 overflow-hidden rounded-[8px] border border-dashed border-line" aria-label="推荐记录">
+        <ul className="mt-1.5 overflow-hidden rounded-[8px] border border-dashed border-line" aria-label={t("runHistory.recommendationHistory")}>
           <li data-purpose="recommend">
             <button
               type="button"
@@ -138,13 +138,13 @@ export function RunHistory({ item }: { item: BoardItem }) {
               aria-expanded={recRun ? open === recRun.runId : undefined}
               onClick={() => recRun && setOpen(open === recRun.runId ? null : recRun.runId)}
               className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-label enabled:hover:bg-ink/[0.03] disabled:cursor-default"
-              title={recRun ? "查看调度助手的完整推荐" : lastRec.fallbackReason}
+              title={recRun ? t("runHistory.viewTheAssistantSFullRecommendation") : lastRec.fallbackReason}
             >
               {recRun ? open === recRun.runId ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <span className="w-[13px] shrink-0" aria-hidden="true" />}
               <PurposeChip purpose="recommend" />
               <span className="min-w-0 flex-1 truncate text-ink-3">
-                {lastRec.source === "llm" ? `调度助手${lastRec.brainAgentId ? `（${actorName(lastRec.brainAgentId)}）` : ""}` : "规则评分"}：{lastRec.candidates.slice(0, 3).map((c) => `${actorName(c.agentId)} ${c.score.toFixed(2)}`).join("、") || "没有候选"}
-                {(recommendations?.length ?? 0) > 1 ? `（共 ${recommendations!.length} 次）` : ""}
+                {lastRec.source === "llm" ? t("runHistory.schedulingAssistant", { value1: lastRec.brainAgentId ? t("common.parenthetical", { text: actorName(lastRec.brainAgentId) }) : "" }) : t("runHistory.ruleBasedRanking")}{t("common.separator")}{lastRec.candidates.slice(0, 3).map((c) => `${actorName(c.agentId)} ${formatScore(c.score)}`).join(t("common.listSeparator")) || t("runHistory.noCandidates")}
+                {(recommendations?.length ?? 0) > 1 ? t("runHistory.recommendations", { value1: recommendations!.length }) : ""}
               </span>
               {recRun && usageTag(recRun.usage) && <span className="shrink-0 font-mono text-meta text-ink-3">{usageTag(recRun.usage)}</span>}
               <span className="shrink-0 text-meta text-ink-3">{relativeTime(lastRec.at)}</span>
@@ -166,7 +166,7 @@ const PURPOSE_TONE: Record<RunPurpose, ChipTone> = {
 
 function PurposeChip({ purpose }: { purpose: RunPurpose }) {
   return (
-    <span className="shrink-0" aria-label={`用途：${PURPOSE_LABEL[purpose]}`}>
+    <span className="shrink-0" aria-label={t("runHistory.purpose", { value1: PURPOSE_LABEL[purpose] })}>
       <Chip tone={PURPOSE_TONE[purpose]}>{PURPOSE_LABEL[purpose]}</Chip>
     </span>
   );
@@ -182,29 +182,29 @@ function PeerVerdict({ review }: { review: PeerReview }) {
     : [...items.values()].find((d) => d.zone === "divergences" && d.payload.reason === "peer_review_escalated" && d.payload.reviewerId === review.reviewerId && d.createdAt >= review.requestedAt);
   if (escalation) {
     // A threshold escalation's summary is the kernel's sentence around the latest comment; show just the comment.
-    const latest = /最新意见：(.*)）/.exec(escalation.summary)?.[1];
+    const latest = escalationComment(escalation.summary);
     const threshold = latest !== undefined;
     const n = threshold && typeof escalation.payload.rejectionCount === "number" ? escalation.payload.rejectionCount : null;
-    const note = threshold ? (latest === "无补充说明" ? "" : latest) : escalation.summary;
+    const note = latest ?? escalation.summary;
     return (
-      <div className="px-2.5 pb-1.5 pl-[33px] text-label leading-relaxed" aria-label="审核结论">
-        <span className="font-medium">{actorName(review.reviewerId)} 审核：</span>
-        <span className="text-attention">{n ? `退回（第 ${n} 次），升级成分歧` : "无法判断，升级成分歧"}</span>
+      <div className="px-2.5 pb-1.5 pl-[33px] text-label leading-relaxed" aria-label={t("runHistory.reviewOutcome")}>
+        <span className="font-medium">{actorName(review.reviewerId)} {t("runHistory.review")}</span>
+        <span className="text-attention">{n ? t("runHistory.changesRequestedAttemptEscalatedForDecision", { value1: n }) : t("runHistory.unableToAssessEscalatedForDecision")}</span>
         {note && <span className="text-ink-2"> · {note}</span>}
       </div>
     );
   }
   if (!review.verdict) {
-    return <p className="px-2.5 pb-1.5 pl-[33px] text-label text-ink-3">{actorName(review.reviewerId)} 审核{review.authorId ? ` ${actorName(review.authorId)} 的提交` : ""}，暂未提交审核结论。</p>;
+    return <p className="px-2.5 pb-1.5 pl-[33px] text-label text-ink-3">{actorName(review.reviewerId)} {t("runHistory.pendingReview")}{review.authorId ? t("runHistory.ofSSubmission", { value1: actorName(review.authorId) }) : ""}{t("runHistory.noReviewOutcomeSubmittedYet")}</p>;
   }
   return (
-    <div className="px-2.5 pb-1.5 pl-[33px] text-label leading-relaxed" aria-label="审核结论">
-      <span className="font-medium">{review.overriddenBy ? `${actorName(review.overriddenBy)}代审核` : `${actorName(review.reviewerId)} 审核`}：</span>
+    <div className="px-2.5 pb-1.5 pl-[33px] text-label leading-relaxed" aria-label={t("runHistory.reviewOutcome")}>
+      <span className="font-medium">{review.overriddenBy ? t("runHistory.reviewedOnBehalfOfTheReviewer", { value1: actorName(review.overriddenBy) }) : t("runHistory.reviewBy", { value1: actorName(review.reviewerId) })}{t("common.separator")}</span>
       {review.verdict === "approve" ? (
-        <span className="text-decision">通过</span>
+        <span className="text-decision">{t("taskActions.approve")}</span>
       ) : (
         <span className="text-attention">
-          退回{review.rejectionCount ? `（第 ${review.rejectionCount} 次）` : ""}
+          {t("runHistory.requestChanges")}{review.rejectionCount ? t("runHistory.attempt", { value1: review.rejectionCount }) : ""}
         </span>
       )}
       {review.comment && <span className="text-ink-2"> · {review.comment}</span>}
@@ -227,7 +227,7 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
     api
       .run(runId)
       .then((run) => !cancelled && setDetail(run))
-      .catch((err) => !cancelled && setError(errorText(err, "读取运行详情失败")));
+      .catch((err) => !cancelled && setError(errorText(err, t("runHistory.couldNotLoadRunDetails"))));
     return () => {
       cancelled = true;
     };
@@ -240,18 +240,18 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
   const artifacts = detail?.artifacts ?? artifactsSeen;
 
   return (
-    <div className="space-y-2.5 border-t border-line bg-surface-muted px-3 py-2.5 text-body" aria-label="运行详情">
+    <div className="space-y-2.5 border-t border-line bg-surface-muted px-3 py-2.5 text-body" aria-label={t("runHistory.runDetails")}>
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-ink-3">
         <span className="font-mono">{runId}</span>
-        {detail?.durationMs != null && <span>用时 {Math.max(1, Math.round(detail.durationMs / 1000))} 秒</span>}
-        {usageParts(detail?.usage).length > 0 && <span aria-label="用量">{usageParts(detail?.usage).join(" · ")}</span>}
+        {detail?.durationMs != null && <span>{t("runHistory.duration")}{formatNumber(Math.max(1, Math.round(detail.durationMs / 1000)))} {t("autonomyPanel.seconds")}</span>}
+        {usageParts(detail?.usage).length > 0 && <span aria-label={t("runHistory.usageHeading")}>{usageParts(detail?.usage).join(" · ")}</span>}
         {/* A cancelled run's "error" is just the kernel noting the cancel; the chip already says 已取消. */}
         {detail?.error && detail.state !== "cancelled" && <span className="text-danger">{detail.error}</span>}
       </div>
 
       {progress.length > 0 && (
         <div>
-          <h4 className="mb-0.5 font-medium text-ink-2">进度</h4>
+          <h4 className="mb-0.5 font-medium text-ink-2">{t("runHistory.progress")}</h4>
           <ol className="space-y-0.5">
             {progress.map((p) => (
               <li key={p.key} className="text-ink">
@@ -264,7 +264,7 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
 
       {artifacts.length > 0 && (
         <div>
-          <h4 className="mb-0.5 font-medium text-ink-2">产物</h4>
+          <h4 className="mb-0.5 font-medium text-ink-2">{t("runHistory.artifacts")}</h4>
           <ul className="space-y-1.5">
             {artifacts.map((a) => (
               <li key={a.id}>
@@ -285,23 +285,23 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
       {error ? (
         <p className="text-danger">{error}</p>
       ) : !detail ? (
-        <p className="text-ink-3">读取输出中…</p>
+        <p className="text-ink-3">{t("runHistory.loadingOutput")}</p>
       ) : (
         <>
           {detail.resultBlock && (
             <div>
-              <h4 className="mb-0.5 font-medium text-ink-2">结果块</h4>
+              <h4 className="mb-0.5 font-medium text-ink-2">{t("runHistory.resultData")}</h4>
               <pre className="max-h-40 overflow-auto rounded-[6px] border border-line bg-surface px-2 py-1.5 font-mono text-meta leading-snug whitespace-pre-wrap">{JSON.stringify(detail.resultBlock, null, 2)}</pre>
             </div>
           )}
           <div>
-            <h4 className="mb-0.5 font-medium text-ink-2">完整输出</h4>
+            <h4 className="mb-0.5 font-medium text-ink-2">{t("runHistory.fullOutput")}</h4>
             {detail.output ? (
-              <pre className="max-h-64 overflow-auto rounded-[6px] border border-line bg-surface px-2 py-1.5 font-mono text-meta leading-snug whitespace-pre-wrap" aria-label="完整输出">
+              <pre className="max-h-64 overflow-auto rounded-[6px] border border-line bg-surface px-2 py-1.5 font-mono text-meta leading-snug whitespace-pre-wrap" aria-label={t("runHistory.fullOutput")}>
                 {detail.output}
               </pre>
             ) : (
-              <p className="text-ink-3">{state === "queued" ? "还在排队，没有输出。" : "没有输出。"}</p>
+              <p className="text-ink-3">{state === "queued" ? t("runHistory.queuedNoOutputYet") : t("runHistory.noOutput")}</p>
             )}
           </div>
         </>

@@ -1,12 +1,13 @@
+import { t } from "../lib/i18n";
 import { type BoardItem } from "@keel/shared";
 import { Play } from "lucide-react";
-import { useEffect,useId,useMemo,useRef,useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { UNSUPPORTED_HINT,api } from "../lib/api";
-import { exhaustedText,readItemAutonomy } from "../lib/autonomy";
-import { PRODUCT_LABEL,REVIEW_LABEL,actorName } from "../lib/labels";
-import { DEFAULT_TIMEOUT_MS,needsApproval } from "../lib/loop-types";
-import { society,useSociety } from "../store/society";
+import { api } from "../lib/api";
+import { exhaustedText, readItemAutonomy } from "../lib/autonomy";
+import { PRODUCT_LABEL, REVIEW_LABEL, actorName } from "../lib/labels";
+import { DEFAULT_TIMEOUT_MS, needsApproval } from "../lib/loop-types";
+import { society, useSociety } from "../store/society";
 import { RecommendBox } from "./AutonomyPanel";
 
 import { report } from "./run-errors";
@@ -42,7 +43,7 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
     if (storedTimeout !== null) setHours(String(roundHours(storedTimeout)));
   }, [storedTimeout]);
   const [busy, setBusy] = useState(false);
-  const blocked = parent ? "此任务下面还有子任务（或是里程碑），只有末级任务能分配" : needsApproval(item) ? "请先确认此子任务" : null;
+  const blocked = parent ? t("assignForm.thisTaskHasSubtasksOrIsAMilestone") : needsApproval(item) ? t("assignForm.approveThisSubtaskBeforeAssigningIt") : null;
 
   useEffect(() => {
     if (!agentId && members[0]) setAgentId(members[0].id);
@@ -51,16 +52,16 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
   const assign = async () => {
     const h = Number(hours);
     if (!Number.isFinite(h) || h <= 0) {
-      toast.error("请输入大于 0 的超时时长（小时）");
+      toast.error(t("assignForm.enterATimeoutGreaterThanHours"));
       return;
     }
     setBusy(true);
     try {
       const result = await api.assign(item.id, { agentId, ...(cardReview ? {} : { skipReview }), timeoutMs: Math.round(h * 3_600_000) });
-      toast.success(result.queued ? `${actorName(agentId)} 正忙，已排队` : `已分配给 ${actorName(agentId)}，开始运行`);
+      toast.success(result.queued ? t("assignForm.isBusyRunQueued", { value1: actorName(agentId) }) : t("assignForm.assignedToRunStarted", { value1: actorName(agentId) }));
       society.refreshNow();
     } catch (err) {
-      report(err, "分配失败");
+      report(err, t("assignForm.couldNotAssignTask"));
     } finally {
       setBusy(false);
     }
@@ -82,13 +83,13 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
         <>
           {budget?.exhausted && (
             <p className="mt-1.5 rounded-[6px] bg-danger-soft px-2 py-1 text-label text-danger" role="alert">
-              预算已用完（{exhaustedText(budget)}），暂停分配新任务。请在「自治与预算」中调高上限或重新计数。
+              {t("assignForm.budgetExhausted")}{exhaustedText(budget)}{t("assignForm.newAssignmentsArePausedRaiseLimitsOrReset")}
             </p>
           )}
           <div className="mt-2 grid grid-cols-[1fr_92px] gap-2">
             <div>
               <label htmlFor={memberId} className="text-meta text-ink-3">
-                负责人
+                {t("assignForm.assignee")}
               </label>
               <select
                 id={memberId}
@@ -103,32 +104,32 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
                 {members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {actorName(m.id) === m.id ? m.name : actorName(m.id)}
-                    {(m as { queueLength?: number }).queueLength ? `（排队 ${(m as { queueLength?: number }).queueLength}）` : m.status === "running" ? "（运行中）" : ""}
+                    {(m as { queueLength?: number }).queueLength ? t("assignForm.queued", { value1: (m as { queueLength?: number }).queueLength }) : m.status === "running" ? t("assignForm.running") : ""}
                   </option>
                 ))}
               </select>
             </div>
             <div>
               <label htmlFor={timeoutId} className="text-meta text-ink-3">
-                超时（小时）
+                {t("assignForm.timeoutHours")}
               </label>
               <input id={timeoutId} type="number" min={0.1} step="any" className="field mt-0.5 py-1.5 tabular-nums" value={hours} disabled={disabled} onChange={(event) => setHours(event.target.value)} />
             </div>
           </div>
           <div className="mt-2 flex items-center gap-2">
             {cardReview ? (
-              <span className="text-body text-ink-2" title="在下方「自治」中修改">
-                审核：{REVIEW_LABEL[cardReview]}
+              <span className="text-body text-ink-2" title={t("assignForm.editInAutomationSettingsBelow")}>
+                {t("assignForm.review")}{REVIEW_LABEL[cardReview]}
               </span>
             ) : (
-              <label className="flex items-center gap-1.5 text-body text-ink-2" title="成员提交后自动完成任务">
+              <label className="flex items-center gap-1.5 text-body text-ink-2" title={t("assignForm.completeTheTaskAutomaticallyOnSubmission")}>
                 <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
-                无需审核
+                {t("labels.noReview")}
               </label>
             )}
-            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId} title={disabled ? UNSUPPORTED_HINT : undefined}>
+            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId} title={disabled ? t("api.unavailable") : undefined}>
               <Play size={13} aria-hidden="true" />
-              {busy ? "分配中…" : "分配"}
+              {busy ? t("assignForm.assigning") : t("assignForm.assign")}
             </button>
           </div>
           {/* Below the button on purpose: the box grows when the (slow) answer lands, and must not move what you are about to click. */}
@@ -144,10 +145,9 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
               }}
             />
           </div>
-          <p className="mt-1.5 text-meta leading-relaxed text-ink-3">进度和产出将显示在此任务中。运行成员会消耗对应服务的额度。</p>
+          <p className="mt-1.5 text-meta leading-relaxed text-ink-3">{t("assignForm.progressAndOutputsAppearInThisTaskRunning")}</p>
         </>
       )}
     </form>
   );
 }
-

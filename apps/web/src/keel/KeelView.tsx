@@ -1,18 +1,19 @@
+import { t, useLanguage } from "../lib/i18n";
 import { LocateFixed } from "lucide-react";
-import { AnimatePresence,motion,useReducedMotion } from "motion/react";
-import { useCallback,useEffect,useId,useLayoutEffect,useMemo,useRef,useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useUi } from "../app/ui";
 import { useSociety } from "../store/society";
 import { DragonAtlas } from "./atlas/DragonAtlas";
-import { BoneDefs,DragonHead,KeyVertebra,Knuckle,Pearl,Spine,boneLook } from "./bones";
+import { BoneDefs, DragonHead, KeyVertebra, Knuckle, Pearl, Spine, boneLook } from "./bones";
 import { describeNode } from "./describe";
 import { KeelRail } from "./KeelRail";
-import { layoutKeel,type LStage } from "./layout";
-import { findPath,type KeelNode,type KeelTree } from "./model";
+import { layoutKeel, type LStage } from "./layout";
+import { findPath, type KeelNode, type KeelTree } from "./model";
 import { ReplayBar } from "./ReplayBar";
-import { Breadcrumb,Grow,HeadCard,LaneLabel,StageBone,Vertebra } from "./RoadmapNodes";
+import { Breadcrumb, Grow, HeadCard, LaneLabel, StageBone, Vertebra } from "./RoadmapNodes";
 import { sampleKeel } from "./sample";
-import { CURRENT_ID,deriveFromBoard,snapshotAt } from "./source";
+import { CURRENT_ID, deriveFromBoard, snapshotAt } from "./source";
 import { useRoadmapCamera } from "./useRoadmapCamera";
 import { useRoadmapReplay } from "./useRoadmapReplay";
 
@@ -40,6 +41,7 @@ function useSampleMode(): boolean {
 
 export function KeelView() {
   const ui = useUi();
+  const language = useLanguage();
   const svgId = useId().replace(/:/g, "");
   const reduce = useReducedMotion();
   const sample = useSampleMode();
@@ -58,7 +60,7 @@ export function KeelView() {
       return deriveFromBoard(snap.items, snap.running);
     }
     return deriveFromBoard(items, running);
-  }, [sample, items, running, ledger, replaySeq]);
+  }, [sample, items, running, ledger, replaySeq, language]);
 
   // Drill-down: the focused node is drawn as the spine. Stored by id so live updates keep it.
   const [focusId, setFocusId] = useState<string>(tree.root.id);
@@ -165,7 +167,7 @@ export function KeelView() {
     });
   };
 
-  const t = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 170, damping: 26 };
+  const transition = reduce ? { duration: 0 } : { type: "spring" as const, stiffness: 170, damping: 26 };
   // Once the keel is on screen, bones that arrive wait for the ones leaving to fold back in.
   const settled = useRef(false);
   useEffect(() => {
@@ -189,7 +191,7 @@ export function KeelView() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         role="region"
-        aria-label="路线图：任务列表"
+        aria-label={t("keelView.roadmapTasks")}
       >
         {look === "atlas" && (
           <div className="absolute inset-y-0 left-0 p-6" style={{ right: RAIL_W + 24 }}>
@@ -237,9 +239,9 @@ export function KeelView() {
                         still={!!reduce}
                       >
                         <>
-                          <motion.path initial={false} animate={{ d: p.d }} transition={t} {...(boneLook(p, svgId) as object)} />
+                          <motion.path initial={false} animate={{ d: p.d }} transition={transition} {...(boneLook(p, svgId) as object)} />
                           {p.ridge && p.tone !== "rib-plan" && p.tone !== "side-plan" && (
-                            <motion.path initial={false} animate={{ d: p.ridge }} transition={t} fill="none" stroke="var(--color-surface)" strokeWidth={p.depth === 1 ? 1.6 : 1.1} strokeLinecap="round" opacity={0.75} />
+                            <motion.path initial={false} animate={{ d: p.ridge }} transition={transition} fill="none" stroke="var(--color-surface)" strokeWidth={p.depth === 1 ? 1.6 : 1.1} strokeLinecap="round" opacity={0.75} />
                           )}
                         </>
                       </Grow>
@@ -256,14 +258,14 @@ export function KeelView() {
                     return <path key={m.key} d={`M${m.x} -11 V11`} stroke="var(--color-ink-3)" strokeWidth={1.4} strokeLinecap="round" opacity={0.7} />;
                   return <circle key={m.key} cx={m.x} cy={m.y} r={3.2} fill={m.filled ? color : "var(--color-surface)"} stroke={color} strokeWidth={1.4} />;
                 })}
-                <DragonHead x={layout.head} transition={t} id={svgId} />
+                <DragonHead x={layout.head} transition={transition} id={svgId} />
                 <Pearl x={layout.goal.x} id={svgId} />
               </svg>
 
               <HeadCard focus={focus} isRoot={isRoot} onOpen={(el) => focus.itemId && ui.openItem(focus.itemId, { returnFocus: el })} />
 
               {layout.stages.map((s) => (
-                <StageBone key={s.key} s={s} live={live} transition={t} onPress={() => onStage(s)} onDrill={() => drill(s.node)} />
+                <StageBone key={s.key} s={s} live={live} transition={transition} onPress={() => onStage(s)} onDrill={() => drill(s.node)} />
               ))}
 
               <AnimatePresence>
@@ -271,7 +273,7 @@ export function KeelView() {
                   <LaneLabel
                     key={l.key}
                     l={l}
-                    transition={t}
+                    transition={transition}
                     appear={reduce ? null : handoff() + growDelay(l.order, l.depth) + 0.2}
                     highlighted={highlight.has(l.node.id)}
                     onPress={(el) => press(l.node, el)}
@@ -284,7 +286,7 @@ export function KeelView() {
                   <Vertebra
                     key={v.key}
                     v={v}
-                    transition={t}
+                    transition={transition}
                     appear={reduce ? null : handoff() + growDelay(v.order, v.depth) + 0.18}
                     highlighted={highlight.has(v.node.id)}
                     onPress={(el) => press(v.node, el)}
@@ -300,8 +302,8 @@ export function KeelView() {
                   </>
                 ) : (
                   <>
-                    <b className="block text-label text-ink">完成方式</b>
-                    {focus.lane === "main" ? "完成后回到上一层" : focus.lane === "side" ? "合并主线" : "不合并即放弃"}
+                    <b className="block text-label text-ink">{t("keelView.completion")}</b>
+                    {focus.lane === "main" ? t("keelView.returnToTheParentLevelWhenComplete") : focus.lane === "side" ? t("keelView.mergeIntoMain") : t("keelView.abandonWithoutMerging")}
                   </>
                 )}
               </div>
@@ -311,24 +313,24 @@ export function KeelView() {
         )}
 
         <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
-          <div role="group" aria-label="路线图显示方式" className="panel flex items-center gap-0.5 rounded-full p-0.5 text-body shadow-[var(--shadow-float)]">
+          <div role="group" aria-label={t("keelView.roadmapDisplay")} className="panel flex items-center gap-0.5 rounded-full p-0.5 text-body shadow-[var(--shadow-float)]">
             {(["structure", "atlas"] as const).map((l) => (
               <button
                 key={l}
                 type="button"
                 aria-pressed={look === l}
                 onClick={() => setLook(l)}
-                title={l === "structure" ? "按层级展开任务" : "查看完整路线图"}
+                title={l === "structure" ? t("keelView.exploreTheTaskHierarchy") : t("keelView.viewTheFullRoadmap")}
                 className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
               >
-                {l === "structure" ? "结构" : "图鉴"}
+                {l === "structure" ? t("keelView.structure") : t("keelView.illustration")}
               </button>
             ))}
           </div>
           {look === "structure" && (
-            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="定位当前任务">
+            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title={t("keelView.locateCurrentTasks")}>
               <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
-              定位当前任务
+              {t("keelView.locateCurrentTasks")}
             </button>
           )}
         </div>

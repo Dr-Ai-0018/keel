@@ -1,21 +1,22 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { AnimatePresence } from "motion/react";
-import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toaster } from "sonner";
+import { t, useLanguage } from "../lib/i18n";
 import { AgentPanel } from "../agents/AgentPanel";
-import { SocietyCanvas,type CanvasApi } from "../canvas/SocietyCanvas";
+import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
 import { ItemDrawer } from "../items/ItemDrawer";
 import { KeelView } from "../keel/KeelView";
 import { AutonomySheet } from "../loop/AutonomySheet";
 import { CreateItemSheet } from "../loop/CreateItemSheet";
 import { SecretaryDock } from "../secretary/SecretaryDock";
 import { DecisionTheater } from "../sovereign/DecisionTheater";
-import { society,useSociety } from "../store/society";
+import { society, useSociety } from "../store/society";
 import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
-import { EmptyProject,ProjectGoalSheet } from "./ProjectGoal";
+import { EmptyProject, ProjectGoalSheet } from "./ProjectGoal";
 import { TopBar } from "./TopBar";
-import { UiContext,type ActivityTarget,type UiActions,type View } from "./ui";
+import { UiContext, type ActivityTarget, type UiActions, type View } from "./ui";
 
 type Overlay =
   | { kind: "item"; id: string; returnFocus: HTMLElement | null }
@@ -27,6 +28,7 @@ type Overlay =
   | null;
 
 export function App() {
+  useLanguage();
   useEffect(() => {
     society.start();
     return () => society.stop();
@@ -125,7 +127,7 @@ export function App() {
           </main>
           {!empty && <KeelTimeline />}
         </div>
-        <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
+        <Toaster containerAriaLabel={t("app.notifications")} position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>
     </UiContext.Provider>
   );

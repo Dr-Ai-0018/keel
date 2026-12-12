@@ -52,6 +52,8 @@ pnpm dev:demo
 
 ## 工作台
 
+工作台首次打开时跟随浏览器语言，中文以外默认使用英文。顶栏的 EN / ZH 按钮可以切换语言，选择保存在当前浏览器。项目内容、成员输出和示例数据保持原文。
+
 - 画布支持拖动和缩放。双击卡片或按回车查看详情，选择「恢复自动布局」可清除手动位置。
 - 计划按里程碑展示任务。点击标题查看下一级，按 Esc 返回。底部时间条可回放历史。用 `?keel=sample` 查看示例计划。
 - 列表适合键盘操作和窄屏阅读。窗口宽度小于 768 像素时默认打开列表。
@@ -78,7 +80,9 @@ pnpm test
 pnpm --filter @keel/web build
 ```
 
-浏览器测试在独立端口启动演示内核和使用临时数据库的真实内核。测试配置使用模拟成员。已安装 Playwright 浏览器时可直接运行 `pnpm --filter @keel/web e2e`。使用系统 Edge 时运行以下命令。
+`pnpm test` 包含网页文案检查，也可单独运行 `pnpm --filter @keel/web check:i18n`。组件文案请在 `apps/web/src/lib/i18n/zh.ts` 和 `en.ts` 中使用相同的键和占位符。
+
+浏览器测试默认使用中文，另有英文切换与移动端测试。浏览器测试在独立端口启动演示内核和使用临时数据库的真实内核。测试配置使用模拟成员。已安装 Playwright 浏览器时可直接运行 `pnpm --filter @keel/web e2e`。使用系统 Edge 时运行以下命令。
 
 ```powershell
 $env:KEEL_E2E_CHANNEL='msedge'

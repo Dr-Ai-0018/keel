@@ -1,21 +1,22 @@
-import { ChevronDown,ChevronUp } from "lucide-react";
-import { useEffect,useMemo,useState } from "react";
+import { t, localized, formatDate, formatNumber } from "../lib/i18n";
+import { ChevronDown, ChevronUp } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { useUi } from "../app/ui";
-import { PRODUCT_LABEL,actorName,describeEvent } from "../lib/labels";
+import { PRODUCT_LABEL, actorName, describeEvent } from "../lib/labels";
 import { useSociety } from "../store/society";
 
-const FILTERS = [
-  { key: "all", label: "全部", kinds: null },
-  { key: "work", label: "写入与认领", kinds: ["item.created", "item.amended", "owner.claimed", "owner.released", "proposal.submitted", "artifact.added", "item.submitted"] },
-  { key: "talk", label: "邮件", kinds: ["mail.sent"] },
-  { key: "decide", label: "分歧与决定", kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged", "item.reviewed"] },
-  { key: "runs", label: "运行", kinds: ["run.queued", "run.started", "run.progress", "run.cancelled", "run.finished"] },
+const FILTERS = localized(() => ([
+  { key: "all", label: t("keelTimeline.all"), kinds: null },
+  { key: "work", label: t("keelTimeline.editsAndAssignments"), kinds: ["item.created", "item.amended", "owner.claimed", "owner.released", "proposal.submitted", "artifact.added", "item.submitted"] },
+  { key: "talk", label: t("keelTimeline.mail"), kinds: ["mail.sent"] },
+  { key: "decide", label: t("keelTimeline.discussionsAndDecisions"), kinds: ["divergence.opened", "divergence.resolved", "sovereign.decided", "briefing.created", "briefing.handled", "task.blocked", "highlight.flagged", "item.reviewed"] },
+  { key: "runs", label: t("keelTimeline.runs"), kinds: ["run.queued", "run.started", "run.progress", "run.cancelled", "run.finished"] },
   {
     key: "autonomy",
-    label: "自治",
+    label: t("keelTimeline.automation"),
     kinds: ["secretary.recommended", "review.requested", "item.reviewed", "swarm.offered", "owner.claimed", "claim.contested", "budget.exhausted", "worktree.created", "worktree.merged", "worktree.conflict", "worktree.removed"],
   },
-] as const;
+] as const));
 
 const DOT: Partial<Record<string, string>> = {
   "secretary.recommended": "bg-intent",
@@ -45,7 +46,7 @@ const DOT: Partial<Record<string, string>> = {
 };
 
 function time(iso: string): string {
-  return new Date(iso).toLocaleTimeString("zh-CN", { hour12: false });
+  return formatDate(iso, { timeStyle: "medium" });
 }
 
 /** The keel: the append-only ledger, newest first. Nothing here is ever rewritten. */
@@ -90,17 +91,16 @@ export function KeelTimeline() {
         </button>
         {target && (
           <button type="button" className="btn h-7 min-h-0" onClick={() => ui.openActivity(null)}>
-            {target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)} · 清除筛选
-          </button>
+            {target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)} {t("keelTimeline.clearFilter")}</button>
         )}
         {!open && latest && (
           <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
-            <span className="mr-2 font-mono text-meta tabular-nums">#{latest.seq}</span>
+            <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
             {describeEvent(latest, items, agents)}
           </p>
         )}
         {open && (
-          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label="筛选事件">
+          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label={t("keelTimeline.filterActivity")}>
             {FILTERS.map((f) => (
               <button
                 key={f.key}
@@ -117,7 +117,7 @@ export function KeelTimeline() {
       </div>
       {open && (
         <ol id="keel-ledger" className="max-h-[min(240px,32vh)] overflow-y-auto border-t border-line px-4 py-1.5">
-          {visible.length === 0 && <li className="py-3 text-body text-ink-3">这一类事件还没有发生。</li>}
+          {visible.length === 0 && <li className="py-3 text-body text-ink-3">{t("keelTimeline.noActivityInThisCategoryYet")}</li>}
           {visible.map((event) => {
             const target = event.refId && items.has(event.refId) ? event.refId : null;
             const text = describeEvent(event, items, agents);
@@ -129,7 +129,7 @@ export function KeelTimeline() {
                   onClick={(e) => target && ui.openItem(target, { returnFocus: e.currentTarget })}
                   className="flex w-full items-center gap-2.5 rounded-[6px] px-1.5 py-1 text-left text-body enabled:hover:bg-ink/[0.04] disabled:cursor-default"
                 >
-                  <span className="w-11 shrink-0 font-mono text-meta text-ink-3 tabular-nums">#{event.seq}</span>
+                  <span className="w-11 shrink-0 font-mono text-meta text-ink-3 tabular-nums">#{formatNumber(event.seq)}</span>
                   <span className={`size-1.5 shrink-0 rounded-full ${DOT[event.kind] ?? "bg-line-strong"}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-ink">{text}</span>
                   <span className="shrink-0 font-mono text-meta text-ink-3">{time(event.at)}</span>
