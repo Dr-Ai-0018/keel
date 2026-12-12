@@ -14,17 +14,11 @@ import type {
   RunUsage,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
-import {
-  ensureKeelCliBinDir,
-  prependDirToPath,
-  removeKeelRunContextFile,
-  writeKeelRunContextFile,
-} from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
-import { RunOutputBuffer } from "./run-output.ts";
-import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
+import { RunInvocation } from "./run-invocation.ts";
+import type { WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
   cwd: string;
@@ -89,6 +83,16 @@ interface QueuedRunEntry {
   options: EnqueueRunOptions;
   cancelled: boolean;
   resolve: (result: RunResult) => void;
+}
+
+interface ActiveRun {
+  agent: AgentDescriptor;
+  options: EnqueueRunOptions;
+  tokenCtx: RunTokenContext;
+  invocation: RunInvocation;
+  startMs: number;
+  controller: AbortController;
+  resumeId?: string;
 }
 
 function mapLegacyStatus(raw: string): RunState {
@@ -1027,7 +1031,42 @@ export class RuntimeService {
     if (sessionLockKey) {
       this.activeSessions.add(sessionLockKey);
     }
+    const { token, tokenCtx, controller } = this.activateRun(entry, purpose);
+    const invocation = new RunInvocation({
+      board: this.board, worktree: this.worktree, agent, adapter, context: tokenCtx, options,
+      signal: controller.signal, resumeId: effectiveResumeSessionId,
+      baseCwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
+      timeoutMs: options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs,
+      onSessionId: (sessionId) => {
+        this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sessionId, runId);
+        if (options.sliceId && !options.freshSession) this.saveSession(agentId, options.sliceId, sessionId);
+      },
+      clearSavedSession: () => {
+        if (options.sliceId) this.clearSavedSession(agentId, options.sliceId);
+      },
+    });
+    const active: ActiveRun = {
+      agent, options, tokenCtx, controller, invocation, startMs: Date.now(), resumeId: effectiveResumeSessionId,
+    };
+    try {
+      const packet = this.buildContextPacket(agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff);
+      await invocation.prepareWorkspace(packet);
+      this.recordRunStarted(active, packet);
+      const result = await invocation.invoke(packet, this.keelUrl, token);
+      return controller.signal.aborted ? this.finishCancelledRun(active, result) : this.finishRun(active, result);
+    } catch (error) {
+      return this.failRun(active, error);
+    } finally {
+      await invocation.dispose();
+      this.activeTokens.delete(token);
+      this.runIdToToken.delete(runId);
+      this.abortControllers.delete(runId);
+      if (sessionLockKey) this.activeSessions.delete(sessionLockKey);
+    }
+  }
 
+  private activateRun(entry: QueuedRunEntry, purpose: RunPurpose) {
+    const { runId, agentId, options } = entry;
     const token = `ktok_${crypto.randomBytes(16).toString("hex")}`;
     const tokenCtx: RunTokenContext = {
       runId,
@@ -1045,56 +1084,11 @@ export class RuntimeService {
 
     const controller = new AbortController();
     this.abortControllers.set(runId, controller);
+    return { token, tokenCtx, controller };
+  }
 
-    const startMs = Date.now();
-    const packet = this.buildContextPacket(
-      agentId,
-      prompt,
-      options.sliceId,
-      runId,
-      purpose,
-      options.reviewDiff,
-    );
-    const timeoutMs = options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs;
-    const baseCwd = options.cwd ?? agent.cwd ?? this.workspaceDir;
-    let effectiveCwd = baseCwd;
-    // A divergence card is never merged back, so a task worktree for it would be left behind;
-    // runs that act on a decision get a throwaway checkout instead (see below).
-    const onDivergence = packet.slice?.kind === "divergence";
-    if ((purpose === "task" || purpose === "self_check") && packet.slice && !onDivergence && options.useWorktree !== false && this.worktree) {
-      try {
-        const wt = await this.worktree.ensureWorktreeAsync(packet.slice, baseCwd);
-        if (wt) {
-          effectiveCwd = wt.path;
-        }
-      } catch (wtErr) {
-        // Log worktree error via highlight and fall back to baseCwd so task can still proceed
-        this.board.flagHighlight(
-          packet.slice.id,
-          "tianqing-secretary",
-          `创建工作副本失败，已退回共享目录：${wtErr instanceof Error ? wtErr.message : String(wtErr)}`,
-        );
-      }
-    }
-    // Offers and peer reviews only look and decide; give them a throwaway checkout so
-    // stray writes can never dirty the main checkout (which would block later merges).
-    let scratch: ScratchWorktree | null = null;
-    if ((purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review" || (purpose === "task" && onDivergence))
-      && !options.cwd && this.worktree) {
-      try {
-        scratch = await this.worktree.createScratchWorktree(
-          baseCwd,
-          `${purpose}-${agentId}`,
-          purpose === "review" ? packet.slice : null,
-        );
-        if (scratch) {
-          effectiveCwd = scratch.path;
-        }
-      } catch {
-        scratch = null;
-      }
-    }
-
+  private recordRunStarted(active: ActiveRun, packet: ContextPacket): void {
+    const { options, tokenCtx: { agentId, runId, purpose }, resumeId: effectiveResumeSessionId } = active;
     this.db.prepare(`UPDATE agents SET status = 'running' WHERE id = ?`).run(agentId);
     this.db
       .prepare(`UPDATE runs SET status = 'running', session_id = ? WHERE id = ?`)
@@ -1117,271 +1111,178 @@ export class RuntimeService {
       },
       options.sliceId ?? null,
     );
+  }
 
-    const keelBinDir = ensureKeelCliBinDir();
-    const runContextFile = writeKeelRunContextFile({
-      url: this.keelUrl,
-      agentId,
-      runId,
-      token,
-    });
-    const envOverrides: Record<string, string> = {
-      ...(agent.env ?? {}),
-      PATH: prependDirToPath(keelBinDir),
-      KEEL_URL: this.keelUrl,
-      KEEL_AGENT_ID: agentId,
-      KEEL_RUN_ID: runId,
-      KEEL_RUN_TOKEN: token,
-      KEEL_RUN_FILE: runContextFile,
-      ...options.envOverrides,
-    };
-
-    let observedSessionId: string | undefined = effectiveResumeSessionId;
-    let observedUsage: RunUsage | undefined;
-    const recordObservedSession = (sid: string): void => {
-      if (!sid) return;
-      observedSessionId = sid;
-      this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sid, runId);
-      if (options.sliceId && !options.freshSession) {
-        this.saveSession(agentId, options.sliceId, sid);
-      }
-    };
-
-    const outputBuffer = new RunOutputBuffer(this.board, agentId, runId, options.sliceId ?? null);
-    controller.signal.addEventListener("abort", () => outputBuffer.flush(), { once: true });
-
-    const invokeWithSession = async (resumeId?: string): Promise<AdapterInvokeResult> =>
-      adapter.invoke(agent, packet, {
-        cwd: effectiveCwd,
-        timeoutMs,
-        resumeSessionId: resumeId,
-        signal: controller.signal,
-        envOverrides,
-        onSessionId: recordObservedSession,
-        onUsage: (usage) => {
-          observedUsage = usage;
-        },
-        onStreamEvent: (streamEvent) => {
-          if (!controller.signal.aborted) outputBuffer.push(streamEvent);
-        },
-      });
-
-    try {
-      // Preparing the working copy is async; a cancel may land before the adapter starts.
-      if (controller.signal.aborted) {
-        throw new Error("Cancelled by user");
-      }
-      let result: AdapterInvokeResult;
-      let usedResumeId = effectiveResumeSessionId;
-      const isAutoSavedResume = !options.resumeSessionId && Boolean(effectiveResumeSessionId);
-      try {
-        result = await invokeWithSession(usedResumeId);
-        outputBuffer.flush();
-        if (usedResumeId && result.sessionId && result.sessionId !== usedResumeId) {
-          if (isAutoSavedResume && options.sliceId) {
-            this.clearSavedSession(agentId, options.sliceId);
-          } else {
-            throw new Error(`Session ID mismatch on resume: expected ${usedResumeId}, got ${result.sessionId}`);
-          }
-        }
-      } catch (resumeErr) {
-        outputBuffer.flush();
-        // Auto-fallback to fresh session when a saved session cannot be resumed.
-        if (isAutoSavedResume && !controller.signal.aborted && options.sliceId) {
-          this.clearSavedSession(agentId, options.sliceId);
-          usedResumeId = undefined;
-          result = await invokeWithSession(undefined);
-          outputBuffer.flush();
-        } else {
-          throw resumeErr;
-        }
-      }
-
-      if (controller.signal.aborted) {
-        const durationMs = Date.now() - startMs;
-        const cancelledSid = observedSessionId ?? result.sessionId ?? null;
-        if (cancelledSid && options.sliceId && !options.freshSession) {
-          this.saveSession(agentId, options.sliceId, cancelledSid);
-        }
-        const cancelledUsage = this.normalizeRunUsage(
-          agent.adapter,
-          result.usage ?? observedUsage,
-          cancelledSid ?? undefined,
-          Boolean(usedResumeId && cancelledSid === usedResumeId),
-          agentId,
-          options.sliceId,
-        );
-        const cancelledUsageJson = cancelledUsage ? JSON.stringify(cancelledUsage) : null;
-        this.db
-          .prepare(`UPDATE runs SET duration_ms = ?, session_id = ?, usage_json = ?, error = 'Cancelled by user' WHERE id = ?`)
-          .run(durationMs, cancelledSid, cancelledUsageJson, runId);
-        this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
-        return {
-          runId,
-          agentId,
-          ok: false,
-          output: result.output,
-          sessionId: cancelledSid ?? undefined,
-          error: "Cancelled by user",
-          durationMs,
-        };
-      }
-
-      const resolvedSessionId = result.sessionId ?? observedSessionId ?? usedResumeId;
-      if (resolvedSessionId && options.sliceId && !options.freshSession) {
-        this.saveSession(agentId, options.sliceId, resolvedSessionId);
-      }
-
-      const resultBlock = parseKeelResultBlock(result.output);
-      if (resultBlock) {
-        this.applyResultBlock(tokenCtx, resultBlock);
-      }
-
-      const durationMs = Date.now() - startMs;
-      const summary = tokenCtx.submitSummary
-        ? truncateSummary(tokenCtx.submitSummary, 400)
-        : truncateSummary(result.output, 400);
-      const requireSub = options.requireSubmission === true && Boolean(options.sliceId);
-      const isUnsubmitted = requireSub && !tokenCtx.submitted && !tokenCtx.blocked;
-      const finalState: RunState = isUnsubmitted ? "unsubmitted" : "finished";
-      const normalizedUsage = this.normalizeRunUsage(
-        agent.adapter,
-        result.usage ?? observedUsage,
-        resolvedSessionId,
-        Boolean(usedResumeId && resolvedSessionId === usedResumeId),
-        agentId,
-        options.sliceId,
-        true,
-      );
-      const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
-
-      this.db
-        .prepare(
-          `UPDATE runs
-           SET status = ?, session_id = ?, output = ?, summary = ?, result_block = ?, usage_json = ?, duration_ms = ?, submitted = ?, finished_at = ?
-           WHERE id = ?`,
-        )
-        .run(
-          finalState,
-          resolvedSessionId ?? null,
-          result.output,
-          summary,
-          resultBlock ? JSON.stringify(resultBlock) : null,
-          usageJson,
-          durationMs,
-          tokenCtx.submitted ? 1 : 0,
-          new Date().toISOString(),
-          runId,
-        );
-      this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
-
-      if (isUnsubmitted && options.sliceId) {
-        this.restoreClaimedOnCancel(options.sliceId, agentId);
-        this.board.flagHighlight(
-          options.sliceId,
-          "tianqing-secretary",
-          `${agent.name} 完成了运行 (${runId})，但未调用 submit 或返回 keel-result 块，请查看运行输出。`,
-        );
-      }
-
-      this.board.appendEvent(
-        agentId,
-        "run.finished",
-        {
-          runId,
-          ok: true,
-          purpose,
-          state: finalState,
-          sessionId: resolvedSessionId ?? null,
-          durationMs,
-          summary,
-          submitted: tokenCtx.submitted,
-          ...(normalizedUsage ? { usage: normalizedUsage } : {}),
-        },
-        options.sliceId ?? null,
-      );
-
-      return {
-        runId,
-        agentId,
-        ok: true,
-        output: result.output,
-        sessionId: resolvedSessionId,
-        durationMs,
-      };
-    } catch (err) {
-      outputBuffer.flush();
-      const durationMs = Date.now() - startMs;
-      const wasCancelled = controller.signal.aborted;
-      const error = wasCancelled
-        ? "Cancelled by user"
-        : err instanceof Error
-          ? err.message
-          : String(err);
-      const finalState: RunState = wasCancelled ? "cancelled" : "failed";
-
-      if (observedSessionId && options.sliceId && !options.freshSession) {
-        this.saveSession(agentId, options.sliceId, observedSessionId);
-      }
-      const failedUsage = this.normalizeRunUsage(
-        agent.adapter,
-        observedUsage,
-        observedSessionId,
-        Boolean(effectiveResumeSessionId && observedSessionId === effectiveResumeSessionId),
-        agentId,
-        options.sliceId,
-      );
-      const failedUsageJson = failedUsage ? JSON.stringify(failedUsage) : null;
-
-      this.db
-        .prepare(
-          `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
-        )
-        .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
-      this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
-      this.board.appendEvent(
-        agentId,
-        "run.finished",
-        {
-          runId,
-          ok: false,
-          purpose,
-          state: finalState,
-          sessionId: observedSessionId ?? null,
-          error,
-          durationMs,
-          summary: error.slice(0, 400),
-          submitted: tokenCtx.submitted,
-          ...(failedUsage ? { usage: failedUsage } : {}),
-        },
-        options.sliceId ?? null,
-      );
-      return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
-    } finally {
-      outputBuffer.flush();
-      if (scratch && this.worktree) {
-        try {
-          const strayFiles = await this.worktree.removeScratchWorktree(scratch);
-          if (strayFiles.length > 0) {
-            this.board.appendEvent(
-              agentId,
-              "worktree.scratch_dirty",
-              { runId, purpose, files: strayFiles.slice(0, 50) },
-              options.sliceId ?? null,
-            );
-          }
-        } catch {
-          // best effort cleanup; a leftover scratch checkout does not affect the main checkout
-        }
-      }
-      removeKeelRunContextFile(runContextFile);
-      this.activeTokens.delete(token);
-      this.runIdToToken.delete(runId);
-      this.abortControllers.delete(runId);
-      if (sessionLockKey) {
-        this.activeSessions.delete(sessionLockKey);
-      }
+  private finishCancelledRun(active: ActiveRun, result: AdapterInvokeResult): RunResult {
+    const { agent, options, startMs, tokenCtx: { runId, agentId }, invocation } = active;
+    const { observedSessionId, observedUsage, usedResumeId } = invocation;
+    const durationMs = Date.now() - startMs;
+    const cancelledSid = observedSessionId ?? result.sessionId ?? null;
+    if (cancelledSid && options.sliceId && !options.freshSession) {
+      this.saveSession(agentId, options.sliceId, cancelledSid);
     }
+    const cancelledUsage = this.normalizeRunUsage(
+      agent.adapter,
+      result.usage ?? observedUsage,
+      cancelledSid ?? undefined,
+      Boolean(usedResumeId && cancelledSid === usedResumeId),
+      agentId,
+      options.sliceId,
+    );
+    const cancelledUsageJson = cancelledUsage ? JSON.stringify(cancelledUsage) : null;
+    this.db
+      .prepare(`UPDATE runs SET duration_ms = ?, session_id = ?, usage_json = ?, error = 'Cancelled by user' WHERE id = ?`)
+      .run(durationMs, cancelledSid, cancelledUsageJson, runId);
+    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
+    return {
+      runId,
+      agentId,
+      ok: false,
+      output: result.output,
+      sessionId: cancelledSid ?? undefined,
+      error: "Cancelled by user",
+      durationMs,
+    };
+  }
+
+  private finishRun(active: ActiveRun, result: AdapterInvokeResult): RunResult {
+    const { agent, options, startMs, tokenCtx, invocation } = active;
+    const { agentId, runId, purpose } = tokenCtx;
+    const { observedSessionId, observedUsage, usedResumeId } = invocation;
+    const resolvedSessionId = result.sessionId ?? observedSessionId ?? usedResumeId;
+    if (resolvedSessionId && options.sliceId && !options.freshSession) {
+      this.saveSession(agentId, options.sliceId, resolvedSessionId);
+    }
+
+    const resultBlock = parseKeelResultBlock(result.output);
+    if (resultBlock) {
+      this.applyResultBlock(tokenCtx, resultBlock);
+    }
+
+    const durationMs = Date.now() - startMs;
+    const summary = tokenCtx.submitSummary
+      ? truncateSummary(tokenCtx.submitSummary, 400)
+      : truncateSummary(result.output, 400);
+    const requireSub = options.requireSubmission === true && Boolean(options.sliceId);
+    const isUnsubmitted = requireSub && !tokenCtx.submitted && !tokenCtx.blocked;
+    const finalState: RunState = isUnsubmitted ? "unsubmitted" : "finished";
+    const normalizedUsage = this.normalizeRunUsage(
+      agent.adapter,
+      result.usage ?? observedUsage,
+      resolvedSessionId,
+      Boolean(usedResumeId && resolvedSessionId === usedResumeId),
+      agentId,
+      options.sliceId,
+      true,
+    );
+    const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
+
+    this.db
+      .prepare(
+        `UPDATE runs
+         SET status = ?, session_id = ?, output = ?, summary = ?, result_block = ?, usage_json = ?, duration_ms = ?, submitted = ?, finished_at = ?
+         WHERE id = ?`,
+      )
+      .run(
+        finalState,
+        resolvedSessionId ?? null,
+        result.output,
+        summary,
+        resultBlock ? JSON.stringify(resultBlock) : null,
+        usageJson,
+        durationMs,
+        tokenCtx.submitted ? 1 : 0,
+        new Date().toISOString(),
+        runId,
+      );
+    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
+
+    if (isUnsubmitted && options.sliceId) {
+      this.restoreClaimedOnCancel(options.sliceId, agentId);
+      this.board.flagHighlight(
+        options.sliceId,
+        "tianqing-secretary",
+        `${agent.name} 完成了运行 (${runId})，但未调用 submit 或返回 keel-result 块，请查看运行输出。`,
+      );
+    }
+
+    this.board.appendEvent(
+      agentId,
+      "run.finished",
+      {
+        runId,
+        ok: true,
+        purpose,
+        state: finalState,
+        sessionId: resolvedSessionId ?? null,
+        durationMs,
+        summary,
+        submitted: tokenCtx.submitted,
+        ...(normalizedUsage ? { usage: normalizedUsage } : {}),
+      },
+      options.sliceId ?? null,
+    );
+
+    return {
+      runId,
+      agentId,
+      ok: true,
+      output: result.output,
+      sessionId: resolvedSessionId,
+      durationMs,
+    };
+  }
+
+  private failRun(active: ActiveRun, err: unknown): RunResult {
+    const { agent, options, startMs, tokenCtx, controller, invocation, resumeId: effectiveResumeSessionId } = active;
+    const { agentId, runId, purpose } = tokenCtx;
+    const { observedSessionId, observedUsage } = invocation;
+    const durationMs = Date.now() - startMs;
+    const wasCancelled = controller.signal.aborted;
+    const error = wasCancelled
+      ? "Cancelled by user"
+      : err instanceof Error
+        ? err.message
+        : String(err);
+    const finalState: RunState = wasCancelled ? "cancelled" : "failed";
+
+    if (observedSessionId && options.sliceId && !options.freshSession) {
+      this.saveSession(agentId, options.sliceId, observedSessionId);
+    }
+    const failedUsage = this.normalizeRunUsage(
+      agent.adapter,
+      observedUsage,
+      observedSessionId,
+      Boolean(effectiveResumeSessionId && observedSessionId === effectiveResumeSessionId),
+      agentId,
+      options.sliceId,
+    );
+    const failedUsageJson = failedUsage ? JSON.stringify(failedUsage) : null;
+
+    this.db
+      .prepare(
+        `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+      )
+      .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
+    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
+    this.board.appendEvent(
+      agentId,
+      "run.finished",
+      {
+        runId,
+        ok: false,
+        purpose,
+        state: finalState,
+        sessionId: observedSessionId ?? null,
+        error,
+        durationMs,
+        summary: error.slice(0, 400),
+        submitted: tokenCtx.submitted,
+        ...(failedUsage ? { usage: failedUsage } : {}),
+      },
+      options.sliceId ?? null,
+    );
+    return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
   }
 
   private applyResultBlock(ctx: RunTokenContext, block: RunResultBlock): void {
