@@ -796,13 +796,7 @@ export class RuntimeService {
       });
       return { runId, queued, item };
     } catch (err) {
-      // Roll back ownership if enqueueing fails after claim.
-      if (prevOwner !== agentId) {
-        this.board.releaseOwner(item.id, agentId, prevOwnerState);
-      }
-      if (prevOwner !== null) {
-        this.board.claimOwner(item.id, prevOwner, prevOwnerState, { reason: "assignment-failed" });
-      }
+      this.board.restoreOwnership(item.id, agentId, prevOwner, prevOwnerState, "assignment-failed");
       throw err;
     }
   }
@@ -970,7 +964,7 @@ export class RuntimeService {
     }
     const item = this.board.getItem(itemId);
     if (item && item.status !== "resolved" && item.owner === agentId && item.ownerState !== "reviewing") {
-      return this.board.claimOwner(itemId, agentId, "editing", { reason: "run-stopped" });
+      return this.board.restoreOwnership(itemId, agentId, agentId, "editing", "run-stopped");
     }
     return item;
   }

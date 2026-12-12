@@ -486,22 +486,37 @@ export class BlackboardService {
         "SLICE_ALREADY_OWNED",
       );
     }
-    this.db
-      .prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
-      .run(owner, state, nowIso(), itemId);
+    return this.writeOwnership(existing, owner, owner, state, meta);
+  }
 
-    this.appendEvent(
-      owner,
-      "owner.claimed",
-      {
-        owner,
-        state,
-        ...(meta.self ? { self: true } : {}),
-        ...(meta.reason ? { reason: meta.reason } : {}),
-      },
-      itemId,
-    );
-    return this.getItem(itemId)!;
+  restoreOwnership(itemId: string, agentId: string, owner: string | null, state: OwnerState, reason: string): BoardItem | null {
+    const item = this.getItem(itemId);
+    if (!item || item.owner !== agentId || item.status !== "active") return item;
+    if (item.owner === owner && item.ownerState === state) return item;
+    return this.writeOwnership(item, agentId, owner, state, { reason });
+  }
+
+  private writeOwnership(
+    item: BoardItem,
+    actor: string,
+    owner: string | null,
+    state: OwnerState,
+    meta: { self?: boolean; reason?: string } = {},
+  ): BoardItem {
+    return this.transaction(() => {
+      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
+        .run(owner, state, nowIso(), item.id);
+      if (owner === null) {
+        this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
+      } else {
+        this.appendEvent(actor, "owner.claimed", {
+          owner, state,
+          ...(meta.self ? { self: true } : {}),
+          ...(meta.reason ? { reason: meta.reason } : {}),
+        }, item.id);
+      }
+      return this.getItem(item.id)!;
+    });
   }
 
   releaseOwner(itemId: string, actor: string, nextState: OwnerState = "done"): BoardItem {
@@ -516,12 +531,7 @@ export class BlackboardService {
         403,
       );
     }
-    this.db
-      .prepare(`UPDATE board_items SET owner = NULL, owner_state = ?, updated_at = ? WHERE id = ?`)
-      .run(nextState, nowIso(), itemId);
-
-    this.appendEvent(actor, "owner.released", { previousOwner: existing.owner, nextState }, itemId);
-    return this.getItem(itemId)!;
+    return this.writeOwnership(existing, actor, null, nextState);
   }
 
   submitItem(

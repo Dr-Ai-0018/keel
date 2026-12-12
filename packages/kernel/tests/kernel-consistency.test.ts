@@ -46,7 +46,7 @@ test("failed reassignment restores the same owner's previous state", (t) => {
   assert.equal(restored?.payload.reason, "assignment-failed");
 });
 
-test("cancel restores an owned card through an activity record", async (t) => {
+test("cancel restores an owned card even after the member creates a subtask", async (t) => {
   const { kernel, item } = setup(t);
   kernel.board.claimOwner(item.id, "author", "waiting");
   let started!: () => void;
@@ -58,6 +58,7 @@ test("cancel restores an owned card through an activity record", async (t) => {
   } });
   const run = kernel.runtime.enqueueRun("author", "wait", { sliceId: item.id });
   await ready;
+  kernel.board.createSubtask(item.id, "author", "检查边界");
   const before = kernel.board.latestItemEvent(item.id, "owner.claimed")!.seq;
   kernel.runtime.cancelRun(run.runId);
   await run.done;
@@ -65,6 +66,16 @@ test("cancel restores an owned card through an activity record", async (t) => {
   const claimed = kernel.board.latestItemEvent(item.id, "owner.claimed")!;
   assert.ok(claimed.seq > before);
   assert.equal(claimed.payload.state, "editing");
+});
+
+test("ownership changes roll back when the activity write fails", (t) => {
+  const { kernel, item } = setup(t);
+  kernel.db.exec(`CREATE TRIGGER fail_owner BEFORE INSERT ON ledger_events
+    WHEN NEW.kind IN ('owner.claimed', 'owner.released') BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+  assert.throws(() => kernel.board.claimOwner(item.id, "author"), /write failed/);
+  assert.equal(kernel.board.getItem(item.id)?.owner, null);
+  assert.throws(() => kernel.board.releaseOwner(item.id, "author", "done"), /write failed/);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "idle");
 });
 
 test("conflict resolution records each handled briefing once", (t) => {
