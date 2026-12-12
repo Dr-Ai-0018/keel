@@ -1,7 +1,7 @@
 import type { LedgerEvent,RunReads } from "@keel/shared";
-import { ViewportPortal,useReactFlow } from "@xyflow/react";
+import { ViewportPortal, useReactFlow } from "@xyflow/react";
 import { useReducedMotion } from "motion/react";
-import { useEffect,useRef,useState,type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { society } from "../../store/society";
 import type { Rect,Spot } from "./spots";
 

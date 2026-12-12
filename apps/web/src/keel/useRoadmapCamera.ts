@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { SKULL,type KeelLayout } from "./layout";
+import { SKULL, type KeelLayout } from "./layout";
 
 const FIT_MIN = 0.6;
 interface Camera { x: number; y: number; k: number }

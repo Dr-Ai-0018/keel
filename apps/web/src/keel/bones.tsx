@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { SKULL,TAIL_W,type LPath,type Tone } from "./layout";
+import { SKULL, TAIL_W, type LPath, type Tone } from "./layout";
 
 /** The head is drawn about 172 long (back of skull −24 to snout 148) and scaled to the skull length the layout reserves. */
 const HEAD_SCALE = SKULL / 172;

@@ -1,4 +1,4 @@
-import { createContext,useContext } from "react";
+import { createContext, useContext } from "react";
 
 export type View = "canvas" | "keel" | "list";
 export type ActivityTarget = { kind: "item" | "agent"; id: string };

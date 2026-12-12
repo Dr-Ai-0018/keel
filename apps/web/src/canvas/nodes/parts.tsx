@@ -1,5 +1,5 @@
-import { Handle,Position } from "@xyflow/react";
-import { Compass,GitFork,Lightbulb,ListTodo,Package,Vote,type LucideIcon } from "lucide-react";
+import { Handle, Position } from "@xyflow/react";
+import { Compass, GitFork, Lightbulb, ListTodo, Package, Vote, type LucideIcon } from "lucide-react";
 import type { ZoneKey } from "../../lib/labels";
 
 export const ZONE_ICON: Record<ZoneKey, LucideIcon> = {
