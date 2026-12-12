@@ -857,10 +857,6 @@ export class AutonomyService {
     return this.continueToReview(item, authorId, submitSummary, policy.reviewer);
   }
 
-  /**
-   * One fresh session of the author re-reads the card and checks its own submission before review
-   * (H5, 2026-12-11). Runs once per card, only for the configured adapters; review continues after it.
-   */
   private startSelfCheck(item: BoardItem, authorId: string, submitSummary: string): boolean {
     const author = this.runtime.getAgent(authorId);
     if (!author || !this.config.selfCheckAdapters.includes(author.adapter)) return false;
@@ -878,10 +874,9 @@ export class AutonomyService {
     ].join("\n");
     const queued = this.runtime.enqueueRun(authorId, prompt, {
       sliceId: item.id,
-      purpose: "task",
+      purpose: "self_check",
       freshSession: true,
       requireSubmission: false,
-      skipReview: true,
     });
     this.board.amendItem({
       itemId: item.id,

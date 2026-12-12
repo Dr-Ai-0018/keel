@@ -61,7 +61,7 @@ export type LedgerEventKind =
 
 export type RunState = "queued" | "running" | "finished" | "failed" | "cancelled" | "unsubmitted";
 
-export type RunPurpose = "task" | "review" | "swarm_offer" | "swarm_bid" | "recommend";
+export type RunPurpose = "task" | "self_check" | "review" | "swarm_offer" | "swarm_bid" | "recommend";
 
 export type ArtifactKind = "diff" | "doc" | "test" | "note";
 
