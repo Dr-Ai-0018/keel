@@ -94,8 +94,6 @@ export class ClaimService {
         const queued = this.context.runtime.enqueueRun(agentId, effectivePrompt, {
           sliceId: claimed.id,
           purpose: "task",
-          timeoutMs: this.context.config.claimMode === "cascade" && typeof claimed.payload.timeoutMs === "number"
-            ? claimed.payload.timeoutMs : undefined,
           skipReview: policy.review === "none",
           requireSubmission: true,
         });

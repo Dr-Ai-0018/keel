@@ -784,10 +784,6 @@ export class RuntimeService {
       });
     }
 
-    const effectiveTimeoutMs =
-      options.timeoutMs ??
-      (typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : undefined);
-
     const effectivePrompt =
       options.prompt?.trim() ||
       `Work on assigned task [${item.id}] "${item.title}". ${item.summary} When finished, submit your summary via \`keel submit\` or a \`\`\`keel-result\`\`\` block.`;
@@ -803,7 +799,7 @@ export class RuntimeService {
       const { runId, queued } = this.enqueueRun(agentId, effectivePrompt, {
         sliceId: item.id,
         purpose: "task",
-        timeoutMs: effectiveTimeoutMs,
+        timeoutMs: options.timeoutMs,
         skipReview: effectiveSkipReview,
         requireSubmission: true,
       });
@@ -836,6 +832,10 @@ export class RuntimeService {
     const purpose: RunPurpose = options.purpose ?? "task";
     if (purpose !== "recommend") {
       this.budget?.assertWithinBudget();
+    }
+    if (purpose === "task" && options.sliceId && options.timeoutMs === undefined) {
+      const timeoutMs = this.board.getItem(options.sliceId)?.payload.timeoutMs;
+      if (typeof timeoutMs === "number") options = { ...options, timeoutMs };
     }
 
     const runId = `run_${crypto.randomBytes(5).toString("hex")}`;

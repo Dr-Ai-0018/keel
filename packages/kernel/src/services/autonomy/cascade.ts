@@ -29,7 +29,6 @@ function continueTask(context: AutonomyContext, item: BoardItem, reason: string)
   return context.runtime.enqueueRun(item.owner!, prompt, {
     sliceId: item.id, purpose: "task", requireSubmission: true,
     skipReview: context.resolveItemAutonomy(item).review === "none",
-    timeoutMs: typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : undefined,
   }).runId;
 }
 

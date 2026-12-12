@@ -704,8 +704,6 @@ export class ReviewService {
     return this.context.runtime.enqueueRun(previousOwner, prompt, {
       sliceId: item.id,
       purpose: "task",
-      timeoutMs: this.context.config.claimMode === "cascade" && typeof item.payload.timeoutMs === "number"
-        ? item.payload.timeoutMs : undefined,
       skipReview: this.context.resolveItemAutonomy(item).review === "none",
       requireSubmission: true,
     }).runId;

@@ -108,6 +108,24 @@ test("a failed reviewer does not cause the author to lose the task", async (cont
   assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
 });
 
+for (const claimMode of ["race", "bid", "cascade"] as const) {
+  test(`${claimMode} uses the task timeout on claim and after a rejection`, async (context) => {
+    const timeouts: number[] = [];
+    const { kernel, member, task } = setup(context, { mockHandler: (_agent, _packet, options) => {
+      timeouts.push(options.timeoutMs);
+      return '```keel-result\n{"submit":"draft"}\n```';
+    } });
+    member("author");
+    kernel.autonomy.updateConfig({ claimMode });
+    const item = task({ timeoutMs: 12345 });
+    kernel.autonomy.claimItemForAgent(item.id, "author");
+    await kernel.runtime.waitIdle();
+    kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+    await kernel.runtime.waitIdle();
+    assert.deepEqual(timeouts, [12345, 12345]);
+  });
+}
+
 test("cascade assigns directly by tier, open tasks and configuration order", async (context) => {
   const { kernel, member, task } = setup(context, { mockHandler: async () => '```keel-result\n{"submit":"done"}\n```' });
   member("expensive", 3);
