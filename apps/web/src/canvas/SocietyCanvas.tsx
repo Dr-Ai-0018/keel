@@ -56,7 +56,7 @@ type ItemFlowNode = Node<NodeData, "item" | "intent" | "divergence">;
 type AnyFlowNode = ItemFlowNode | TerritoryNodeType | RestNodeType;
 
 const MIN_INITIAL_ZOOM = 0.8;
-const MINIMAP_SIZE = { width: 168, height: 112 };
+const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
 
 export interface CanvasApi {
   flyTo(itemId: string, opts?: { zoom?: number; offsetY?: number }): void;
@@ -277,7 +277,8 @@ export function SocietyCanvas({
         const rect = flow.getNodesBounds([goal]);
         const right = (rect.x + rect.width) * zoom;
         x = Math.max(edge - rect.x * zoom, Math.min(x, width - edge - right));
-        const bottom = height - edge - (x + right > width - MINIMAP_SIZE.width - edge ? MINIMAP_SIZE.height : 0);
+        const aboveMap = x + right > width - MINIMAP_STYLE.width - edge;
+        const bottom = height - edge - (aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin : 0);
         y = Math.max(edge - rect.y * zoom, Math.min(y, bottom - (rect.y + rect.height) * zoom));
       }
       fitted.current = true;
@@ -403,7 +404,7 @@ export function SocietyCanvas({
             nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
-            style={MINIMAP_SIZE}
+            style={MINIMAP_STYLE}
           />
           <AgentLayer members={members} spots={spots} />
           <PulseLayer resolver={resolver} />
