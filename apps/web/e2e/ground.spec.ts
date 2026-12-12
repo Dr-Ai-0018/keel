@@ -14,6 +14,26 @@ async function waitLive(page: Page) {
   await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
+test("the canvas opens with readable tasks and the project goal before fitting everything on demand", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  const goal = page.locator(".react-flow__node-intent");
+  const tasks = page.locator('[data-id="territory:tasks"]');
+  const fullyVisible = { ratio: 0.999 };
+  await expect(goal).toBeInViewport(fullyVisible);
+  await expect(tasks).toBeInViewport();
+  const title = page.locator(".react-flow__node-item").getByText("任务与活动记录", { exact: true });
+  await expect(title).toBeInViewport(fullyVisible);
+  const titleSize = () => title.evaluate((element) =>
+    parseFloat(getComputedStyle(element).fontSize) * element.getBoundingClientRect().width / element.clientWidth,
+  );
+  await expect.poll(titleSize).toBeGreaterThanOrEqual(11);
+  await page.getByRole("button", { name: "适配全部" }).click();
+  await expect(tasks).toBeInViewport(fullyVisible);
+  await expect(page.locator('[data-id="rest-area"]')).toBeInViewport(fullyVisible);
+});
+
 test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {
   await page.goto("/");
   await waitLive(page);

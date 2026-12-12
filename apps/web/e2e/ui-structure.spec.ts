@@ -9,7 +9,7 @@ test("shared activity and assistant stay available across views", async ({ page 
     await expect(page.getByRole("button", { name: "活动记录", exact: true })).toHaveCount(1);
   }
   await page.getByRole("button", { name: "画布", exact: true }).click();
-  await expect(page.getByRole("button", { name: "回到全景", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "适配全部", exact: true })).toHaveCount(1);
 });
 
 test("member activity stays filtered across views", async ({ page }) => {

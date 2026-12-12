@@ -8,7 +8,6 @@ import {
   MarkerType,
   MiniMap,
   ReactFlow,
-  useNodesInitialized,
   useNodesState,
   useReactFlow,
   type Edge,
@@ -55,6 +54,9 @@ const edgeTypes: EdgeTypes = { relation: RelationEdge } as EdgeTypes;
 
 type ItemFlowNode = Node<NodeData, "item" | "intent" | "divergence">;
 type AnyFlowNode = ItemFlowNode | TerritoryNodeType | RestNodeType;
+
+const MIN_INITIAL_ZOOM = 0.8;
+const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
 
 export interface CanvasApi {
   flyTo(itemId: string, opts?: { zoom?: number; offsetY?: number }): void;
@@ -254,14 +256,36 @@ export function SocietyCanvas({
     };
   }, [ui]);
 
-  // Fit once, after the first real snapshot has been measured.
-  const initialized = useNodesInitialized();
+  const paneRef = useRef<HTMLDivElement>(null);
   const fitted = useRef(false);
   useEffect(() => {
-    if (fitted.current || !initialized || itemList.length === 0) return;
-    fitted.current = true;
-    requestAnimationFrame(() => void flow.fitView(framing()));
-  }, [initialized, itemList.length, flow, framing]);
+    const pane = paneRef.current;
+    if (fitted.current || !pane || !flow.viewportInitialized) return;
+    const cards = nodes.filter((node): node is ItemFlowNode => node.type !== "territory" && node.type !== "rest");
+    if (!cards.length || cards.some((node) => !node.measured?.width || !node.measured.height)) return;
+    const goal = cards.find((node) => node.type === "intent");
+    const focus = cards.filter((node) => node === goal || node.data.item.zone === "tasks");
+    const bounds = flow.getNodesBounds(focus.length ? focus : cards);
+    const frame = requestAnimationFrame(() => {
+      const { clientWidth: width, clientHeight: height } = pane;
+      const edge = 40;
+      const fitZoom = Math.min((width - 2 * edge) / bounds.width, (height - 2 * edge) / bounds.height);
+      const zoom = Math.max(MIN_INITIAL_ZOOM, Math.min(0.9, fitZoom));
+      let x = width / 2 - (bounds.x + bounds.width / 2) * zoom;
+      let y = height / 2 - (bounds.y + bounds.height / 2) * zoom;
+      if (goal) {
+        const rect = flow.getNodesBounds([goal]);
+        const right = (rect.x + rect.width) * zoom;
+        x = Math.max(edge - rect.x * zoom, Math.min(x, width - edge - right));
+        const aboveMap = x + right > width - MINIMAP_STYLE.width - edge;
+        const bottom = height - edge - (aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin : 0);
+        y = Math.max(edge - rect.y * zoom, Math.min(y, bottom - (rect.y + rect.height) * zoom));
+      }
+      fitted.current = true;
+      void flow.setViewport({ x, y, zoom });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [nodes, flow]);
 
   const members = useMemo(() => membersOf(agents), [agents]);
   const spots = useMemo(() => computeSpots(members, items, running, rectOf), [members, items, running, rectOf, nodes]);
@@ -339,7 +363,7 @@ export function SocietyCanvas({
 
   return (
     <SceneContext.Provider value={scene}>
-      <div className="h-full w-full" onKeyDown={onKeyDown}>
+      <div ref={paneRef} className="h-full w-full" onKeyDown={onKeyDown}>
         <ReactFlow<AnyFlowNode, Edge>
           nodes={nodes}
           edges={edges as Edge[]}
@@ -380,7 +404,7 @@ export function SocietyCanvas({
             nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
-            style={{ width: 168, height: 112 }}
+            style={MINIMAP_STYLE}
           />
           <AgentLayer members={members} spots={spots} />
           <PulseLayer resolver={resolver} />

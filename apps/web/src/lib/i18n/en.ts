@@ -569,7 +569,6 @@ export const en = {
   "secretaryDock.disconnected": "Disconnected",
   "secretaryDock.pendingItems": "Pending: {value1}",
   "secretaryDock.nothingPending": "Nothing pending",
-  "secretaryDock.initial": "A",
   "secretaryDock.schedulingAssistant": "Scheduling assistant: {value1}. {value2}",
   "secretaryDock.expand": "Expand",
   "secretaryDock.membersRunningTasksInProgress": "Active members: {value1} · Active tasks: {value2}",
