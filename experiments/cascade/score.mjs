@@ -1,13 +1,61 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { output, read, save } from './prepare.mjs';
+import { hash, output, read, save } from './prepare.mjs';
+
+const unspecifiedWhitespace = new Set(['76b343a34fbb', '137344af2f58']);
+export const additionalModels = { agy: 'gemini-4-neon', grok: 'grok-4.7', codex: 'gpt-6.3-astra' };
 
 export function verdict(answer) {
+  assert.equal(typeof answer, 'string', '审核没有完成');
   const text = answer.trim().replaceAll('**', '');
   const match = /^(通过|退回)[。:：\s]+([\s\S]+)$/.exec(text);
-  assert(match, '无法识别结论，保留原回答供核对');
+  assert(match && match[2].trim(), '无法识别结论，保留原回答供核对');
   return match[1];
+}
+
+export function loadBatch() {
+  const manifest = read(join(output, 'manifest.json'));
+  assert.equal(manifest.cases.length, 12);
+  assert.equal(new Set(manifest.cases.map(entry => entry.id)).size, 12);
+  for (const { id } of manifest.cases) {
+    assert.match(id, /^[a-f0-9]{12}$/);
+    assert.equal(hash(readFileSync(join(output, `${id}.txt`))).slice(0, 12), id, '审核材料已变化');
+  }
+  return manifest;
+}
+
+export function loadReview(reviewer, id) {
+  const file = join(output, `${reviewer}-${id}.json`);
+  if (!existsSync(file)) return undefined;
+  const record = read(file);
+  assert.equal(record.id, id, `${reviewer} ${id} 记录不完整或编号不符`);
+  if (additionalModels[reviewer]) {
+    assert.equal(record.model, additionalModels[reviewer]);
+    assert.equal(record.status, 'completed', `${reviewer} ${id} 审核未完成`);
+  }
+  assert(Number.isFinite(record.usd) && (record.usd > 0 || (reviewer === 'pi' && record.usd === 0))
+    && Number.isFinite(record.reference) && record.reference > 0, `${reviewer} ${id} 费用不明`);
+  verdict(record.answer);
+  return record;
+}
+
+export function summarize(rows) {
+  const totals = { caught: 0, missed: 0, unspecified: 0, falseAlarms: 0, correctPasses: 0, usd: 0, reference: 0 };
+  for (const row of rows) {
+    totals.usd += row.usd;
+    totals.reference += row.reference;
+    if (row.hiddenPassed) {
+      if (row.reject) totals.falseAlarms++;
+      else totals.correctPasses++;
+      continue;
+    }
+    if (row.reject) assert.equal(typeof row.matchesFailure, 'boolean', `${row.id} 需人工核对退回理由是否命中失败点`);
+    if (row.reject && row.matchesFailure) totals.caught++;
+    else if (unspecifiedWhitespace.has(row.id)) totals.unspecified++;
+    else totals.missed++;
+  }
+  return totals;
 }
 
 export function replay(scores, mode, reviews = []) {
@@ -16,7 +64,7 @@ export function replay(scores, mode, reviews = []) {
   for (const [key, { checked, codex }] of Object.entries(scores)) {
     localReference += checked.usd;
     const review = reviews.find(entry => entry.member === 'pi' && entry.key === key);
-    if (mode === 'pi' || mode === 'dsh') assert(review, `缺少 ${key} 的审核`);
+    if (mode !== 'perfect' && mode !== 'public') assert(review, `缺少 ${key} 的审核`);
     if (review && checked.publicPassed) {
       reviewUsd += review.usd;
       if (review.source === 'local') localReference += review.reference;
@@ -36,27 +84,27 @@ export function replay(scores, mode, reviews = []) {
 }
 
 function score() {
-  const { scores, cases } = read(join(output, 'manifest.json'));
+  const { scores, cases } = loadBatch();
   const scenarios = [replay(scores, 'perfect'), replay(scores, 'public')];
   const reviews = {};
-  for (const reviewer of ['pi', 'dsh']) {
-    const file = id => join(output, `${reviewer}-${id}.json`);
-    if (!cases.every(entry => existsSync(file(entry.id)))) continue;
-    const rows = cases.map(({ id, member, key, hiddenPassed }) => {
-      const record = read(file(id));
-      assert.equal(record.id, id);
-      return { id, member, key, hiddenPassed, reject: verdict(record.answer) === '退回',
-        usd: record.usd, reference: record.reference, source: record.source };
-    });
-    const count = (passed, reject) => rows.filter(row => row.hiddenPassed === passed && row.reject === reject).length;
-    const totals = { caught: count(false, true), missed: count(false, false),
-      falseAlarms: count(true, true), correctPasses: count(true, false),
-      usd: rows.reduce((sum, row) => sum + row.usd, 0), reference: rows.reduce((sum, row) => sum + row.reference, 0) };
+  for (const reviewer of ['pi', 'dsh', ...Object.keys(additionalModels)]) {
+    const rows = [];
+    for (const { id, member, key, hiddenPassed } of cases) {
+      const record = loadReview(reviewer, id);
+      if (!record) continue;
+      rows.push({ id, member, key, hiddenPassed, reject: verdict(record.answer) === '退回',
+        matchesFailure: record.matchesFailure, usd: record.usd, reference: record.reference, source: record.source });
+    }
+    if (rows.length !== cases.length) {
+      console.log(reviewer, `已完成 ${rows.length}/${cases.length}，不计成绩`);
+      continue;
+    }
+    const totals = summarize(rows);
     reviews[reviewer] = { ...totals, rows };
     console.log(reviewer, totals);
     scenarios.push(replay(scores, reviewer, rows));
   }
-  save(join(output, 'summary.json'), { scenarios, reviews });
+  if (!process.argv.includes('--dry-run')) save(join(output, 'summary.json'), { scenarios, reviews });
   console.table(scenarios);
 }
 
