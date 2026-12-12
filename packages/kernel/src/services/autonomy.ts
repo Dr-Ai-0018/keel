@@ -18,7 +18,7 @@ import { KernelError } from "../infrastructure/errors.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import type { KernelEventBus } from "./event-bus.ts";
-import type { RuntimeService } from "./runtime.ts";
+import type { RunTokenContext, RuntimeService } from "./runtime.ts";
 import type { WorktreeService } from "./worktree.ts";
 
 /** Review runs that fail or end without a verdict before the card is escalated / recorded as stalled. */
@@ -382,6 +382,7 @@ export class AutonomyService {
         sliceId: item.id,
         purpose: "task",
         useWorktree: true,
+        skipReview: this.resolveItemAutonomy(item).review === "none",
         requireSubmission: true,
       });
       queuedRunId = queued.runId;
@@ -797,38 +798,32 @@ export class AutonomyService {
     return sortByAvailability(members)[0]!;
   }
 
-  mergeBeforeAutoApprove(itemId: string): { conflict: boolean; conflictFiles?: string[] } {
+  submitRun(ctx: RunTokenContext, summary: string) {
+    const { itemId, agentId, runId } = ctx;
+    if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
     const item = this.board.getItem(itemId);
-    if (!item) {
-      return { conflict: false };
+    if (!item) throw new KernelError("Task not found.", 404);
+    const merge = ctx.skipReview ? this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir()) : null;
+    const mergeFailed = merge?.ok === false;
+    if (mergeFailed && !merge.conflict) {
+      this.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
     }
-    const merge = this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
-    return {
-      // A merge blocked by the main checkout must not auto-approve either; route it to review.
-      conflict: Boolean(merge.conflict || merge.blocked),
-      conflictFiles: merge.conflictFiles,
-    };
+    const submission = this.board.submitItem(itemId, agentId, summary, {
+      runId, skipReview: ctx.skipReview, mergeFailed,
+    });
+    this.runtime.markRunSubmitted(runId, summary);
+    if (mergeFailed) return { ...submission, mergeConflict: true };
+    if (ctx.skipReview) return submission;
+    return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
   }
 
-  handleSubmission(
-    itemId: string,
+  private handleSubmission(
+    item: BoardItem,
     authorId: string,
     submitSummary: string,
-    options: { alreadyMerged?: boolean } = {},
   ): { peerReviewRunId?: string } {
-    const item = this.board.getItem(itemId);
-    if (!item) {
-      return {};
-    }
+    const itemId = item.id;
     const policy = this.resolveItemAutonomy(item);
-
-    if (policy.review === "none") {
-      // Auto-approved (skipReview) -> merge worktree if not already merged before resolve
-      if (!options.alreadyMerged && item.status === "resolved") {
-        this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
-      }
-      return {};
-    }
 
     if (policy.review !== "peer") {
       return {};

@@ -603,31 +603,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           if (!summary) {
             throw new KernelError("summary is required", 400);
           }
-          let effectiveSkipReview = auth.skipReview;
-          let alreadyMerged = false;
-          let mergeConflict = false;
-          if (effectiveSkipReview) {
-            const mergeCheck = kernel.autonomy.mergeBeforeAutoApprove(auth.itemId);
-            alreadyMerged = true;
-            if (mergeCheck.conflict) {
-              mergeConflict = true;
-              effectiveSkipReview = false;
-            }
-          }
-          kernel.runtime.markRunSubmitted(runId, summary);
-          const submitted = kernel.board.submitItem(auth.itemId, auth.agentId, summary, {
-            skipReview: effectiveSkipReview,
-            runId,
-          });
-          const postSubmit = kernel.autonomy.handleSubmission(auth.itemId, auth.agentId, summary, {
-            alreadyMerged,
-          });
-          sendJson(req, res, 200, {
-            ok: true,
-            ...submitted,
-            ...postSubmit,
-            ...(mergeConflict ? { mergeConflict: true } : {}),
-          });
+          const submitted = kernel.autonomy.submitRun(auth, summary);
+          sendJson(req, res, 200, { ok: true, ...submitted });
           return;
         }
       }

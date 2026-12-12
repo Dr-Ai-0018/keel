@@ -518,7 +518,7 @@ test("M6a: swarm re-offers unclaimed cards periodically even when board set is u
   }
 });
 
-test("M6a smoke regressions: budget pre-check, recommend lifecycle, usage parsers, env strip, escalation event, skipReview merge conflict & wallMs", async () => {
+test("budget checks, recommendations and escalation preserve pending tasks on automatic merge conflicts", async () => {
   // 1. CLI usage parsers for agy, grok (camelCase), dsh (multi-step), pi (multi-message + cost)
   const toEvents = (lines: string[]) => lines.map((raw) => ({ raw, parsed: JSON.parse(raw) as Record<string, unknown> }));
 
@@ -723,7 +723,7 @@ test("M6a smoke regressions: budget pre-check, recommend lifecycle, usage parser
 
     const conflictAfter = kernel.board.getItem(conflictCard.id)!;
     assert.equal(conflictAfter.status, "active", "SkipReview card with merge conflict must NOT become resolved");
-    assert.equal(conflictAfter.ownerState, "reviewing");
+    assert.equal(conflictAfter.ownerState, "waiting");
     assert.ok(
       kernel.board.listEvents(0, 500).some((e) => e.kind === "worktree.conflict" && e.refId === conflictCard.id),
     );
@@ -838,6 +838,57 @@ test("M6a: sovereign decision on peer_review_escalated divergence resolves & mer
     kernel.close();
     fs.rmSync(worktreesBase, { recursive: true, force: true });
     fs.rmSync(repoDir, { recursive: true, force: true });
+  }
+});
+
+test("automatic merge retries a conflict without requesting review and keeps both edits", async () => {
+  const repoDir = createTempGitRepo();
+  const states: string[] = [];
+  const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, {
+    autoWake: false,
+    mockHandler: async (_, packet, options) => {
+      const file = path.join(options.cwd, "README.md");
+      if (packet.prompt.includes("合并冲突")) {
+        states.push(packet.slice!.ownerState);
+        runGit(options.cwd, ["merge", "--no-edit", "-X", "theirs", "main"]);
+        fs.appendFileSync(file, "task\n");
+        return '```keel-result\n{"submit":"combined"}\n```';
+      }
+      fs.writeFileSync(file, "task\n");
+      const res = await fetch(`${options.envOverrides!.KEEL_URL}/api/runs/${packet.runId}/submit`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${options.envOverrides!.KEEL_RUN_TOKEN}` },
+        body: JSON.stringify({ summary: "first" }),
+      });
+      const body = await res.json() as { item: { ownerState: string } };
+      states.push(body.item.ownerState);
+      return "submitted";
+    },
+  });
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  kernel.runtime.setKeelUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  try {
+    kernel.runtime.registerAgent({ id: "author", name: "author", role: "member", adapter: "mock", status: "idle", capabilities: [] });
+    kernel.autonomy.updateConfig({ enabled: true, defaultSelfClaim: false });
+    const item = kernel.board.createItem({
+      zone: "tasks", kind: "task", title: "Combine edits", summary: "", author: "human-owner",
+      payload: { autonomy: { review: "none", selfClaim: false } },
+    });
+    kernel.worktree.ensureWorktree(item, repoDir);
+    fs.writeFileSync(path.join(repoDir, "README.md"), "main\n");
+    runGit(repoDir, ["commit", "-am", "edit main"]);
+    kernel.runtime.assignItem(item.id, "author");
+    await kernel.runtime.waitIdle();
+    assert.deepEqual(states, ["editing", "editing"]);
+    assert.equal(kernel.board.getItem(item.id)?.status, "resolved");
+    assert.equal(runGit(repoDir, ["show", "HEAD:README.md"]).replaceAll("\r", ""), "main\ntask");
+    assert.equal(kernel.board.listItems({ zone: "divergences", status: "active" }).length, 0);
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+    fs.rmSync(`${repoDir}-worktrees`, { recursive: true, force: true, maxRetries: 5 });
+    fs.rmSync(repoDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
 

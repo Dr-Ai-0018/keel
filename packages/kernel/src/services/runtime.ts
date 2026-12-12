@@ -164,8 +164,7 @@ export class RuntimeService {
   private keelUrl: string;
   private budget?: BudgetService;
   private worktree?: WorktreeService;
-  private onBeforeAutoApprove?: (itemId: string) => { conflict: boolean; conflictFiles?: string[] };
-  private onItemSubmitted?: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void;
+  private onSubmit?: (ctx: RunTokenContext, summary: string) => void;
   private shouldAutoApproveSubtasks?: () => boolean;
 
   private readonly activeSessions = new Set<string>();
@@ -207,14 +206,8 @@ export class RuntimeService {
     this.worktree = worktree;
   }
 
-  setOnBeforeAutoApprove(handler: (itemId: string) => { conflict: boolean; conflictFiles?: string[] }): void {
-    this.onBeforeAutoApprove = handler;
-  }
-
-  setOnItemSubmitted(
-    handler: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void,
-  ): void {
-    this.onItemSubmitted = handler;
+  setOnSubmit(handler: (ctx: RunTokenContext, summary: string) => void): void {
+    this.onSubmit = handler;
   }
 
   setAutoApproveSubtasksProvider(provider: () => boolean): void {
@@ -1436,22 +1429,7 @@ export class RuntimeService {
       this.board.flagBlocked(ctx.itemId, ctx.agentId, block.block);
     }
     if (ctx.itemId && block.submit && !ctx.submitted) {
-      ctx.submitted = true;
-      ctx.submitSummary = block.submit;
-      let effectiveSkipReview = ctx.skipReview;
-      let alreadyMerged = false;
-      if (effectiveSkipReview && this.onBeforeAutoApprove) {
-        const mergeCheck = this.onBeforeAutoApprove(ctx.itemId);
-        alreadyMerged = true;
-        if (mergeCheck.conflict) {
-          effectiveSkipReview = false;
-        }
-      }
-      this.board.submitItem(ctx.itemId, ctx.agentId, block.submit, {
-        skipReview: effectiveSkipReview,
-        runId: ctx.runId,
-      });
-      this.onItemSubmitted?.(ctx.itemId, ctx.agentId, block.submit, { alreadyMerged });
+      this.onSubmit?.(ctx, block.submit);
     }
   }
 }

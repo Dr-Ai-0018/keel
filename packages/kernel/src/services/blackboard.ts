@@ -528,7 +528,7 @@ export class BlackboardService {
     itemId: string,
     actor: string,
     summary: string,
-    options: { skipReview?: boolean; runId?: string } = {},
+    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean } = {},
   ): { item: BoardItem; event: LedgerEvent } {
     const existing = this.getItem(itemId);
     if (!existing) {
@@ -541,7 +541,7 @@ export class BlackboardService {
       throw new KernelError(`Slice ${itemId} is owned by ${existing.owner}, not ${actor}.`, 403, "NOT_SLICE_OWNER");
     }
 
-    const skipReview = options.skipReview ?? existing.payload.skipReview === true;
+    const skipReview = !options.mergeFailed && (options.skipReview ?? existing.payload.skipReview === true);
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
@@ -553,7 +553,11 @@ export class BlackboardService {
       },
     };
 
-    if (skipReview) {
+    if (options.mergeFailed) {
+      // Conflict handling may already have queued the owner to fix the merge.
+      this.db.prepare("UPDATE board_items SET payload = ?, updated_at = ? WHERE id = ?")
+        .run(JSON.stringify(nextPayload), now, itemId);
+    } else if (skipReview) {
       nextPayload.lastReview = {
         verdict: "approve",
         comment: "skipReview enabled",
