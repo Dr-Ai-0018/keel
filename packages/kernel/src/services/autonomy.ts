@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   AgentDescriptor,
@@ -15,6 +14,7 @@ import type {
 } from "@keel/shared";
 import { DEFAULT_AUTONOMY_CONFIG, DEFAULT_REVIEWER_ADAPTER_COST } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
+import { runAcceptanceCommand } from "../infrastructure/process-runner.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import type { KernelEventBus } from "./event-bus.ts";
@@ -25,31 +25,6 @@ import type { WorktreeService } from "./worktree.ts";
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
 
-/** Run a card's acceptance command (set by whoever created the card) in a throwaway checkout. */
-function runAcceptanceCommand(
-  command: string,
-  cwd: string,
-  timeoutMs: number,
-): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, windowsHide: true });
-    let output = "";
-    const append = (chunk: unknown): void => {
-      output = (output + String(chunk)).slice(-20_000);
-    };
-    child.stdout?.on("data", append);
-    child.stderr?.on("data", append);
-    const timer = setTimeout(() => child.kill(), timeoutMs);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({ passed: false, exitCode: null, output: `${output}${err.message}` });
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ passed: code === 0, exitCode: code, output });
-    });
-  });
-}
 
 const VALID_CONFLICT_ESCALATIONS = new Set<ConflictEscalationOption>(["human", "peer_arbiter", "all_vote"]);
 

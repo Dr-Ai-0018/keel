@@ -127,6 +127,37 @@ export function terminateProcessTree(pid: number | undefined): void {
   }
 }
 
+export function runAcceptanceCommand(
+  command: string,
+  cwd: string,
+  timeoutMs: number,
+): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(command, {
+      cwd, shell: true, windowsHide: true, detached: process.platform !== "win32",
+    });
+    let output = "";
+    const append = (chunk: unknown): void => {
+      output = (output + String(chunk)).slice(-20_000);
+    };
+    child.stdout?.on("data", append);
+    child.stderr?.on("data", append);
+    const timer = setTimeout(() => {
+      // Descendants can keep the pipes open after the shell exits.
+      terminateProcessTree(child.pid);
+      resolve({ passed: false, exitCode: null, output: `${output}\n验收命令超时。` });
+    }, timeoutMs);
+    child.on("error", (err) => {
+      clearTimeout(timer);
+      resolve({ passed: false, exitCode: null, output: `${output}${err.message}` });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ passed: code === 0, exitCode: code, output });
+    });
+  });
+}
+
 export function runManagedJsonlProcess(options: ManagedRunOptions): Promise<ManagedRunResult> {
   if (!fs.existsSync(options.cwd)) {
     return Promise.reject(new Error(`Working directory does not exist: ${options.cwd}`));
