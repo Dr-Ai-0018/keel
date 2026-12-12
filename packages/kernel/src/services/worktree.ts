@@ -21,7 +21,7 @@ export interface WorktreeMergeResult {
   filesChanged?: string[];
   conflict?: boolean;
   conflictFiles?: string[];
-  /** Merge was refused because the main checkout has local changes in the way (not a content conflict). */
+  /** The main checkout is not ready for a merge. */
   blocked?: boolean;
   blockedFiles?: string[];
   error?: string;
@@ -163,6 +163,11 @@ export class WorktreeService {
     return "main";
   }
 
+  private originalTarget(itemId: string, fallback: string): string {
+    const base = this.board.latestItemEvent(itemId, "worktree.created")?.payload.baseBranch;
+    return typeof base === "string" && base ? base : fallback;
+  }
+
   private resolveWorktreeBaseDir(repoRoot: string): string {
     if (this.config.baseDir && this.config.baseDir.trim().length > 0) {
       return path.resolve(this.config.baseDir.trim());
@@ -216,7 +221,7 @@ export class WorktreeService {
           itemId: item.id,
           repoRoot,
           branch,
-          targetBranch,
+          targetBranch: this.originalTarget(item.id, targetBranch),
           path: worktreePath,
           created: false,
         };
@@ -301,7 +306,10 @@ export class WorktreeService {
     const baseDir = this.resolveWorktreeBaseDir(repoRoot);
     const worktreePath = path.join(baseDir, sanitizeSegment(item.id));
     const reuse = (created: boolean): WorktreeInfo => {
-      const info: WorktreeInfo = { itemId: item.id, repoRoot, branch, targetBranch, path: worktreePath, created };
+      const info: WorktreeInfo = {
+        itemId: item.id, repoRoot, branch, path: worktreePath, created,
+        targetBranch: created ? targetBranch : this.originalTarget(item.id, targetBranch),
+      };
       this.activeWorktrees.set(item.id, info);
       return info;
     };
@@ -442,15 +450,15 @@ export class WorktreeService {
     return res.stdout ? res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
   }
 
-  /** Move local changes in the main checkout out of the way (recoverable via git stash list). */
-  private stashMainCheckout(repoRoot: string, item: BoardItem): { stashed: boolean; files: string[] } {
+  private stashMainCheckout(repoRoot: string, item: BoardItem): { hash?: string; files: string[] } {
     const status = runGit(repoRoot, ["status", "--porcelain"]);
     const files = status.stdout
       ? status.stdout.split(/\r?\n/).map(porcelainPath).filter(Boolean)
       : [];
     if (files.length === 0) {
-      return { stashed: false, files };
+      return { files };
     }
+    const previous = runGit(repoRoot, ["rev-parse", "--verify", "refs/stash"]).stdout;
     const stash = runGit(repoRoot, [
       "stash",
       "push",
@@ -458,7 +466,27 @@ export class WorktreeService {
       "-m",
       `keel: 合并 ${item.id} 前暂存主目录改动`,
     ]);
-    return { stashed: stash.status === 0, files };
+    if (stash.status !== 0) return { files };
+    const hash = runGit(repoRoot, ["rev-parse", "--verify", "refs/stash"]).stdout;
+    return { hash: hash && hash !== previous ? hash : undefined, files };
+  }
+
+  private restoreMainCheckout(info: WorktreeInfo, hash: string): void {
+    // Other worktrees share the stash stack. Never pop an unrelated entry.
+    const entries = runGit(info.repoRoot, ["stash", "list", "--format=%H"]).stdout.split(/\r?\n/);
+    const index = entries.indexOf(hash);
+    const ref = index < 0 ? hash : `stash@{${index}}`;
+    if (index >= 0 && runGit(info.repoRoot, ["stash", "pop", "--index", ref]).status === 0) return;
+    this.board.flagHighlight(info.itemId, "tianqing-secretary",
+      `主目录的改动未能完全恢复。请检查 git status 和 git stash list，原改动保存在 ${ref}（${hash}）。`);
+  }
+
+  private blockedMerge(info: WorktreeInfo, reason: string, blockedFiles: string[] = [], stashed = false): WorktreeMergeResult {
+    const { itemId, branch, targetBranch } = info;
+    this.board.appendEvent("tianqing-secretary", "worktree.merge_blocked",
+      { itemId, branch, targetBranch, blockedFiles, stashed, reason }, itemId);
+    this.board.flagHighlight(itemId, "tianqing-secretary", reason);
+    return { ok: false, blocked: true, blockedFiles, error: reason };
   }
 
   mergeWorktree(item: BoardItem, workspaceDir: string): WorktreeMergeResult {
@@ -467,7 +495,15 @@ export class WorktreeService {
       return { ok: true, skipped: true };
     }
 
-    // Auto-commit any uncommitted work in the worktree before merging.
+    const head = runGit(info.repoRoot, ["symbolic-ref", "--short", "HEAD"]);
+    if (head.status !== 0 || head.stdout !== info.targetBranch) {
+      return this.blockedMerge(info,
+        `主目录当前为 ${head.stdout || "分离的 HEAD"}，请切换到 ${info.targetBranch} 后重试合并。`);
+    }
+    if (runGit(info.repoRoot, ["rev-parse", "--verify", "MERGE_HEAD"]).status === 0) {
+      return this.blockedMerge(info, "主目录还有未完成的合并，请处理后重试。");
+    }
+
     const commitError = this.commitPendingWork(item, info);
     if (commitError) {
       return { ok: false, error: commitError };
@@ -477,15 +513,6 @@ export class WorktreeService {
     const filesChanged = filesRes.stdout
       ? filesRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
       : [];
-
-    // Ensure repoRoot is on targetBranch before merging
-    const currentHead = runGit(info.repoRoot, ["rev-parse", "--abbrev-ref", "HEAD"]);
-    if (currentHead.stdout !== info.targetBranch) {
-      const checkout = runGit(info.repoRoot, ["checkout", info.targetBranch]);
-      if (checkout.status !== 0) {
-        return { ok: false, error: `Failed to checkout ${info.targetBranch}: ${checkout.stderr}` };
-      }
-    }
 
     let merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
     let conflictFiles: string[] = [];
@@ -498,7 +525,7 @@ export class WorktreeService {
         const blockedFiles = parseMergeBlockedFiles(blockedOutput) ?? [];
         runGit(info.repoRoot, ["merge", "--abort"]);
         const stash = this.stashMainCheckout(info.repoRoot, item);
-        if (stash.stashed) {
+        if (stash.hash) {
           this.board.appendEvent(
             "tianqing-secretary",
             "worktree.main_dirty_stashed",
@@ -508,36 +535,19 @@ export class WorktreeService {
           merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
           if (merge.status !== 0) {
             conflictFiles = this.listUnmergedFiles(info.repoRoot);
+            runGit(info.repoRoot, ["merge", "--abort"]);
           }
+          this.restoreMainCheckout(info, stash.hash);
         }
         if (merge.status !== 0 && conflictFiles.length === 0) {
-          runGit(info.repoRoot, ["merge", "--abort"]);
           const reason = (merge.stderr || merge.stdout || "git merge failed").slice(0, 500);
-          this.board.appendEvent(
-            "tianqing-secretary",
-            "worktree.merge_blocked",
-            {
-              itemId: item.id,
-              branch: info.branch,
-              targetBranch: info.targetBranch,
-              blockedFiles: blockedFiles.length > 0 ? blockedFiles : stash.files,
-              stashed: stash.stashed,
-              reason,
-            },
-            item.id,
-          );
-          this.board.flagHighlight(
-            item.id,
-            "tianqing-secretary",
-            `分支 ${info.branch} 合不回 ${info.targetBranch}，不是内容冲突，而是主目录状态挡住了合并：${reason}`,
-          );
-          return { ok: false, blocked: true, blockedFiles, error: reason };
+          return this.blockedMerge(info, reason, blockedFiles.length ? blockedFiles : stash.files, Boolean(stash.hash));
         }
+      } else {
+        runGit(info.repoRoot, ["merge", "--abort"]);
       }
     }
     if (merge.status !== 0) {
-      runGit(info.repoRoot, ["merge", "--abort"]);
-
       this.board.appendEvent(
         "tianqing-secretary",
         "worktree.conflict",
@@ -656,7 +666,7 @@ export class WorktreeService {
       itemId,
       repoRoot,
       branch: this.branchNameFor(itemId),
-      targetBranch: this.resolveTargetBranch(repoRoot),
+      targetBranch: this.originalTarget(itemId, this.resolveTargetBranch(repoRoot)),
       path: worktreePath,
       created: false,
     };

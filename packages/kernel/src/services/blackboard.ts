@@ -959,6 +959,13 @@ export class BlackboardService {
     return rows.map((row) => rowToItem(row));
   }
 
+  latestItemEvent(itemId: string, kind: LedgerEvent["kind"]): LedgerEvent | null {
+    const row = this.db.prepare(
+      "SELECT * FROM ledger_events WHERE ref_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1",
+    ).get(itemId, kind) as Record<string, unknown> | undefined;
+    return row ? rowToEvent(row) : null;
+  }
+
   listEvents(afterSeq = 0, limit = 100): LedgerEvent[] {
     const rows = this.db
       .prepare(`SELECT * FROM ledger_events WHERE seq > ? ORDER BY seq ASC LIMIT ?`)
