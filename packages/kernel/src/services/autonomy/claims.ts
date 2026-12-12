@@ -3,6 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { extractJsonFromText } from "./model-response.ts";
 import type { RecommendationService } from "./recommendations.ts";
 import type { AutonomyContext } from "./context.ts";
+import { availableMembers } from "./cascade.ts";
 
 interface AllocationEntry {
   itemId: string;
@@ -93,6 +94,8 @@ export class ClaimService {
         const queued = this.context.runtime.enqueueRun(agentId, effectivePrompt, {
           sliceId: claimed.id,
           purpose: "task",
+          timeoutMs: this.context.config.claimMode === "cascade" && typeof claimed.payload.timeoutMs === "number"
+            ? claimed.payload.timeoutMs : undefined,
           skipReview: policy.review === "none",
           requireSubmission: true,
         });
@@ -146,6 +149,21 @@ export class ClaimService {
         this.swarmRecheckTimer = null;
       }
       return 0;
+    }
+    if (this.context.config.claimMode === "cascade") {
+      const members = availableMembers(this.context, this.context.runtime.taskMembers());
+      let assigned = 0;
+      for (const item of claimable) {
+        const member = members.shift();
+        if (!member || this.context.budget.isExhausted()) break;
+        try {
+          this.claimItemForAgent(item.id, member.id, "按价格档位和当前负荷分配", { self: false });
+          assigned++;
+        } catch (error) {
+          this.context.board.flagHighlight(item.id, "tianqing-secretary", `自动分配失败：${String(error)}`);
+        }
+      }
+      return assigned;
     }
     const itemIds = claimable.map((c) => c.id);
     const now = Date.now();
@@ -277,7 +295,7 @@ export class ClaimService {
   }
 
   async allocateBids(): Promise<number> {
-    if (this.allocating || this.context.disposed || !this.context.config.enabled) return 0;
+    if (this.allocating || this.context.disposed || !this.context.config.enabled || this.context.config.claimMode !== "bid") return 0;
     this.allocating = true;
     let assigned = 0;
     try {
@@ -310,6 +328,7 @@ export class ClaimService {
       }
 
       const taken = new Set<string>();
+      if (this.context.config.claimMode !== "bid") return 0;
       for (const entry of plan) {
         const item = this.context.board.getItem(entry.itemId);
         const left = capacity.get(entry.agentId) ?? 0;

@@ -119,7 +119,9 @@ export class RecommendationService {
       candidates: ruleCandidates,
     };
 
-    if (options.mode !== "rule" && brainId && members.length > 0) {
+    const directAssignment = this.context.config.enabled && this.context.config.claimMode === "cascade" &&
+      this.context.resolveItemAutonomy(item).selfClaim;
+    if (!directAssignment && options.mode !== "rule" && brainId && members.length > 0) {
       const brainAgent = this.context.runtime.getAgent(brainId);
       if (!brainAgent) {
         result.fallbackReason = `Secretary brain agent not registered: ${brainId}`;

@@ -105,11 +105,10 @@ export interface AutonomyConfig {
   reviewSpotCheckRate: number;
   /** Adapters whose submissions first get one fresh-session self-check run before review. */
   selfCheckAdapters: AgentDescriptor["adapter"][];
-  /** "race": first `keel claim` wins. "bid": members bid with reasons, the secretary allocates. */
-  claimMode: "race" | "bid";
+  claimMode: "race" | "bid" | "cascade";
   /** Bid mode: how long bids are collected before the secretary allocates. */
   bidWindowMs: number;
-  /** Bid mode: max unfinished cards (editing or in review) per member; 0 = no limit. */
+  /** Maximum open cards per member in bid and cascade modes; 0 = no limit. */
   maxOpenCardsPerMember: number;
   /** Bid mode: member profile summary (e.g. from past rounds) shown to the secretary. */
   memberProfileBrief: string;

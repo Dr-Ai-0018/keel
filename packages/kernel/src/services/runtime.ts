@@ -164,6 +164,7 @@ export class RuntimeService {
   private readonly db: DatabaseSync;
   private readonly board: BlackboardService;
   private readonly adapters = new Map<AgentDescriptor["adapter"], AgentAdapter>();
+  private readonly registrationOrder = new Map<string, number>();
   private readonly defaultTimeoutMs: number;
   private readonly workspaceDir: string;
   private keelUrl: string;
@@ -379,7 +380,14 @@ export class RuntimeService {
         agent.cwd ?? null,
         costTier,
       );
+    if (!this.registrationOrder.has(agent.id)) this.registrationOrder.set(agent.id, this.registrationOrder.size);
     return { ...agent, costTier };
+  }
+
+  taskMembers(): AgentDescriptor[] {
+    return this.listAgents()
+      .filter((agent) => agent.role === "member" && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
 
   listAgents(): AgentDescriptor[] {

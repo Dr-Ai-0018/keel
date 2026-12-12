@@ -103,6 +103,7 @@ export function createKernel(
   }
   board.migrateLegacyDoneTasks();
   runtime.recoverInterruptedRuns();
+  if (projectConfig.autonomy.claimMode === "cascade") autonomy.scheduleSwarmCheck();
 
   return {
     config,
