@@ -556,7 +556,7 @@ export interface SecretaryBriefing {
   createdAt: string;
 }
 
-export type EnvironmentIssue = "login" | "key" | "command" | "timeout" | "server";
+export type EnvironmentIssue = "login" | "key" | "command" | "config" | "rateLimit" | "network" | "timeout" | "server";
 
 export interface AgentDescriptor {
   unavailable?: { reason: EnvironmentIssue; until: number };

@@ -18,7 +18,7 @@ import { submissionRef, type BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
-import { cooldownMs, environmentIssue, recoveryStep } from "./availability.ts";
+import { AdapterEnvironmentError, cooldownMs, invokeAdapter, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
@@ -274,7 +274,7 @@ export class RuntimeService {
     let settled = false;
     let observedUsage: RunUsage | undefined;
     try {
-      const res = await adapter.invoke(agent, packet, {
+      const res = await invokeAdapter(adapter, agent, packet, {
         cwd: agent.cwd ?? this.workspaceDir,
         timeoutMs,
         envOverrides: agent.env,
@@ -330,7 +330,7 @@ export class RuntimeService {
       return res.output;
     } catch (err) {
       const durationMs = Date.now() - startMs;
-      const issue = environmentIssue(err);
+      const issue = err instanceof AdapterEnvironmentError ? err.issue : undefined;
       if (issue) this.unavailable.set(agent.id, { reason: issue, until: Date.now() + cooldownMs });
       const error = issue ? recoveryStep(agent, issue) : err instanceof Error ? err.message : String(err);
       this.db
@@ -1292,7 +1292,7 @@ export class RuntimeService {
     const { observedSessionId, observedUsage } = invocation;
     const durationMs = Date.now() - startMs;
     const wasCancelled = controller.signal.aborted;
-    const issue = wasCancelled ? undefined : agent.unavailable?.reason ?? environmentIssue(err);
+    const issue = wasCancelled ? undefined : agent.unavailable?.reason ?? (err instanceof AdapterEnvironmentError ? err.issue : undefined);
     const retryServer = issue === "timeout" && !agent.unavailable && !options.serverRetry &&
       Boolean(options.sliceId) && !tokenCtx.submitted && (purpose === "task" || purpose === "review");
     if (issue && !retryServer && !agent.unavailable) this.unavailable.set(agentId, { reason: issue, until: Date.now() + cooldownMs });
