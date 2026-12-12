@@ -1,5 +1,5 @@
-import type { AgentDescriptor, BoardItem, BudgetSnapshot, LedgerEvent, LedgerEventKind, OwnerState, ReviewPolicy, RunPurpose } from "@keel/shared";
-import { exhaustedText, readItemAutonomy } from "./autonomy";
+import type { AgentDescriptor,BoardItem,BudgetSnapshot,LedgerEvent,LedgerEventKind,OwnerState,ReviewPolicy,RunPurpose } from "@keel/shared";
+import { exhaustedText,readItemAutonomy } from "./autonomy";
 
 export const HUMAN_ID = "human-owner";
 export const SECRETARY_ID = "tianqing-secretary";
@@ -85,16 +85,16 @@ const SHORT_NAMES: Record<string, string> = {
 
 
 const IDENTITY: Record<string, string> = {
-  "codex-member": "#0f766e",
-  "claude-member": "#b85c38",
-  "agy-member": "#0e7490",
-  "grok-member": "#3f3f46",
-  "dsh-member": "#4f6bd8",
-  "pi-member": "#be185d",
+  "codex-member": "var(--color-member-codex)",
+  "claude-member": "var(--color-member-claude)",
+  "agy-member": "var(--color-member-agy)",
+  "grok-member": "var(--color-member-grok)",
+  "dsh-member": "var(--color-member-deepseek)",
+  "pi-member": "var(--color-member-pi)",
 };
 
 export function agentColor(agentId: string | null | undefined): string {
-  return (agentId && IDENTITY[agentId]) || "#55524c";
+  return (agentId && IDENTITY[agentId]) || "var(--color-ink-2)";
 }
 
 export function initialsOf(agentId: string): string {

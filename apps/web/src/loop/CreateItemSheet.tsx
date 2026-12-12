@@ -1,11 +1,11 @@
-import { useId, useMemo, useState } from "react";
-import { readKeelPayload, type ItemAutonomy, type KeelPayload } from "@keel/shared";
+import { readKeelPayload,type ItemAutonomy,type KeelPayload } from "@keel/shared";
+import { useId,useMemo,useState } from "react";
 import { toast } from "sonner";
-import { UNSUPPORTED_HINT, api, errorText } from "../lib/api";
-import { AutonomyFields } from "./AutonomyPanel";
-import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
+import { UNSUPPORTED_HINT,api,errorText } from "../lib/api";
+import { society,useSociety } from "../store/society";
 import { Sheet } from "../ui/Sheet";
+import { AutonomyFields } from "./AutonomyPanel";
 
 /** Write a new card on the board, optionally placed on the keel (`payload.keel`). */
 export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => void; defaultParent?: string }) {
@@ -71,7 +71,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
       footer={
         <div className="flex items-center gap-2">
           {error && (
-            <p role="alert" className="min-w-0 flex-1 text-[12.5px] text-danger">
+            <p role="alert" className="min-w-0 flex-1 text-body text-danger">
               {error}
             </p>
           )}
@@ -93,7 +93,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
         }}
       >
         <div>
-          <label htmlFor={titleId} className="text-[12.5px] font-medium">
+          <label htmlFor={titleId} className="text-body font-medium">
             标题
           </label>
           <input
@@ -110,18 +110,18 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
           />
         </div>
         <div>
-          <label htmlFor={summaryId} className="text-[12.5px] font-medium">
+          <label htmlFor={summaryId} className="text-body font-medium">
             描述
           </label>
           <textarea id={summaryId} rows={4} className="field mt-1 resize-none" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="说明任务内容和完成标准" />
         </div>
-        <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+        <label className="flex items-center gap-1.5 text-body text-ink-2">
           <input type="checkbox" checked={milestone} onChange={(event) => setMilestone(event.target.checked)} />
           设为里程碑
         </label>
         {!milestone && (
           <div>
-            <label htmlFor={parentId} className="text-[12.5px] font-medium">
+            <label htmlFor={parentId} className="text-body font-medium">
               上级任务或里程碑
             </label>
             <select id={parentId} className="field mt-1" value={parent} onChange={(event) => setParent(event.target.value)}>
@@ -145,13 +145,13 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
                 </optgroup>
               )}
             </select>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">添加子任务后，只能分配子任务。</p>
+            <p className="mt-1 text-meta leading-relaxed text-ink-3">添加子任务后，只能分配子任务。</p>
           </div>
         )}
         {!milestone && (
           <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
-            <legend className="px-1 text-[12.5px] font-medium">自治</legend>
-            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
+            <legend className="px-1 text-body font-medium">自治</legend>
+            {autonomySupport === "no" && <p className="mb-1.5 text-meta text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
             <AutonomyFields value={autonomy} onChange={setAutonomy} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
           </fieldset>
         )}

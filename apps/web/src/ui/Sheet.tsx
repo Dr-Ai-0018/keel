@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef } from "react";
-import { motion, useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
+import { motion,useReducedMotion } from "motion/react";
+import { useEffect,useId,useRef } from "react";
 
 /**
  * Non-modal side sheet over the canvas. The ground stays live and pannable
@@ -52,7 +52,7 @@ export function Sheet({
       <header className="flex items-start gap-2 border-b border-line px-4 pt-3.5 pb-3">
         <div className="min-w-0 flex-1">
           {eyebrow && <div className="eyebrow mb-0.5 flex items-center gap-1.5">{eyebrow}</div>}
-          <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-[16px] leading-snug font-semibold outline-none">
+          <h2 id={headingId} ref={headingRef} tabIndex={-1} className="text-heading leading-snug font-semibold outline-none">
             {title}
           </h2>
         </div>
@@ -68,7 +68,7 @@ export function Sheet({
 
 export function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid grid-cols-[68px_1fr] gap-2 py-1 text-[13px]">
+    <div className="grid grid-cols-[68px_1fr] gap-2 py-1 text-body">
       <dt className="text-ink-3">{label}</dt>
       <dd className="min-w-0 break-words text-ink">{children}</dd>
     </div>

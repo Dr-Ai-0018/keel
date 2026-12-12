@@ -1,12 +1,12 @@
-import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
-import { memo } from "react";
-import type { Node, NodeProps } from "@xyflow/react";
 import type { DivergencePayload } from "@keel/shared";
-import { GitFork, Scale } from "lucide-react";
+import type { Node,NodeProps } from "@xyflow/react";
+import { GitFork,Scale } from "lucide-react";
+import { memo } from "react";
 import { useUi } from "../../app/ui";
+import { PRODUCT_LABEL,SOVEREIGN_LABEL,actorName,agentInitials } from "../../lib/labels";
 import { DIVERGENCE_W } from "../layout";
-import { useScene, type NodeData } from "../scene";
-import { Beacon, Chip, SideHandles } from "./parts";
+import { useScene,type NodeData } from "../scene";
+import { Beacon,Chip,SideHandles } from "./parts";
 
 export type DivergenceNodeType = Node<NodeData, "divergence">;
 
@@ -32,7 +32,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
     >
       {waiting && <Beacon />}
       <SideHandles />
-      <div className={`flex items-center gap-1.5 text-[12px] ${open ? "text-attention" : "text-decision"}`}>
+      <div className={`flex items-center gap-1.5 text-label ${open ? "text-attention" : "text-decision"}`}>
         {open ? <GitFork size={13} strokeWidth={2} aria-hidden="true" /> : <Scale size={13} strokeWidth={2} aria-hidden="true" />}
         <span className="font-medium">{open ? "分歧" : "决策"}</span>
         <span className="ml-auto">
@@ -43,7 +43,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
           )}
         </span>
       </div>
-      <div className="mt-1 line-clamp-2 text-[14.5px] leading-snug font-medium text-ink">{item.title}</div>
+      <div className="mt-1 line-clamp-2 text-heading leading-snug font-medium text-ink">{item.title}</div>
 
       {level !== "overview" && (
         <ul className="mt-2 space-y-1">
@@ -51,9 +51,9 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
             const agent = agentsById.get(option.proposedBy);
             const isChosen = chosen?.id === option.id;
             return (
-              <li key={option.id} className="flex items-center gap-2 text-[12.5px] text-ink-2">
+              <li key={option.id} className="flex items-center gap-2 text-body text-ink-2">
                 <span
-                  className={`grid size-5 shrink-0 place-items-center rounded-full border text-[10px] font-medium ${
+                  className={`grid size-5 shrink-0 place-items-center rounded-full border text-meta font-medium ${
                     isChosen ? "border-decision bg-decision text-white" : "border-line-strong bg-surface text-ink-2"
                   }`}
                   title={actorName(option.proposedBy)}
@@ -68,7 +68,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
       )}
 
       {!open && resolution?.note && level === "detail" && (
-        <p className="mt-2 border-t border-decision/20 pt-2 text-[12px] leading-relaxed text-ink-2">“{resolution.note}”</p>
+        <p className="mt-2 border-t border-decision/20 pt-2 text-label leading-relaxed text-ink-2">“{resolution.note}”</p>
       )}
 
       {open && (

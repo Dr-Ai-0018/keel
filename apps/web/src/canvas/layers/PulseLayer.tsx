@@ -1,19 +1,19 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import { ViewportPortal, useReactFlow } from "@xyflow/react";
+import type { LedgerEvent,RunReads } from "@keel/shared";
+import { ViewportPortal,useReactFlow } from "@xyflow/react";
 import { useReducedMotion } from "motion/react";
-import type { LedgerEvent, RunReads } from "@keel/shared";
+import { useEffect,useRef,useState,type RefObject } from "react";
 import { society } from "../../store/society";
-import type { Rect, Spot } from "./spots";
+import type { Rect,Spot } from "./spots";
 
 export type PulseKind = "read" | "write" | "mail" | "attention" | "danger" | "decision";
 
 const COLOR: Record<PulseKind, string> = {
-  read: "#2563eb",
-  write: "#0d8a63",
-  mail: "#7c3aed",
-  attention: "#d38a1c",
-  danger: "#b91c1c",
-  decision: "#3f6b12",
+  read: "var(--color-read)",
+  write: "var(--color-write)",
+  mail: "var(--color-mail)",
+  attention: "var(--color-pulse-attention)",
+  danger: "var(--color-danger)",
+  decision: "var(--color-decision)",
 };
 
 type Point = { x: number; y: number };

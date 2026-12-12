@@ -1,21 +1,21 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ReactFlowProvider } from "@xyflow/react";
 import { AnimatePresence } from "motion/react";
+import { useCallback,useEffect,useMemo,useRef,useState } from "react";
 import { Toaster } from "sonner";
+import { AgentPanel } from "../agents/AgentPanel";
+import { SocietyCanvas,type CanvasApi } from "../canvas/SocietyCanvas";
+import { ItemDrawer } from "../items/ItemDrawer";
+import { KeelView } from "../keel/KeelView";
+import { AutonomySheet } from "../loop/AutonomySheet";
+import { CreateItemSheet } from "../loop/CreateItemSheet";
 import { SecretaryDock } from "../secretary/SecretaryDock";
 import { DecisionTheater } from "../sovereign/DecisionTheater";
-import { AgentPanel } from "../agents/AgentPanel";
-import { ItemDrawer } from "../items/ItemDrawer";
-import { CreateItemSheet } from "../loop/CreateItemSheet";
-import { AutonomySheet } from "../loop/AutonomySheet";
+import { society,useSociety } from "../store/society";
 import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
-import { KeelView } from "../keel/KeelView";
-import { society, useSociety } from "../store/society";
-import { EmptyProject, ProjectGoalSheet } from "./ProjectGoal";
-import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
+import { EmptyProject,ProjectGoalSheet } from "./ProjectGoal";
 import { TopBar } from "./TopBar";
-import { UiContext, type UiActions, type View } from "./ui";
+import { UiContext,type ActivityTarget,type UiActions,type View } from "./ui";
 
 type Overlay =
   | { kind: "item"; id: string; returnFocus: HTMLElement | null }
@@ -38,6 +38,7 @@ export function App() {
     return window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas";
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
   const empty = useSociety((s) => s.loaded && !s.demo && s.items.size === 0) && view !== "keel";
   const canvas = useRef<CanvasApi | null>(null);
   const secretaryAnchor = useRef<HTMLElement | null>(null);
@@ -49,6 +50,12 @@ export function App() {
     () => ({
       view,
       setView,
+      activityTarget,
+      openActivity(target) {
+        setOverlay(null);
+        setActivityTarget(target);
+        requestAnimationFrame(() => document.getElementById("activity-toggle")?.focus());
+      },
       openItem(id, opts) {
         canvas.current?.flyTo(id);
         setOverlay({ kind: "item", id, returnFocus: opts?.returnFocus ?? null });
@@ -74,7 +81,7 @@ export function App() {
       },
       secretaryAnchor,
     }),
-    [view],
+    [view, activityTarget],
   );
 
   const closeOverlay = useCallback(() => {
@@ -104,7 +111,7 @@ export function App() {
             ) : (
               <ListView />
             )}
-            {!empty && view === "canvas" && overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
+            {!empty && !overlay && <SecretaryDock />}
             <AnimatePresence>
               {overlay?.kind === "goal" && <ProjectGoalSheet key="goal" onClose={closeOverlay} />}
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}
@@ -116,7 +123,7 @@ export function App() {
               )}
             </AnimatePresence>
           </main>
-          {!empty && view !== "keel" && <KeelTimeline />}
+          {!empty && <KeelTimeline />}
         </div>
         <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>

@@ -1,9 +1,9 @@
-import { actorName, relativeTime } from "../../lib/labels";
-import { memo } from "react";
-import type { Node, NodeProps } from "@xyflow/react";
+import type { Node,NodeProps } from "@xyflow/react";
 import { Compass } from "lucide-react";
+import { memo } from "react";
+import { actorName,relativeTime } from "../../lib/labels";
 import { INTENT_W } from "../layout";
-import { useScene, type NodeData } from "../scene";
+import { useScene,type NodeData } from "../scene";
 import { SideHandles } from "./parts";
 
 export type IntentNodeType = Node<NodeData, "intent">;
@@ -22,14 +22,14 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
       style={{ width: INTENT_W, boxShadow: "0 0 0 6px rgb(67 56 202 / 0.06), var(--shadow-card)" }}
     >
       <SideHandles />
-      <div className="flex items-center gap-1.5 text-[12px] font-medium text-intent">
+      <div className="flex items-center gap-1.5 text-label font-medium text-intent">
         <Compass size={14} strokeWidth={2} aria-hidden="true" />
         <span>项目目标</span>
         <span className="ml-auto font-normal text-ink-3 tabular-nums">v{versions}</span>
       </div>
-      <div className="mt-1.5 text-[18px] leading-snug font-semibold text-ink">{item.title}</div>
-      {item.summary && <p className="mt-1.5 line-clamp-3 text-[13px] leading-relaxed text-ink-2">{item.summary}</p>}
-      <div className="mt-2.5 text-[12px] text-ink-3">
+      <div className="mt-1.5 text-title leading-snug font-semibold text-ink">{item.title}</div>
+      {item.summary && <p className="mt-1.5 line-clamp-3 text-body leading-relaxed text-ink-2">{item.summary}</p>}
+      <div className="mt-2.5 text-label text-ink-3">
         {actorName(item.author)}设定 · {relativeTime(item.createdAt)}
       </div>
     </div>

@@ -1,13 +1,13 @@
-import { PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
-import { briefingText, budgetReasonText } from "../lib/autonomy";
-import { toast } from "sonner";
 import type { SecretaryBriefing } from "@keel/shared";
-import { api } from "../lib/api";
-import { useLoopInbox } from "../loop/hooks";
-import { society, useSociety } from "../store/society";
+import { AlertTriangle,ChevronDown,ChevronUp,Eye,Gauge,GitFork,ListChecks,Sparkles } from "lucide-react";
+import { useEffect,useId,useMemo,useRef,useState } from "react";
+import { toast } from "sonner";
 import { useUi } from "../app/ui";
+import { api } from "../lib/api";
+import { briefingText,budgetReasonText } from "../lib/autonomy";
+import { PRODUCT_LABEL,actorName,relativeTime } from "../lib/labels";
+import { useLoopInbox } from "../loop/hooks";
+import { society,useSociety } from "../store/society";
 
 const KIND = {
   "divergence.opened": { icon: GitFork, tone: "text-attention", label: "分歧" },
@@ -90,14 +90,14 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                     ui.secretaryAnchor.current = el;
                   }
             }
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-[13px] font-semibold text-write"
+            className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-body font-semibold text-write"
             aria-hidden="true"
           >
             秘
           </span>
         );
         const badge = pending > 0 && (
-          <span className="rounded-full bg-attention-soft px-2 py-px text-[12px] font-medium text-attention tabular-nums" aria-hidden="true">
+          <span className="rounded-full bg-attention-soft px-2 py-px text-label font-medium text-attention tabular-nums" aria-hidden="true">
             {pending}
           </span>
         );
@@ -106,8 +106,8 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
               {avatar}
               <div className="min-w-0 flex-1">
-                <div className="text-[13.5px] font-semibold">{PRODUCT_LABEL.assistant}</div>
-                <div className="text-[12px] text-ink-3">
+                <div className="text-body font-semibold">{PRODUCT_LABEL.assistant}</div>
+                <div className="text-label text-ink-3">
                   {busy} 名成员在运行 · {owned} 项任务进行中
                 </div>
               </div>
@@ -126,8 +126,8 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
           >
             {avatar}
             <span className="min-w-0 flex-1">
-              <span className="block text-[13.5px] font-semibold">{PRODUCT_LABEL.assistant}</span>
-              <span className={`block text-[12px] ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
+              <span className="block text-body font-semibold">{PRODUCT_LABEL.assistant}</span>
+              <span className={`block text-label ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
                 {folded ? status : `${busy} 名成员在运行 · ${owned} 项任务进行中`}
               </span>
             </span>
@@ -144,9 +144,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
       {folded ? null : (
       <div id={bodyId}>
       {connection === "offline" ? (
-        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-danger">连接已断开，恢复后将同步最新记录。</p>
+        <p className="px-3.5 pb-3.5 text-body leading-relaxed text-danger">连接已断开，恢复后将同步最新记录。</p>
       ) : pending === 0 ? (
-        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-ink-2">暂无待办事项。需要决策、审核或处理的问题会显示在这里。</p>
+        <p className="px-3.5 pb-3.5 text-body leading-relaxed text-ink-2">暂无待办事项。需要决策、审核或处理的问题会显示在这里。</p>
       ) : (
         <ul className="border-t border-line">
           {inbox.map((entry) => {
@@ -155,12 +155,12 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             const exists = items.has(entry.itemId);
             return (
               <li key={`${entry.kind}:${entry.itemId}`} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
-                <div className={`flex items-center gap-1.5 text-[12px] ${meta.tone}`}>
+                <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
                   <Icon size={13} strokeWidth={2} aria-hidden="true" />
                   <span className="font-medium">{meta.label}</span>
                   {entry.agentId && <span className="ml-auto text-ink-3">{actorName(entry.agentId)}</span>}
                 </div>
-                <div className="mt-0.5 text-[13.5px] leading-snug font-medium">{entry.title}</div>
+                <div className="mt-0.5 text-body leading-snug font-medium">{entry.title}</div>
                 <div className="mt-2 flex gap-1.5">
                   <button
                     type="button"
@@ -183,13 +183,13 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             const exists = items.has(briefing.refItemId);
             return (
               <li key={briefing.id} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
-                <div className={`flex items-center gap-1.5 text-[12px] ${meta.tone}`}>
+                <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
                   <Icon size={13} strokeWidth={2} aria-hidden="true" />
                   <span className="font-medium">{meta.label}</span>
                   <span className="ml-auto text-ink-3">{relativeTime(briefing.createdAt)}</span>
                 </div>
-                <div className="mt-0.5 text-[13.5px] leading-snug font-medium">{briefing.headline.replace(/^[^：]+：/, "")}</div>
-                <p className="mt-0.5 line-clamp-2 text-[12.5px] leading-relaxed text-ink-2">{briefingText(briefing.summary)}</p>
+                <div className="mt-0.5 text-body leading-snug font-medium">{briefing.headline.replace(/^[^：]+：/, "")}</div>
+                <p className="mt-0.5 line-clamp-2 text-body leading-relaxed text-ink-2">{briefingText(briefing.summary)}</p>
                 <div className="mt-2 flex gap-1.5">
                   {isBudget ? (
                     <>
@@ -235,7 +235,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
           })}
           {open.length > 3 && (
             <li>
-              <button type="button" className="w-full px-3.5 py-2 text-left text-[12.5px] text-ink-2 hover:bg-ink/[0.03]" onClick={() => setExpanded((v) => !v)}>
+              <button type="button" className="w-full px-3.5 py-2 text-left text-body text-ink-2 hover:bg-ink/[0.03]" onClick={() => setExpanded((v) => !v)}>
                 {expanded ? "收起" : `还有 ${open.length - 3} 条`}
               </button>
             </li>

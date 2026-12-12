@@ -1,9 +1,8 @@
-import { PRODUCT_LABEL, describeEvent } from "../lib/labels";
-import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
-import type { LedgerEvent } from "@keel/shared";
-import { useSociety } from "../store/society";
+import { ChevronDown,ChevronUp } from "lucide-react";
+import { useEffect,useMemo,useState } from "react";
 import { useUi } from "../app/ui";
+import { PRODUCT_LABEL,actorName,describeEvent } from "../lib/labels";
+import { useSociety } from "../store/society";
 
 const FILTERS = [
   { key: "all", label: "全部", kinds: null },
@@ -57,32 +56,46 @@ export function KeelTimeline() {
   const agents = useSociety((s) => s.agents);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+  const target = ui.activityTarget;
+  useEffect(() => {
+    if (target) {
+      setOpen(true);
+      setFilter("all");
+    }
+  }, [target]);
 
   const visible = useMemo(() => {
     const kinds = FILTERS.find((f) => f.key === filter)?.kinds as readonly string[] | null;
     return events
       .filter((event) => event.kind !== "run.output" && (!kinds || kinds.includes(event.kind)))
+      .filter((event) => !target || (target.kind === "item" ? event.refId === target.id : event.actor === target.id))
       .slice(-120)
       .reverse();
-  }, [events, filter]);
+  }, [events, filter, target]);
   const latest = visible[0];
 
   return (
     <section aria-label={PRODUCT_LABEL.activity} className="shrink-0 border-t border-line bg-surface">
       <div className="flex h-10 items-center gap-3 px-4">
         <button
+          id="activity-toggle"
           type="button"
           aria-expanded={open}
           aria-controls="keel-ledger"
           onClick={() => setOpen((v) => !v)}
-          className="flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-2 hover:text-ink"
+          className="flex shrink-0 items-center gap-1.5 text-body font-medium text-ink-2 hover:text-ink"
         >
           {open ? <ChevronDown size={15} strokeWidth={1.75} /> : <ChevronUp size={15} strokeWidth={1.75} />}
           {PRODUCT_LABEL.activity}
         </button>
+        {target && (
+          <button type="button" className="btn h-7 min-h-0" onClick={() => ui.openActivity(null)}>
+            {target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)} · 清除筛选
+          </button>
+        )}
         {!open && latest && (
-          <p className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3" aria-live="off">
-            <span className="mr-2 font-mono text-[11px] tabular-nums">#{latest.seq}</span>
+          <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
+            <span className="mr-2 font-mono text-meta tabular-nums">#{latest.seq}</span>
             {describeEvent(latest, items, agents)}
           </p>
         )}
@@ -94,7 +107,7 @@ export function KeelTimeline() {
                 type="button"
                 aria-pressed={filter === f.key}
                 onClick={() => setFilter(f.key)}
-                className={`h-6 shrink-0 rounded-full px-2.5 text-[12px] ${filter === f.key ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5"}`}
+                className={`h-6 shrink-0 rounded-full px-2.5 text-label ${filter === f.key ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5"}`}
               >
                 {f.label}
               </button>
@@ -104,7 +117,7 @@ export function KeelTimeline() {
       </div>
       {open && (
         <ol id="keel-ledger" className="max-h-[min(240px,32vh)] overflow-y-auto border-t border-line px-4 py-1.5">
-          {visible.length === 0 && <li className="py-3 text-[13px] text-ink-3">这一类事件还没有发生。</li>}
+          {visible.length === 0 && <li className="py-3 text-body text-ink-3">这一类事件还没有发生。</li>}
           {visible.map((event) => {
             const target = event.refId && items.has(event.refId) ? event.refId : null;
             const text = describeEvent(event, items, agents);
@@ -114,12 +127,12 @@ export function KeelTimeline() {
                   type="button"
                   disabled={!target}
                   onClick={(e) => target && ui.openItem(target, { returnFocus: e.currentTarget })}
-                  className="flex w-full items-center gap-2.5 rounded-[6px] px-1.5 py-1 text-left text-[13px] enabled:hover:bg-ink/[0.04] disabled:cursor-default"
+                  className="flex w-full items-center gap-2.5 rounded-[6px] px-1.5 py-1 text-left text-body enabled:hover:bg-ink/[0.04] disabled:cursor-default"
                 >
-                  <span className="w-11 shrink-0 font-mono text-[11px] text-ink-3 tabular-nums">#{event.seq}</span>
+                  <span className="w-11 shrink-0 font-mono text-meta text-ink-3 tabular-nums">#{event.seq}</span>
                   <span className={`size-1.5 shrink-0 rounded-full ${DOT[event.kind] ?? "bg-line-strong"}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-ink">{text}</span>
-                  <span className="shrink-0 font-mono text-[11px] text-ink-3">{time(event.at)}</span>
+                  <span className="shrink-0 font-mono text-meta text-ink-3">{time(event.at)}</span>
                 </button>
               </li>
             );

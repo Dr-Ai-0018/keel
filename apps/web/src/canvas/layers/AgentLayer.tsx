@@ -1,8 +1,8 @@
-import { agentInitials, actorName } from "../../lib/labels";
-import { ViewportPortal } from "@xyflow/react";
-import { motion, useReducedMotion } from "motion/react";
 import type { AgentDescriptor } from "@keel/shared";
+import { ViewportPortal } from "@xyflow/react";
+import { motion,useReducedMotion } from "motion/react";
 import { useUi } from "../../app/ui";
+import { actorName,agentInitials } from "../../lib/labels";
 import { useScene } from "../scene";
 import type { Spot } from "./spots";
 
@@ -46,7 +46,7 @@ export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spo
             transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 18, mass: 0.9 }}
           >
             <span
-              className={`relative grid place-items-center rounded-full bg-surface text-[12px] font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
+              className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
               style={{ width: SIZE, height: SIZE }}
             >
               {agentInitials(agent)}
@@ -54,7 +54,7 @@ export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spo
                 <span
                   aria-hidden="true"
                   data-queue={queued}
-                  className="absolute -top-1.5 -right-2 min-w-[18px] rounded-full border-2 border-surface bg-ink px-1 text-[10px] leading-[14px] font-semibold text-white tabular-nums"
+                  className="absolute -top-1.5 -right-2 min-w-[18px] rounded-full border-2 border-surface bg-ink px-1 text-meta leading-[14px] font-semibold text-white tabular-nums"
                 >
                   +{queued}
                 </span>
@@ -69,7 +69,7 @@ export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spo
               )}
             </span>
             {level !== "overview" && (
-              <span className="mt-1 rounded bg-canvas/80 px-1 text-[11px] whitespace-nowrap text-ink-2">
+              <span className="mt-1 rounded bg-canvas/80 px-1 text-meta whitespace-nowrap text-ink-2">
                 {actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}
               </span>
             )}

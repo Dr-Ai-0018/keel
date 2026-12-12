@@ -1,10 +1,13 @@
-import { createContext, useContext } from "react";
+import { createContext,useContext } from "react";
 
 export type View = "canvas" | "keel" | "list";
+export type ActivityTarget = { kind: "item" | "agent"; id: string };
 
 export interface UiActions {
   view: View;
   setView(view: View): void;
+  activityTarget: ActivityTarget | null;
+  openActivity(target: ActivityTarget | null): void;
   /** Open the reading drawer for a board item (and fly to it on the canvas). */
   openItem(itemId: string, opts?: { returnFocus?: HTMLElement | null }): void;
   /** Open the member panel: bypass the secretary and talk to an agent directly. */

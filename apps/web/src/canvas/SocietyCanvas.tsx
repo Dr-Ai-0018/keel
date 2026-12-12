@@ -1,48 +1,46 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { readItemLinks,type BoardItem,type SecretaryBriefing } from "@keel/shared";
 import {
-  Background,
-  BackgroundVariant,
-  ControlButton,
-  Controls,
-  MarkerType,
-  MiniMap,
-  ReactFlow,
-  useNodesState,
-  useNodesInitialized,
-  useReactFlow,
-  type Edge,
-  type Node,
-  type NodeTypes,
-  type EdgeTypes,
-  type Viewport,
-  type FitViewOptions,
+Background,
+BackgroundVariant,
+Controls,
+MarkerType,
+MiniMap,
+ReactFlow,
+useNodesInitialized,
+useNodesState,
+useReactFlow,
+type Edge,
+type EdgeTypes,
+type FitViewOptions,
+type Node,
+type NodeTypes,
+type Viewport,
 } from "@xyflow/react";
-import { Scan } from "lucide-react";
-import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
+import { useCallback,useEffect,useMemo,useRef,useState } from "react";
+import { prefersReducedMotion,useUi } from "../app/ui";
+import { useLatestRuns,useQueueLengths } from "../loop/hooks";
 import { useSociety } from "../store/society";
-import { prefersReducedMotion, useUi } from "../app/ui";
+import { RelationEdge,type RelationEdgeType,type RelationKind } from "./edges/RelationEdge";
 import { AgentLayer } from "./layers/AgentLayer";
-import { useLatestRuns, useQueueLengths } from "../loop/hooks";
-import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
-import { computeSpots, membersOf } from "./layers/spots";
+import { PulseLayer,type PulseResolver } from "./layers/PulseLayer";
+import { computeSpots,membersOf } from "./layers/spots";
 import {
-  TERRITORIES,
-  TERRITORY_PAD,
-  REST_Y,
-  computeLayout,
-  loadManualPositions,
-  nodeSize,
-  saveManualPositions,
-  type Positions,
+REST_Y,
+TERRITORIES,
+TERRITORY_PAD,
+computeLayout,
+loadManualPositions,
+nodeSize,
+saveManualPositions,
+type Positions,
 } from "./layout";
-import { SceneContext, zoomLevelOf, type NodeData, type ZoomLevel } from "./scene";
-import { ItemNode } from "./nodes/ItemNode";
-import { IntentNode } from "./nodes/IntentNode";
 import { DivergenceNode } from "./nodes/DivergenceNode";
-import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
-import { RestNode, type RestNodeType } from "./nodes/RestNode";
-import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
+import { IntentNode } from "./nodes/IntentNode";
+import { ItemNode } from "./nodes/ItemNode";
 import type { Side } from "./nodes/parts";
+import { RestNode,type RestNodeType } from "./nodes/RestNode";
+import { TerritoryNode,type TerritoryNodeType } from "./nodes/TerritoryNode";
+import { SceneContext,zoomLevelOf,type NodeData,type ZoomLevel } from "./scene";
 
 const nodeTypes: NodeTypes = {
   item: ItemNode,
@@ -204,7 +202,7 @@ export function SocietyCanvas({
           type: MarkerType.ArrowClosed,
           width: 14,
           height: 14,
-          color: relation === "contests" ? "#f0b766" : relation === "supersedes" ? "#7c7870" : "#c9c5bb",
+          color: relation === "contests" ? "var(--color-attention-line)" : relation === "supersedes" ? "var(--color-ink-3)" : "var(--color-bone-shade)",
         },
         selectable: false,
         focusable: false,
@@ -368,17 +366,15 @@ export function SocietyCanvas({
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
           <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label="画布控制">
-            <ControlButton title="回到全景" aria-label="回到全景" onClick={() => void flow.fitView({ ...framing(), duration: prefersReducedMotion() ? 0 : 650 })}>
-              <Scan strokeWidth={1.75} />
-            </ControlButton>
+
           </Controls>
           <MiniMap
             position="bottom-right"
             pannable
             zoomable
             ariaLabel="全局小地图"
-            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "#4338ca" : node.type === "divergence" ? "#f0b766" : "#c9c5bb")}
-            nodeStrokeColor={(node) => (node.type === "territory" ? "#d9d6ce" : "transparent")}
+            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
+            nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="rgb(243 242 238 / 0.7)"
             style={{ width: 168, height: 112 }}
           />

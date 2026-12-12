@@ -1,7 +1,7 @@
+import { Plus,Target } from "lucide-react";
 import { useState } from "react";
-import { Plus, Target } from "lucide-react";
 import { toast } from "sonner";
-import { api, errorText } from "../lib/api";
+import { api,errorText } from "../lib/api";
 import { society } from "../store/society";
 import { Sheet } from "../ui/Sheet";
 import { useUi } from "./ui";
@@ -66,7 +66,7 @@ export function ProjectGoalSheet({ onClose }: { onClose: () => void }) {
         </div>
       }
     >
-      <form id="project-goal" className="space-y-4 text-[13px]" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      <form id="project-goal" className="space-y-4 text-body" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         <label className="block font-medium">
           目标标题
           <input className="field mt-1" required value={title} onChange={(event) => setTitle(event.target.value)} />

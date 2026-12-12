@@ -1,10 +1,10 @@
-import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
-import { useId, useMemo, useState } from "react";
+import { useId,useMemo,useState } from "react";
 import { toast } from "sonner";
-import { api, errorText } from "../lib/api";
-import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
-import { Field, Sheet } from "../ui/Sheet";
+import { api,errorText } from "../lib/api";
+import { OWNER_STATE_LABEL,actorName,agentInitials,describeEvent,relativeTime } from "../lib/labels";
+import { useSociety } from "../store/society";
+import { Field,Sheet } from "../ui/Sheet";
 
 /** Bypass the secretary: see what a member is doing and call on it directly. */
 export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () => void }) {
@@ -28,7 +28,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
     () =>
       events
         .filter((event) => event.actor === agentId && event.kind !== "run.output")
-        .slice(-8)
+        .slice(-3)
         .reverse(),
     [events, agentId],
   );
@@ -66,7 +66,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
       width={360}
       eyebrow={
         <>
-          <span className="grid size-5 place-items-center rounded-full border border-line-strong text-[10px] font-semibold text-ink">
+          <span className="grid size-5 place-items-center rounded-full border border-line-strong text-meta font-semibold text-ink">
             {agentInitials(agent)}
           </span>
           成员 · {agent.adapter}
@@ -80,7 +80,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
             void send();
           }}
         >
-          <label htmlFor={promptId} className="text-[12.5px] font-medium">
+          <label htmlFor={promptId} className="text-body font-medium">
             直接向成员发送指令
           </label>
           <textarea
@@ -98,10 +98,10 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
             placeholder="这个调度为什么要设跳数上限？"
             className="field mt-1.5 resize-none"
           />
-          {error && <p className="mt-1 text-[12.5px] text-danger">{error}</p>}
+          {error && <p className="mt-1 text-body text-danger">{error}</p>}
           <div className="mt-2 flex items-center gap-2">
             {slice && (
-              <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
+              <label className="flex items-center gap-1.5 text-body text-ink-2">
                 <input type="checkbox" checked={withSlice} onChange={(event) => setWithSlice(event.target.checked)} />
                 带上「{slice.title}」
               </label>
@@ -110,7 +110,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
               {sending ? "运行中…" : "发送指令"}
             </button>
           </div>
-          <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">会立即运行这名成员；接入真实 CLI 时会消耗对应额度。</p>
+          <p className="mt-2 text-meta leading-relaxed text-ink-3">会立即运行这名成员；接入真实 CLI 时会消耗对应额度。</p>
         </form>
       }
     >
@@ -130,7 +130,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
         <Field label="能力">
           <span className="flex flex-wrap gap-1">
             {agent.capabilities.map((cap) => (
-              <span key={cap} className="rounded bg-ink/[0.06] px-1.5 text-[12px] text-ink-2">
+              <span key={cap} className="rounded bg-ink/[0.06] px-1.5 text-label text-ink-2">
                 {cap}
               </span>
             ))}
@@ -138,15 +138,18 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
         </Field>
       </dl>
 
-      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">最近活动</h3>
+      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">最近活动</h3>
+      <button type="button" className="mb-2 text-label text-intent underline underline-offset-2" onClick={() => ui.openActivity({ kind: "agent", id: agentId })}>
+        在时间线中查看此成员
+      </button>
       {recent.length === 0 ? (
-        <p className="text-[13px] text-ink-3">暂无活动记录。</p>
+        <p className="text-body text-ink-3">暂无活动记录。</p>
       ) : (
         <ol className="space-y-1.5">
           {recent.map((event) => (
-            <li key={event.seq} className="text-[13px] leading-snug">
+            <li key={event.seq} className="text-body leading-snug">
               <span className="text-ink">{describeEvent(event, items, agents)}</span>
-              <span className="ml-1.5 text-[11.5px] text-ink-3">{relativeTime(event.at)}</span>
+              <span className="ml-1.5 text-meta text-ink-3">{relativeTime(event.at)}</span>
             </li>
           ))}
         </ol>

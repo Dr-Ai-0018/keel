@@ -1,9 +1,8 @@
-import { agentColor, initialsOf } from "../lib/labels";
+import { Check,Eye } from "lucide-react";
 import { useMemo } from "react";
-import { Check, Eye } from "lucide-react";
-import { SecretaryDock } from "../secretary/SecretaryDock";
-import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
+import { agentColor,initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
+import { countDone,currentIndex,walk,type KeelNode,type KeelTree } from "./model";
 import { CURRENT_ID } from "./source";
 
 const SHOWN = 5;
@@ -46,31 +45,30 @@ export function KeelRail({
   return (
     <aside
       aria-label="主线概况"
-      className="pointer-events-auto absolute top-3 right-3 bottom-3 z-20 flex flex-col gap-2.5 overflow-y-auto"
+      className="pointer-events-auto absolute top-20 right-3 bottom-3 z-20 flex flex-col gap-2.5 overflow-y-auto"
       style={{ width }}
       onPointerDown={(e) => e.stopPropagation()}
     >
-      <SecretaryDock inline />
 
       <section className="panel py-3" aria-label="主线进度">
         <div className="px-3.5">
-          <div className="flex items-center justify-between text-[11.5px] text-ink-3">
+          <div className="flex items-center justify-between text-meta text-ink-3">
             <span>{focus.kind === "root" ? "主线" : focus.lane === "side" ? "支线" : focus.lane === "experiment" ? "试验" : "这一段"}</span>
-            {tree.sample && <span className="rounded-full bg-attention-soft px-2 text-[11px] font-medium text-attention">示例数据</span>}
+            {tree.sample && <span className="rounded-full bg-attention-soft px-2 text-meta font-medium text-attention">示例数据</span>}
           </div>
           {ribs.length === 0 && focus.kind !== "root" ? (
             // Nothing below it, only branches off it (or nothing at all): say so instead of "0 / 0".
-            <p className="mt-1 mb-1 text-[13px] text-ink-2">
+            <p className="mt-1 mb-1 text-body text-ink-2">
               <b className="font-semibold text-ink">没有子任务</b>
               {branchSummary(focus) && ` · ${branchSummary(focus)}`}
-              <span className="mt-0.5 block text-[12px] text-ink-3">{describeNode(focus)}</span>
+              <span className="mt-0.5 block text-label text-ink-3">{describeNode(focus)}</span>
             </p>
           ) : (
             <div className="mt-0.5 flex items-baseline gap-1.5">
-              <b className="text-[20px] font-semibold tabular-nums">
+              <b className="text-title font-semibold tabular-nums">
                 {countDone(ribs)} / {ribs.length}
               </b>
-              <span className="text-[12px] text-ink-3">{unit}</span>
+              <span className="text-label text-ink-3">{unit}</span>
             </div>
           )}
           <div className="my-2 flex gap-[3px]" aria-hidden="true">
@@ -81,13 +79,13 @@ export function KeelRail({
                 <i
                   key={rib.id}
                   className="h-1.5 flex-1 rounded-[3px]"
-                  style={{ background: `linear-gradient(90deg, var(--color-ink) ${ratio * 100}%, #ebe8e1 ${ratio * 100}%)` }}
+                  style={{ background: `linear-gradient(90deg, var(--color-ink) ${ratio * 100}%, var(--color-progress-track) ${ratio * 100}%)` }}
                 />
               );
             })}
           </div>
           {current ? (
-            <button type="button" className="text-left text-[12px] text-ink-2 hover:text-ink" onClick={() => onLocate(current.id)}>
+            <button type="button" className="text-left text-label text-ink-2 hover:text-ink" onClick={() => onLocate(current.id)}>
               现在：
               <b className="font-semibold text-ink">
                 {current.tag ? `${current.tag} ` : ""}
@@ -96,22 +94,22 @@ export function KeelRail({
               {current.children.length > 0 && ` · ${countDone(current.children)}/${current.children.length}`}
             </button>
           ) : ribs.length > 0 || focus.kind === "root" ? (
-            <p className="text-[12px] text-ink-2">此阶段已完成。</p>
+            <p className="text-label text-ink-2">此阶段已完成。</p>
           ) : null}
           {looseCount > 0 && (
             <button
               type="button"
               onClick={onRevealLoose}
               title="展开并定位当前任务"
-              className="mt-1.5 flex w-full items-center justify-between rounded-[6px] border border-dashed border-ink-3/50 px-2 py-1 text-left text-[12px] text-ink-2 hover:border-ink-3 hover:text-ink"
+              className="mt-1.5 flex w-full items-center justify-between rounded-[6px] border border-dashed border-ink-3/50 px-2 py-1 text-left text-label text-ink-2 hover:border-ink-3 hover:text-ink"
             >
               <span>
                 还有 <b className="font-semibold text-ink tabular-nums">{looseCount}</b> 项任务未归入路线图
               </span>
-              <span className="text-[11px] text-ink-3">查看 ›</span>
+              <span className="text-meta text-ink-3">查看 ›</span>
             </button>
           )}
-          {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">当前为示例路线图。移除地址参数 ?keel=sample 可查看项目数据。</p>}
+          {tree.sample && <p className="mt-1.5 text-meta leading-snug text-ink-3">当前为示例路线图。移除地址参数 ?keel=sample 可查看项目数据。</p>}
         </div>
 
         {review.length > 0 && <RailList title="待你审核" nodes={review} onLocate={onLocate} empty="" />}
@@ -120,12 +118,12 @@ export function KeelRail({
       </section>
 
       <div className="flex-1" />
-      <section className="panel grid grid-cols-2 gap-x-2.5 gap-y-2 px-3 py-2.5 text-[11px] text-ink-2" aria-label="图例">
+      <section className="panel grid grid-cols-2 gap-x-2.5 gap-y-2 px-3 py-2.5 text-meta text-ink-2" aria-label="图例">
         <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-ink-3/70" />} text="待认领" />
         <Legend dot={<span className="size-3.5 rounded-full" style={{ background: agentColor("codex-member"), boxShadow: `0 0 0 3px color-mix(in srgb, ${agentColor("codex-member")} 25%, transparent)` }} />} text="进行中" />
         <Legend
           dot={
-            <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-write/55 bg-[#f3faf6] text-write">
+            <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-write/55 bg-progress-complete text-write">
               <Check size={8} strokeWidth={3} />
             </span>
           }
@@ -187,22 +185,22 @@ function Legend({ dot, text }: { dot: React.ReactNode; text: string }) {
 function RailList({ title, nodes, onLocate, empty }: { title: string; nodes: KeelNode[]; onLocate(id: string): void; empty: string }) {
   return (
     <div className="mt-3">
-      <div className="flex items-center justify-between border-t border-line px-3.5 pt-2.5 pb-1 text-[12px]">
+      <div className="flex items-center justify-between border-t border-line px-3.5 pt-2.5 pb-1 text-label">
         <b className="font-semibold">{title}</b>
         <span className="text-ink-3 tabular-nums">{nodes.length}</span>
       </div>
-      {nodes.length === 0 && <p className="px-3.5 py-1 text-[12px] text-ink-3">{empty}</p>}
+      {nodes.length === 0 && <p className="px-3.5 py-1 text-label text-ink-3">{empty}</p>}
       <ul>
         {nodes.slice(0, SHOWN).map((node) => (
           <li key={node.id}>
             <button
               type="button"
               onClick={() => onLocate(node.id)}
-              className="flex w-full items-center gap-2 px-3.5 py-1 text-left text-[12px] hover:bg-ink/[0.03]"
+              className="flex w-full items-center gap-2 px-3.5 py-1 text-left text-label hover:bg-ink/[0.03]"
             >
               {node.owner ? (
                 <span
-                  className={`grid size-5 shrink-0 place-items-center rounded-full text-[8.5px] font-bold text-white ${node.ownerLabel ? "border border-dashed border-side" : ""}`}
+                  className={`grid size-5 shrink-0 place-items-center rounded-full text-meta font-bold text-white ${node.ownerLabel ? "border border-dashed border-side" : ""}`}
                   style={{ background: agentColor(node.owner) }}
                   aria-hidden="true"
                 >
@@ -212,14 +210,14 @@ function RailList({ title, nodes, onLocate, empty }: { title: string; nodes: Kee
                 <span className="size-5 shrink-0 rounded-full border-[1.5px] border-dashed border-ink-3/70" aria-hidden="true" />
               )}
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
-              <span className={`shrink-0 text-[11px] ${node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : "text-ink-3"}`}>
+              <span className={`shrink-0 text-meta ${node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : "text-ink-3"}`}>
                 {node.lane === "side" ? "支线" : node.lane === "experiment" ? "试验" : describeNode(node).split(" · ").pop()}
               </span>
             </button>
           </li>
         ))}
       </ul>
-      {nodes.length > SHOWN && <p className="px-3.5 pt-0.5 text-[11px] text-ink-3">还有 {nodes.length - SHOWN} 项</p>}
+      {nodes.length > SHOWN && <p className="px-3.5 pt-0.5 text-meta text-ink-3">还有 {nodes.length - SHOWN} 项</p>}
     </div>
   );
 }

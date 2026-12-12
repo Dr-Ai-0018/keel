@@ -19,6 +19,9 @@ async function createCard(page: Page, title: string, opts: { summary?: string; s
   await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
+  await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
+  await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
   return drawer;
 }
 
@@ -277,6 +280,9 @@ test("a member we have no short name for shows its registered name everywhere, n
   await create.getByLabel("审核人（可选）").selectOption({ label: "审核员" });
   await create.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
+
+  await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
 
   // Recommendation and the autonomy summary.
   const rec = drawer.getByRole("group", { name: "成员推荐" });

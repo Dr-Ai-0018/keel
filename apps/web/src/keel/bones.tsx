@@ -1,5 +1,5 @@
 import { motion } from "motion/react";
-import { SKULL, TAIL_W, type LPath, type Tone } from "./layout";
+import { SKULL,TAIL_W,type LPath,type Tone } from "./layout";
 
 /** The head is drawn about 172 long (back of skull −24 to snout 148) and scaled to the skull length the layout reserves. */
 const HEAD_SCALE = SKULL / 172;
@@ -16,7 +16,7 @@ export function BoneDefs({ id }: { id: string }) {
   return (
     <defs>
       <linearGradient id={`${id}-bone`} x1="0" y1="0" x2=".25" y2="1">
-        <stop stopColor="#ffffff" />
+        <stop stopColor="var(--color-surface)" />
         <stop offset=".45" stopColor="var(--color-bone)" />
         <stop offset=".78" stopColor="var(--color-bone-shade)" />
         <stop offset="1" stopColor="var(--color-bone-deep)" />
@@ -24,11 +24,11 @@ export function BoneDefs({ id }: { id: string }) {
       <linearGradient id={`${id}-rib`} x1="0" y1="0" x2="1" y2=".4">
         <stop stopColor="var(--color-bone-deep)" />
         <stop offset=".35" stopColor="var(--color-bone-shade)" />
-        <stop offset=".66" stopColor="#ffffff" />
+        <stop offset=".66" stopColor="var(--color-surface)" />
         <stop offset="1" stopColor="var(--color-bone-shade)" />
       </linearGradient>
       <linearGradient id={`${id}-skull`} x1="0" y1="0" x2=".6" y2="1">
-        <stop stopColor="#ffffff" />
+        <stop stopColor="var(--color-surface)" />
         <stop offset=".5" stopColor="var(--color-bone)" />
         <stop offset=".85" stopColor="var(--color-bone-shade)" />
         <stop offset="1" stopColor="var(--color-bone-deep)" />
@@ -39,7 +39,7 @@ export function BoneDefs({ id }: { id: string }) {
         <stop offset="1" stopColor="var(--color-bone-deep)" />
       </linearGradient>
       <radialGradient id={`${id}-pearl`} cx=".38" cy=".34" r=".75">
-        <stop stopColor="#ffffff" />
+        <stop stopColor="var(--color-surface)" />
         <stop offset=".55" stopColor="var(--color-intent-soft)" />
         <stop offset="1" stopColor="color-mix(in srgb, var(--color-intent) 45%, white)" />
       </radialGradient>
@@ -106,7 +106,7 @@ function Plate({ x, y, s, a = 0, i, id }: { x: number; y: number; s: number; a?:
       />
       <path d="M-6 -4 L4 -5 L6 1 L2 5 L-5 3 Z" fill="var(--color-bone)" stroke="var(--color-bone-shade)" strokeWidth={0.6} />
       <path d={`M-8 2 L-5 6 L-2 5 L1 8 L4 5 L8 2 L5 ${7 + asym} L1 6 L-2 ${11 - facet} L-6 7 Z`} fill="var(--color-bone-deep)" opacity={0.75} />
-      <path d="M-6 -7 L-2 -5 L4 -6" stroke="#fff" strokeWidth={1.1} fill="none" />
+      <path d="M-6 -7 L-2 -5 L4 -6" stroke="var(--color-surface)" strokeWidth={1.1} fill="none" />
       {i % 4 === 0 && <path d="M-2 -2 L2 -3 L1 1 L-2 2 Z" fill="var(--color-bone-deep)" />}
     </g>
   );
@@ -125,7 +125,7 @@ function Link({ x, y, s, a = 0, i, id }: { x: number; y: number; s: number; a?: 
     <g transform={`translate(${x} ${y}) rotate(${a}) scale(${s * (1 + 0.06 * Math.cos(i * 0.6))} ${s})`}>
       <path d={d} fill={`url(#${id}-bone)`} stroke={LINE} strokeWidth={0.8 / Math.max(0.5, s)} strokeLinejoin="round" />
       <path d="M-4-6 Q0-9 4-6 L3 4 Q0 7-3 4Z" fill="var(--color-bone-deep)" opacity={0.45} />
-      <path d="M-5-6 L-3-9 L1-10" fill="none" stroke="#ffffff" strokeWidth={1.1} />
+      <path d="M-5-6 L-3-9 L1-10" fill="none" stroke="var(--color-surface)" strokeWidth={1.1} />
     </g>
   );
 }
@@ -242,24 +242,24 @@ export function DragonHead({ x, transition, id }: { x: number; transition: objec
           stroke={LINE}
           strokeWidth={1.8}
         />
-        <path d="M-22-15 L1-28 L24-29 L45-17 L61-13 L81-15 L110-11 L130-4 L136 6 L111 8 L88 7 L58 4 L37-3 L20-11 L-1-7Z" fill="#ffffff" opacity={0.85} />
+        <path d="M-22-15 L1-28 L24-29 L45-17 L61-13 L81-15 L110-11 L130-4 L136 6 L111 8 L88 7 L58 4 L37-3 L20-11 L-1-7Z" fill="var(--color-surface)" opacity={0.85} />
         {/* the eye socket, lit: this is where the work is */}
         <path d="M-13 3 L9-14 L28-14 L42-3 L36 15 L13 21 L-1 15Z" fill="var(--color-bone-line)" stroke="var(--color-bone-shade)" strokeWidth={1.4} />
         <circle cx={16} cy={2} r={10} fill="var(--color-intent)" opacity={0.35} filter={`url(#${id}-glow)`} />
         <circle cx={16} cy={2} r={4.2} fill="var(--color-intent)" />
-        <circle cx={14.4} cy={0.4} r={1.3} fill="#ffffff" />
+        <circle cx={14.4} cy={0.4} r={1.3} fill="var(--color-surface)" />
         <path d="M-8-17 L3-31 L24-33 L44-21 L50-10 L28-18 L8-13Z" fill="var(--color-bone-shade)" stroke={LINE} strokeWidth={0.9} />
         <path d="M42 3 L58 4 L65 15 L53 25 L40 21Z" fill="var(--color-bone-deep)" />
         <path d="M120-3 L131 0 L135 9 L124 11 L117 6Z" fill="var(--color-bone-line)" />
         <path d="M-8 23 C6 44 24 61 48 62 L83 56 L117 48 L139 35 L128 38 L97 39 L66 41 L43 47 L25 32Z" fill={skull} stroke={LINE} strokeWidth={1.5} />
-        <path d="M32 49 L61 49 L90 44 L119 41" fill="none" stroke="#ffffff" strokeWidth={2} />
-        <g fill="#ffffff" stroke={LINE} strokeWidth={0.6}>
+        <path d="M32 49 L61 49 L90 44 L119 41" fill="none" stroke="var(--color-surface)" strokeWidth={2} />
+        <g fill="var(--color-surface)" stroke={LINE} strokeWidth={0.6}>
           <path d="M73 23 L82 24 Q83 35 75 41 L78 30Z" />
           <path d="M98 29 L105 30 L101 40Z" />
           <path d="M119 34 L126 35 L122 41Z" />
           <path d="M49 46 L55 34 L60 44Z" />
         </g>
-        <path d="M-21 10 L-31 0 L-35-14 L-27-27" fill="none" stroke="#ffffff" strokeWidth={2} />
+        <path d="M-21 10 L-31 0 L-35-14 L-27-27" fill="none" stroke="var(--color-surface)" strokeWidth={2} />
         <g fill="none" stroke="var(--color-ink-3)" strokeLinecap="round">
           <path d="M114-1 C145-28 134-61 157-80 C174-94 193-89 200-77" strokeWidth={1.6} />
           <path d="M17 43 C13 65 30 84 55 87 C78 90 91 76 92 65" strokeWidth={1.2} opacity={0.75} />
@@ -277,7 +277,7 @@ export function Pearl({ x, id }: { x: number; id: string }) {
       <circle className="keel-pearl-halo" r={22} fill={c} opacity={0.16} filter={`url(#${id}-glow)`} />
       <circle r={20} fill="none" stroke={c} strokeWidth={0.8} strokeDasharray="2 3" opacity={0.6} />
       <circle r={13} fill={`url(#${id}-pearl)`} stroke={c} strokeWidth={1.2} />
-      <path d="M-7 -4 Q0 -11 7 -5" fill="none" stroke="#ffffff" strokeWidth={1.6} strokeLinecap="round" />
+      <path d="M-7 -4 Q0 -11 7 -5" fill="none" stroke="var(--color-surface)" strokeWidth={1.6} strokeLinecap="round" />
       <g className="keel-pearl-ring">
         <ellipse rx={30} ry={7} transform="rotate(-24)" fill="none" stroke={c} strokeWidth={0.8} opacity={0.5} />
       </g>

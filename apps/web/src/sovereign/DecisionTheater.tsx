@@ -1,11 +1,11 @@
-import { SOVEREIGN_LABEL, actorName, agentInitials } from "../lib/labels";
-import { useEffect, useId, useRef, useState } from "react";
-import { motion, useReducedMotion } from "motion/react";
+import type { BoardItem,DivergencePayload,SovereignActionType } from "@keel/shared";
 import { X } from "lucide-react";
+import { motion,useReducedMotion } from "motion/react";
+import { useEffect,useId,useRef,useState } from "react";
 import { toast } from "sonner";
-import type { BoardItem, DivergencePayload, SovereignActionType } from "@keel/shared";
 import { api } from "../lib/api";
-import { society, useSociety } from "../store/society";
+import { SOVEREIGN_LABEL,actorName,agentInitials } from "../lib/labels";
+import { society,useSociety } from "../store/society";
 
 type Action = SovereignActionType;
 
@@ -93,10 +93,10 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
       <header className="flex items-start gap-3 px-5 pt-4">
         <div className="min-w-0 flex-1">
           <div className="eyebrow">{resolved ? "已决定" : "待你决定"} · 第 {round} 轮</div>
-          <h2 id={headingId} className="mt-0.5 text-[17px] leading-snug font-semibold">
+          <h2 id={headingId} className="mt-0.5 text-title leading-snug font-semibold">
             {item.title}
           </h2>
-          {item.summary && <p className="mt-0.5 text-[13px] text-ink-2">{item.summary}</p>}
+          {item.summary && <p className="mt-0.5 text-body text-ink-2">{item.summary}</p>}
         </div>
         <button type="button" className="icon-btn -mr-2" aria-label="关闭决策面板" onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
@@ -104,7 +104,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
       </header>
 
       {resolved ? (
-        <p className="px-5 pt-3 pb-5 text-[13.5px] text-ink-2">
+        <p className="px-5 pt-3 pb-5 text-body text-ink-2">
           此分歧已由{actorName(item.payload.resolution?.decidedBy)}
           {item.payload.resolution ? SOVEREIGN_LABEL[item.payload.resolution.action] : "解决"}。
         </p>
@@ -137,8 +137,8 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
                     selected ? "border-ink bg-surface ring-1 ring-ink" : "border-line bg-surface-muted hover:border-line-strong"
                   }`}
                 >
-                  <div className="flex items-center gap-2 text-[12px] text-ink-3">
-                    <span className="grid size-5 place-items-center rounded-full border border-line-strong bg-surface text-[10px] font-medium text-ink-2">
+                  <div className="flex items-center gap-2 text-label text-ink-3">
+                    <span className="grid size-5 place-items-center rounded-full border border-line-strong bg-surface text-meta font-medium text-ink-2">
                       {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
                     </span>
                     <span>{actorName(option.proposedBy, agents)} 提出</span>
@@ -149,22 +149,22 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
                       {selected && <span className="size-2 rounded-full bg-ink" />}
                     </span>
                   </div>
-                  <div className="mt-1.5 text-[14px] font-medium">{option.label}</div>
-                  {option.rationale && <p className="mt-0.5 text-[12.5px] leading-relaxed text-ink-2">{option.rationale}</p>}
+                  <div className="mt-1.5 text-body font-medium">{option.label}</div>
+                  {option.rationale && <p className="mt-0.5 text-body leading-relaxed text-ink-2">{option.rationale}</p>}
                   {option.risks && option.risks.length > 0 && (
-                    <p className="mt-1 text-[12px] text-attention">风险：{option.risks.join("；")}</p>
+                    <p className="mt-1 text-label text-attention">风险：{option.risks.join("；")}</p>
                   )}
                 </button>
               );
             })}
           </div>
           {error?.field === "option" && (
-            <p id={`${noteId}-opt-err`} className="mt-1.5 text-[12.5px] text-danger">
+            <p id={`${noteId}-opt-err`} className="mt-1.5 text-body text-danger">
               {error.text}
             </p>
           )}
 
-          <label htmlFor={noteId} className="mt-3 block text-[12.5px] text-ink-2">
+          <label htmlFor={noteId} className="mt-3 block text-body text-ink-2">
             决策说明或实验假设 <span className="text-ink-3">（采纳时可不填）</span>
           </label>
           <textarea
@@ -182,7 +182,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
             className="field mt-1 resize-none"
           />
           {error?.field === "note" && (
-            <p id={`${noteId}-err`} className="mt-1 text-[12.5px] text-danger">
+            <p id={`${noteId}-err`} className="mt-1 text-body text-danger">
               {error.text}
             </p>
           )}
@@ -197,10 +197,10 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
             <button type="button" className="btn" disabled={pending !== null} onClick={() => void submit("override_experiment")}>
               {pending === "override_experiment" ? "提交中…" : "坚持我的实验"}
             </button>
-            <span className="ml-auto text-[12px] text-ink-3">任何选择都会保留反对理由</span>
+            <span className="ml-auto text-label text-ink-3">任何选择都会保留反对理由</span>
           </div>
           {error?.field === "submit" && (
-            <p role="alert" className="mt-2 text-[12.5px] text-danger">
+            <p role="alert" className="mt-2 text-body text-danger">
               {error.text}
             </p>
           )}

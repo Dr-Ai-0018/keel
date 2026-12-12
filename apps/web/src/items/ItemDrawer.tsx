@@ -1,18 +1,18 @@
-import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, ZONE_META, actorName, describeEvent, relativeTime, zoneOf } from "../lib/labels";
+import { readItemLinks,type DivergencePayload } from "@keel/shared";
 import { useMemo } from "react";
-import { readItemLinks, type DivergencePayload } from "@keel/shared";
 import { toast } from "sonner";
-import { api } from "../lib/api";
-import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
-import { ItemLoopPanel } from "../loop/ItemLoopPanel";
+import { api } from "../lib/api";
+import { briefingText } from "../lib/autonomy";
+import { OWNER_STATE_LABEL,SOVEREIGN_LABEL,ZONE_META,actorName,describeEvent,relativeTime,zoneOf } from "../lib/labels";
 import { awaitingReview } from "../lib/loop-types";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
-import { briefingText } from "../lib/autonomy";
 import { useLatestRuns } from "../loop/hooks";
+import { ItemLoopPanel } from "../loop/ItemLoopPanel";
 import { peerReviewing } from "../loop/status";
-import { Field, Sheet } from "../ui/Sheet";
+import { society,useSociety } from "../store/society";
+import { Field,Sheet } from "../ui/Sheet";
 
 const STATUS_LABEL = { active: "进行中", resolved: "已解决", superseded: "已被替代", archived: "已归档" } as const;
 
@@ -26,7 +26,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
   const item = items.get(itemId);
   const latestRun = useLatestRuns().get(itemId);
 
-  const history = useMemo(() => events.filter((event) => event.refId === itemId).reverse(), [events, itemId]);
+  const history = useMemo(() => events.filter((event) => event.refId === itemId && event.kind !== "run.output").slice(-3).reverse(), [events, itemId]);
   const children = useMemo(
     () => [...items.values()].filter((other) => readItemLinks(other).derivedFrom?.includes(itemId)),
     [items, itemId],
@@ -59,7 +59,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       footer={
         briefing ? (
           <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 text-[12.5px] text-attention">调度助手：{briefingText(briefing.summary)}</p>
+            <p className="min-w-0 flex-1 text-body text-attention">调度助手：{briefingText(briefing.summary)}</p>
             {briefing.triggerKind === "divergence.opened" ? (
               <button type="button" className="btn btn-primary" onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}>
                 查看决策
@@ -84,20 +84,20 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         ) : undefined
       }
     >
-      {item.summary && <p className="text-[13.5px] leading-relaxed whitespace-pre-wrap text-ink">{item.summary}</p>}
+      {item.summary && <p className="text-body leading-relaxed whitespace-pre-wrap text-ink">{item.summary}</p>}
       <ItemLoopPanel item={item} />
 
       {divergence && Array.isArray(divergence.options) && (
         <ul className="mt-3 space-y-2">
           {divergence.options.map((option) => (
             <li key={option.id} className={`rounded-[8px] border px-3 py-2 ${divergence.resolution?.chosenOptionId === option.id ? "border-decision/50 bg-decision-soft" : "border-line"}`}>
-              <div className="text-[12px] text-ink-3">{actorName(option.proposedBy, agents)} 提出</div>
-              <div className="text-[13.5px] font-medium">{option.label}</div>
-              {option.rationale && <p className="text-[12.5px] text-ink-2">{option.rationale}</p>}
+              <div className="text-label text-ink-3">{actorName(option.proposedBy, agents)} 提出</div>
+              <div className="text-body font-medium">{option.label}</div>
+              {option.rationale && <p className="text-body text-ink-2">{option.rationale}</p>}
             </li>
           ))}
           {divergence.resolution && (
-            <li className="text-[12.5px] text-ink-2">
+            <li className="text-body text-ink-2">
               {actorName(divergence.resolution.decidedBy)}：{SOVEREIGN_LABEL[divergence.resolution.action]}
               {divergence.resolution.note && ` ——“${divergence.resolution.note}”`}
             </li>
@@ -122,7 +122,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         </Field>
         {item.filePath && (
           <Field label="文件">
-            <span className="font-mono text-[12px]">{item.filePath}</span>
+            <span className="font-mono text-label">{item.filePath}</span>
           </Field>
         )}
         {parents.length > 0 && (
@@ -150,16 +150,19 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         )}
       </dl>
 
-      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">此任务的活动记录</h3>
+      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">此任务的活动记录</h3>
+      <button type="button" className="mb-2 text-label text-intent underline underline-offset-2" onClick={() => ui.openActivity({ kind: "item", id: itemId })}>
+        在时间线中查看此任务
+      </button>
       {history.length === 0 ? (
-        <p className="text-[13px] text-ink-3">最近窗口内没有相关事件。</p>
+        <p className="text-body text-ink-3">最近窗口内没有相关事件。</p>
       ) : (
         <ol className="space-y-1.5 border-l border-line pl-3">
           {history.map((event) => (
-            <li key={event.seq} className="text-[13px] leading-snug">
-              <span className="mr-1.5 font-mono text-[11px] text-ink-3 tabular-nums">#{event.seq}</span>
+            <li key={event.seq} className="text-body leading-snug">
+              <span className="mr-1.5 font-mono text-meta text-ink-3 tabular-nums">#{event.seq}</span>
               {describeEvent(event, items, agents)}
-              <span className="ml-1.5 text-[11.5px] text-ink-3">{relativeTime(event.at)}</span>
+              <span className="ml-1.5 text-meta text-ink-3">{relativeTime(event.at)}</span>
             </li>
           ))}
         </ol>

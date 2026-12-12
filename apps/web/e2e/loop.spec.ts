@@ -19,6 +19,9 @@ async function createCard(page: Page, title: string, parent?: string): Promise<L
   await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
+  await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
+  await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
   return drawer;
 }
 

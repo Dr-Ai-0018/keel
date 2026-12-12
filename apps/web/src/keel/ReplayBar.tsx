@@ -1,7 +1,7 @@
-import { describeEvent } from "../lib/labels";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Radio } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
+import { Pause,Play,Radio } from "lucide-react";
+import { useEffect,useMemo,useRef,useState } from "react";
+import { describeEvent } from "../lib/labels";
 import { useSociety } from "../store/society";
 
 const BUCKETS = 64;
@@ -75,7 +75,7 @@ export function ReplayBar({
 
   if (disabled) {
     return (
-      <footer className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 text-[12.5px] text-ink-3">
+      <footer className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 text-body text-ink-3">
         <span className="grid size-[26px] place-items-center rounded-full bg-ink/10 text-ink-3" aria-hidden="true">
           <Play size={11} strokeWidth={2.4} />
         </span>
@@ -104,7 +104,7 @@ export function ReplayBar({
       >
         {playing ? <Pause size={11} strokeWidth={2.4} /> : <Play size={11} strokeWidth={2.4} />}
       </button>
-      <b className="shrink-0 text-[12.5px] font-medium">回放</b>
+      <b className="shrink-0 text-body font-medium">回放</b>
 
       <div className="relative h-6 min-w-0 flex-1">
         <div className="absolute inset-0 flex items-end gap-[2px]" aria-hidden="true">
@@ -116,7 +116,7 @@ export function ReplayBar({
                   className="flex-1 rounded-[1.5px]"
                   style={{
                     height: `${Math.max(3, b * 24)}px`,
-                    background: i / BUCKETS <= position ? "#b9c2da" : "#e3e0d8",
+                    background: i / BUCKETS <= position ? "var(--color-replay-marker)" : "var(--color-line)",
                   }}
                 />
               ))}
@@ -145,7 +145,7 @@ export function ReplayBar({
         />
       </div>
 
-      <p className="w-[340px] shrink-0 truncate text-[12px] text-ink-3" aria-live="polite">
+      <p className="w-[340px] shrink-0 truncate text-label text-ink-3" aria-live="polite">
         {loading
           ? "正在加载活动记录…"
           : value === null
