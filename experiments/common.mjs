@@ -10,14 +10,14 @@ export const isActiveRun = (run) => run.state === "queued" || run.state === "run
 export const readJson = async (file) => JSON.parse(await readFile(file, "utf8"));
 export const writeJson = (file, data) => writeFile(file, JSON.stringify(data, null, 2) + "\n", "utf8");
 
-export function sortTasks(tasks) {
+export function sortTasks(tasks, validateCommand = acceptanceArgs) {
   if (!Array.isArray(tasks) || tasks.length === 0) throw new Error("题目种子必须包含任务");
   const byKey = new Map();
   for (const task of tasks) {
     if (!task.key || byKey.has(task.key) || !Array.isArray(task.dependsOn)) {
       throw new Error("题目种子存在重复或无效的任务");
     }
-    acceptanceArgs(task.acceptanceCommand ?? task.acceptance);
+    validateCommand(task.acceptanceCommand ?? task.acceptance);
     if (task.hiddenCheck) acceptanceArgs(task.hiddenCheck);
     if (task.allowedPaths !== undefined && (!Array.isArray(task.allowedPaths) || !task.allowedPaths.length
         || task.allowedPaths.some((pattern) => typeof pattern !== "string" || !pattern

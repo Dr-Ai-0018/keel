@@ -307,7 +307,7 @@ export function observeAdapterModels(adapter, board, { home = homedir(), read = 
   };
 }
 
-export function modelRows(ids, configs = {}, events = []) {
+export function modelRows(ids, configs = {}, events = [], expectedModels = {}) {
   const owners = new Map();
   const observed = new Map(ids.map((id) => [id, new Set()]));
   for (const { kind, actor, payload } of events) {
@@ -318,7 +318,7 @@ export function modelRows(ids, configs = {}, events = []) {
   }
   return ids.map((id) => {
     const member = modelMember(id);
-    const expected = memberModels[member];
+    const expected = expectedModels[member] ?? memberModels[member];
     const configuredList = Array.isArray(configs[id]?.models)
       ? [...new Set(configs[id].models.map(modelName).filter(Boolean))]
       : [];
@@ -326,7 +326,7 @@ export function modelRows(ids, configs = {}, events = []) {
     const configured = configuredList.length ? configuredList : configuredSingle ? [configuredSingle] : [];
     const models = [...observed.get(id)];
     const actual = models.length ? models : configured;
-    const accepted = [expected, modelIds[member]].filter(Boolean).map((model) => compare(model, member));
+    const accepted = [expected, expectedModels[member] ?? modelIds[member]].filter(Boolean).map((model) => compare(model, member));
     const mismatch = actual.some((model) => !accepted.includes(compare(model, member)));
     return { id, expected, actual, source: models.length ? "运行事件" : configured.length ? configs[id].source : null, mismatch };
   });
@@ -342,9 +342,9 @@ export function modelWarning(rows, prefix = "") {
     `${row.id} 预期 ${row.expected}，实际 ${actualModelLabel(row)}`).join("；")}` : null;
 }
 
-export function printModelConfigs(ids, configs, dryRun) {
+export function printModelConfigs(ids, configs, dryRun, expectedModels) {
   console.log(`开跑前模型清单（成员 → 预期模型 / 配置模型${dryRun ? "，mock 不调用模型" : ""}）`);
-  const rows = modelRows(ids, configs);
+  const rows = modelRows(ids, configs, [], expectedModels);
   for (const row of rows) console.log(`  ${row.id} → ${row.expected} / ${actualModelLabel(row)}`);
   const warning = modelWarning(rows);
   if (warning) console.warn(warning.replace(/\*\*/g, ""));

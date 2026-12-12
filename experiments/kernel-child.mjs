@@ -6,10 +6,12 @@ import { AgyCliAdapter, DshCliAdapter, GrokCliAdapter, PiCliAdapter } from "../p
 import { isActiveRun } from "./common.mjs";
 import { mockLedgerlite } from "./mock-ledgerlite.mjs";
 import { observeAdapterModels } from "./models.mjs";
+import { mockTrial } from "./mock-trial.mjs";
 
 async function main() {
   const mock = process.argv.includes("--mock");
-  const kernel = createKernel({}, mock ? { mockHandler: mockLedgerlite } : {});
+  const mockHandler = process.argv.includes("--trial") ? mockTrial : mockLedgerlite;
+  const kernel = createKernel({}, mock ? { mockHandler } : {});
   if (!mock) {
     for (const Adapter of [ClaudeCliAdapter, AgyCliAdapter, GrokCliAdapter, DshCliAdapter, PiCliAdapter]) {
       kernel.runtime.registerAdapter(observeAdapterModels(new Adapter(), kernel.board));

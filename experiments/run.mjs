@@ -125,6 +125,7 @@ export function launchKernel(cwd, configPath, options) {
   }
   const args = [];
   if (options.dryRun) args.push("--mock");
+  if (options.dryRun && options.trial) args.push("--trial");
   if (options.mockDeclineOffers) args.push("--mock-decline-offers");
   if (options.dryRun && options.mockNoSubmit) args.push(`--mock-no-submit=${options.mockNoSubmit}`);
   if (options.dryRun && options.mockBlockConflicts) args.push("--mock-block-conflicts");
@@ -134,7 +135,7 @@ export function launchKernel(cwd, configPath, options) {
       ...env,
       KEEL_HOST: "127.0.0.1", KEEL_PORT: "0",
       KEEL_WORKSPACE_DIR: cwd, KEEL_AGENTS_CONFIG: configPath,
-      KEEL_DB_PATH: path.join(cwd, ".keel-exp", "keel.sqlite"),
+      KEEL_DB_PATH: path.join(path.dirname(configPath), "keel.sqlite"),
       KEEL_AUTO_WAKE: isFullAuto(options.condition) ? "1" : "0",
       KEEL_RUN_TIMEOUT_MS: String(options.timeoutMs),
     },
@@ -208,7 +209,7 @@ export async function readEvents(api, events) {
   }
 }
 
-function activeRuns(events) {
+export function activeRuns(events) {
   const runs = new Map();
   for (const { kind, actor, payload, refId } of events) {
     if (kind === "run.started" || kind === "run.queued") {
@@ -231,6 +232,30 @@ async function exportRuns(api, events) {
     byId.set(summary.runId, summary);
   }
   return [...byId.values()].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+}
+
+export async function exportRound({ api, child, events, out }) {
+  await child.quiesce();
+  await readEvents(api, events);
+  for (const runId of activeRuns(events).keys()) {
+    try {
+      await api("POST", `${runPath(runId)}/cancel`, { actor: "experiment-cleanup" });
+    } catch (error) {
+      if (error.code !== "RUN_NOT_CANCELLABLE") throw error;
+    }
+  }
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const { agents } = await api("GET", "/api/agents");
+    if (agents.every((agent) => agent.status !== "running" && !agent.queueLength)) break;
+    await pause(pollMs);
+  }
+  await readEvents(api, events);
+  await writeJson(path.join(out, "events.json"), events);
+  const runs = await exportRuns(api, events);
+  await writeJson(path.join(out, "runs.json"), runs);
+  const board = (await api("GET", "/api/board")).items;
+  await writeJson(path.join(out, "board.json"), board);
+  return { runs, board };
 }
 
 async function configure(api, options, profileBrief = "") {
@@ -622,26 +647,8 @@ export async function runExperiment({ pricesFile = process.env.KEEL_EXP_PRICES, 
   } finally {
     try {
       if (api) {
-        await child.quiesce();
-        await readEvents(api, events);
-        for (const runId of activeRuns(events).keys()) {
-          try {
-            await api("POST", `${runPath(runId)}/cancel`, { actor: "experiment-cleanup" });
-          } catch (error) {
-            if (error.code !== "RUN_NOT_CANCELLABLE") throw error;
-          }
-        }
-        for (let attempt = 0; attempt < 20; attempt++) {
-          const { agents } = await api("GET", "/api/agents");
-          if (agents.every((agent) => agent.status !== "running" && !agent.queueLength)) break;
-          await pause(pollMs);
-        }
-        await readEvents(api, events);
+        ({ runs: exportedRuns } = await exportRound({ api, child, events, out }));
         trackUnsubmitted(events, recovery, actions);
-        await writeJson(path.join(out, "events.json"), events);
-        exportedRuns = await exportRuns(api, events);
-        await writeJson(path.join(out, "runs.json"), exportedRuns);
-        await writeJson(path.join(out, "board.json"), (await api("GET", "/api/board")).items);
       }
     } catch (error) {
       failure ??= error;

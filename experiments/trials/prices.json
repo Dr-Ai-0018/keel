@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "unit": "per_1M_tokens",
+  "models": {
+    "gpt-6.3-astra": { "input": 8, "output": 40, "cacheRead": 0.4, "cacheWrite": 10, "perCall": null },
+    "claude-opus-5-5": { "input": 4, "output": 20, "cacheRead": 0.2, "cacheWrite": 5, "perCall": null },
+    "gemini-4-neon": { "input": 3, "output": 15, "cacheRead": 0.15, "cacheWrite": null, "perCall": null },
+    "grok-4.7": { "input": 2, "output": 6, "cacheRead": 0.5, "cacheWrite": null, "perCall": null },
+    "deepseek-v4.1-flash": { "input": 0.3, "output": 1.2, "cacheRead": 0.006, "cacheWrite": null, "perCall": null },
+    "qwen4-35b-a3b": { "input": 0.06, "output": 0.36, "cacheRead": 0.003, "cacheWrite": 0.075, "perCall": null }
+  },
+  "members": {
+    "codex-member": "gpt-6.3-astra", "claude-member": "claude-opus-5-5", "agy-member": "gemini-4-neon",
+    "grok-member": "grok-4.7", "dsh-member": "deepseek-v4.1-flash", "pi-member": "qwen4-35b-a3b"
+  }
+}

@@ -20,14 +20,14 @@ export function warnMissingClaudeConfig(agentIds) {
   }
 }
 
-export function experimentAgents(root, { dryRun, agentIds, secretary }) {
+export function experimentAgents(root, { dryRun, agentIds, secretary, codexModel = codexExperimentModel }) {
   function descriptor(sourceId, id = sourceId, role = "member") {
     if (dryRun) return { id, name: id, role, adapter: "mock", capabilities: [] };
     const source = root.agents.find((entry) => entry.id === sourceId);
     if (!source) throw new Error(`项目配置缺少成员 ${sourceId}`);
     const { cwd: _cwd, model: _model, ...agent } = source;
     if (sourceId === "codex-member") {
-      agent.extraArgs = [...(agent.extraArgs ?? []), "-m", codexExperimentModel];
+      agent.extraArgs = [...(agent.extraArgs ?? []), "-m", codexModel];
     }
     return { ...agent, id, name: id === sourceId ? agent.name : id, role };
   }

@@ -1,5 +1,18 @@
 # Keel EXP 实验台
 
+## 在本地仓库试用自动分配
+
+```powershell
+$env:CLAUDE_CONFIG_DIR = Join-Path $HOME '.claude'
+node experiments/trial.mjs --repo . --cards experiments/trials/self-review.json --budget-usd 8 --timeout-min 180 --dry-run
+```
+
+先确认 Claude 的配置目录和成员清单。去掉 `--dry-run` 会调用真实成员并产生费用。用 `--agents pi-member,dsh-member,codex-member` 选择成员，交叉审核至少需要两人；转手后不能让历任作者审核，建议至少三人。成员及档位来自 Keel 的 `keel.agents.json`，Codex 固定用 `gpt-6.3-astra`。模拟模式只验证分配、提交、交叉审核、合并和依赖顺序，用 `node --version` 代替真实验收，不生成业务文件。
+
+清单是 JSON 数组。每项填写唯一的 `title`、要求 `summary`、`acceptanceCommand`、`allowedPaths`（非空相对路径列表）、`critical`、`dependsOn`（标题或可选的字符串 `id`）和单次执行时限 `timeoutMs`。依赖合入后才开放认领。只使用可信仓库和清单：真实验收会执行命令，成员工作目录不是安全沙箱。不会复制原仓库未提交的文件或安装依赖。
+
+运行目录在 Keel 同级的 `keel-exp-runs/trial-*/`。`repo/` 是去掉远端的本地克隆，`.keel-exp/` 保存独立配置和数据库，`out/` 保存报告、活动记录、任务、运行和价格快照。只在本机保留这些文件。默认用 `trials/prices.json`（2026-12-12 的试用费率，按每百万令牌的标准短上下文单价），或用 `KEEL_EXP_PRICES` 指定同格式的价格表。优先用上报美元，其余按用量估算，未上报用量和在途费用可能导致实际费用超出预算。退出码 0 表示全部完成，2 表示需要人处理、预算耗尽或超时，1 表示工具出错。等待高档成员不算人工介入；无运行、无待转手任务且两分钟没有进展时，报告会列出需要排查的任务。
+
 ## LedgerLite Hard 难题包
 
 `--project ledgerlite-hard` 选择已完成基础主线上的 3 张 H4、3 张 H3 实现卡；原 `ledgerlite` 的题目、代码和验收不变。H3 按预算、标签、币种依次解锁，每张必须协同修改存储、报表、CLI、帮助四个文件。H4 可独立实现。等额分摊任意两人差不超过 1 分；不同权重使用最大余数法（不能同时要求不同权重的原始份额相差不超过 1 分）。完整契约在题面。
