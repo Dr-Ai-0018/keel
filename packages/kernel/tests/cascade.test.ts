@@ -35,6 +35,79 @@ test("reviews prefer lower cost tiers unless the project specifies a reviewer or
   assert.equal(pick(), "expensive");
 });
 
+test("all claim modes prefer another adapter, then lower price and lighter load", (context) => {
+  const { kernel, member } = setup(context);
+  member("author");
+  member("same", 0);
+  for (const [id, costTier] of [["cheap", 1], ["idle", 1], ["costly", 3]] as const) {
+    kernel.runtime.registerAgent({ id, name: id, adapter: "pi-cli", role: "member", costTier, status: "idle", capabilities: [] });
+  }
+  kernel.db.exec("UPDATE agents SET status = 'running' WHERE id = 'cheap'");
+  for (const claimMode of ["race", "bid", "cascade"] as const) {
+    kernel.autonomy.updateConfig({ claimMode });
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author")?.id, "idle");
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author", undefined, new Set(["idle"]))?.id, "cheap");
+  }
+});
+
+test("reviews exclude every previous author even when selected on the card or for key reviews", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => "review" });
+  member("first", 0);
+  member("second", 1);
+  member("author", 2);
+  member("independent", 3);
+  kernel.autonomy.updateConfig({ claimMode: "cascade", keyReviewer: "second" });
+  const escalationChain = [{ from: "first", to: "second" }, { from: "second", to: "author" }];
+  for (const critical of [false, true]) {
+    const item = task({ escalationChain, critical });
+    kernel.board.claimOwner(item.id, "author");
+    const submitted = kernel.board.submitItem(item.id, "author", "draft").item;
+    kernel.autonomy.reviews.continueToReview(submitted, "author", "draft", critical ? undefined : "first");
+    assert.equal(kernel.board.latestItemEvent(item.id, "review.requested")?.payload.reviewerId, "independent");
+    await kernel.runtime.waitIdle();
+  }
+  kernel.db.exec("DELETE FROM agents WHERE id = 'independent'");
+  const item = task({ escalationChain });
+  kernel.board.claimOwner(item.id, "author");
+  const submitted = kernel.board.submitItem(item.id, "author", "draft").item;
+  kernel.autonomy.reviews.continueToReview(submitted, "author", "draft");
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.requested"), null);
+  assert.ok(kernel.board.latestItemEvent(item.id, "highlight.flagged"));
+});
+
+test("a spot check with only former authors available stays open for human review", (context) => {
+  const { kernel, member, task } = setup(context);
+  member("author");
+  member("former");
+  member("reviewer");
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", reviewSpotCheckRate: 1 });
+  const item = task({ escalationChain: [{ from: "former", to: "author" }] });
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "approve", "ok");
+  assert.equal(result.item.ownerState, "reviewing");
+  assert.ok(kernel.board.latestItemEvent(item.id, "highlight.flagged"));
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.requested"), null);
+});
+
+test("a failed reviewer does not cause the author to lose the task", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
+    if (agent.id === "reviewer") throw new Error("review unavailable");
+    return '```keel-result\n{"submit":"draft"}\n```';
+  } });
+  member("author", 0);
+  member("reviewer", 3);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultReview: "peer", conflictEscalation: [] });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  const stalled = kernel.board.getItem(item.id)!;
+  assert.equal(stalled.owner, "author");
+  assert.equal(stalled.ownerState, "reviewing");
+  assert.equal(stalled.payload.reviewStalled, true);
+  assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
+});
+
 test("cascade assigns directly by tier, open tasks and configuration order", async (context) => {
   const { kernel, member, task } = setup(context, { mockHandler: async () => '```keel-result\n{"submit":"done"}\n```' });
   member("expensive", 3);

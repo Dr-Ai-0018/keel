@@ -36,7 +36,6 @@ export class ReviewService {
     }
     const author = this.context.runtime.getAgent(authorId);
 
-    // A member already holding a queued run counts as overloaded and only serves as a fallback.
     const costRank = (agent: AgentDescriptor): number => {
       const ranked = this.context.config.reviewerCostRank;
       if (ranked.length > 0) {
@@ -47,9 +46,8 @@ export class ReviewService {
     };
     const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
     return members.sort((left, right) =>
-      Number(busy(left) > 1) - Number(busy(right) > 1) ||
-      costRank(left) - costRank(right) ||
       Number(left.adapter === author?.adapter) - Number(right.adapter === author?.adapter) ||
+      costRank(left) - costRank(right) ||
       busy(left) - busy(right),
     )[0]!;
   }
@@ -229,7 +227,15 @@ export class ReviewService {
     options: { exclude?: ReadonlySet<string>; passedCheck?: string; spotCheck?: boolean } = {},
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
-    const { exclude, passedCheck, spotCheck } = options;
+    const { passedCheck, spotCheck } = options;
+    const exclude = new Set(options.exclude);
+    const chain = item.payload.escalationChain;
+    if (Array.isArray(chain)) {
+      for (const transfer of chain) {
+        if (typeof transfer?.from === "string") exclude.add(transfer.from);
+        if (typeof transfer?.to === "string") exclude.add(transfer.to);
+      }
+    }
     const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude, spotCheck || this.needsKeyReview(item, authorId));
     if (!reviewer) {
       this.context.board.flagHighlight(
@@ -362,7 +368,6 @@ export class ReviewService {
   }
 
   stallReview(item: BoardItem, reason: string): void {
-    if (this.context.config.enabled && escalateTask(this.context, item, reason).status !== "unavailable") return;
     if (this.context.config.conflictEscalation.includes("human")) {
       this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
       return;
@@ -431,8 +436,8 @@ export class ReviewService {
           { itemId, firstReviewerId: reviewerId, runId: second.peerReviewRunId },
           itemId,
         );
-        return { item: this.context.board.getItem(itemId)! };
       }
+      return { item: this.context.board.getItem(itemId)! };
     }
 
     if (verdict === "approve") {
