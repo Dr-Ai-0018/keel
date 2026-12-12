@@ -77,6 +77,12 @@ async function seed(api, tasks, metadata, mockTransfer) {
   }
 }
 
+export function readyCards(tasks, itemIds, byId, active) {
+  const busy = new Set(Array.from(active.values(), (run) => run.itemId));
+  const resolved = (key) => byId.get(itemIds[key]).status === "resolved";
+  return tasks.filter((task) => !resolved(task.key) && task.dependsOn.every((key) => resolved(key) && !busy.has(itemIds[key])));
+}
+
 async function supervise(api, metadata, tasks, events, prices) {
   const { itemIds, budgetUsd, timeoutMs } = metadata;
   const deadline = Date.parse(metadata.startedAt) + timeoutMs;
@@ -103,9 +109,9 @@ async function supervise(api, metadata, tasks, events, prices) {
     if ((budgetUsd && cost >= budgetUsd) || (await api("GET", "/api/budget")).exhausted) return "budget_exhausted";
     const { items } = await api("GET", "/api/board");
     const byId = new Map(items.map((item) => [item.id, item]));
-    const resolved = (key) => byId.get(itemIds[key]).status === "resolved";
-    const ready = tasks.filter((task) => !resolved(task.key) && task.dependsOn.every(resolved));
-    const idle = activeRuns(events).size === 0;
+    const active = activeRuns(events);
+    const ready = readyCards(tasks, itemIds, byId, active);
+    const idle = active.size === 0;
     if (idle && !ready.length) return "completed";
     const pending = ready.filter((task) => !humanRequests(byId.get(itemIds[task.key]), items, events).length);
     if (idle && !pending.length) return "blocked";

@@ -9,7 +9,7 @@ node experiments/trial.mjs --repo . --cards experiments/trials/self-review.json 
 
 先确认 Claude 的配置目录和成员清单。去掉 `--dry-run` 会调用真实成员并产生费用。用 `--agents pi-member,dsh-member,codex-member` 选择成员，交叉审核至少需要两人；转手后不能让历任作者审核，建议至少三人。成员及档位来自 Keel 的 `keel.agents.json`，Codex 固定用 `gpt-6.3-astra`。模拟模式只验证分配、提交、交叉审核、合并和依赖顺序，用 `node --version` 代替真实验收，不生成业务文件。
 
-清单是 JSON 数组。每项填写唯一的 `title`、要求 `summary`、`acceptanceCommand`、`allowedPaths`（非空相对路径列表）、`critical`、`dependsOn`（标题或可选的字符串 `id`）和单次执行时限 `timeoutMs`。依赖合入后才开放认领。只使用可信仓库和清单：真实验收会执行命令，成员工作目录不是安全沙箱。不会复制原仓库未提交的文件或安装依赖。
+清单是 JSON 数组。每项填写唯一的 `title`、要求 `summary`、`acceptanceCommand`、`allowedPaths`（非空相对路径列表）、`critical`、`dependsOn`（标题或可选的字符串 `id`）和单次执行时限 `timeoutMs`。依赖合入且相关运行结束后，工具核对已知费用再开放认领。只使用可信仓库和清单：真实验收会执行命令，成员工作目录不是安全沙箱。不会复制原仓库未提交的文件或安装依赖。
 
 可用 `KEEL_TRIAL_CODEX_PROFILE` 选择已有的 Codex 配置。需要单独给成员传环境变量时，只在启动进程中设置 `KEEL_TRIAL_ENV_成员简称__变量名`，例如 `KEEL_TRIAL_ENV_PI__EXAMPLE_KEY`。内核启动后移除带前缀的变量，只给对应成员传入 `EXAMPLE_KEY`，不写入成员配置。不要同时在父进程设置无前缀的同名变量，普通环境变量仍会被继承。
 

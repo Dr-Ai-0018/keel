@@ -5,7 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { localProcessEnv, readJson, writeJson } from "../common.mjs";
-import { runTrial, trialCards, trialOptions } from "../trial.mjs";
+import { readyCards, runTrial, trialCards, trialOptions } from "../trial.mjs";
+import { activeRuns } from "../run.mjs";
 import { humanRequests, trialReport } from "../trial-report.mjs";
 
 const first = { id: "first", title: "第一份", summary: "检查依赖", timeoutMs: 30000, allowedPaths: ["notes.md"],
@@ -20,6 +21,18 @@ test("按标题或编号解析依赖，拒绝名称歧义、循环和越界路�
   assert.throws(() => trialCards([{ ...first, allowedPaths: ["../bad"] }]));
 });
 
+test("任务已合入而作者和审核还未返回用量时不开放下一张卡", () => {
+  const tasks = trialCards([first, last]);
+  const ids = { first: "a", last: "b" };
+  const items = new Map([["a", { status: "resolved" }], ["b", { status: "active" }]]);
+  const events = ["author", "reviewer"].map((runId) => ({ refId: "a", kind: "run.started", payload: { runId } }));
+  for (const runId of ["reviewer", "author"]) {
+    assert.deepEqual(readyCards(tasks, ids, items, activeRuns(events)), []);
+    events.push({ refId: "a", kind: "run.finished", payload: { runId } });
+  }
+  assert.deepEqual(readyCards(tasks, ids, items, activeRuns(events)), [tasks[1]]);
+});
+
 test("模拟试用从低档开始，两次退回后转手，合入后再开放汇总", { timeout: 60000 }, async (context) => {
   const temp = await mkdtemp(path.join(tmpdir(), "keel-trial-"));
   context.after(() => rm(temp, { recursive: true, force: true }));
@@ -29,7 +42,7 @@ test("模拟试用从低档开始，两次退回后转手，合入后再开放�
   const git = (...args) => execFileSync("git", args, { windowsHide: true, env: localProcessEnv() });
   git("init", "--quiet", "--template=", repo);
   git("-C", repo, "-c", "commit.gpgSign=false", "commit", "--allow-empty", "-m", "初始化");
-  const options = trialOptions(["--repo", repo, "--cards", file, "--agents", "codex-member,dsh-member,pi-member",
+  const options = trialOptions(["--repo", repo, "--cards", file, "--agents", "codex-member,dsh-member,pi-member,claude-member",
     "--budget-usd", "0", "--timeout-min", "0.6", "--dry-run"]);
   const { dir, metadata } = await runTrial({ ...options, mockTransfer: "first" }, temp);
   const report = await readFile(path.join(dir, "out", "report.md"), "utf8");
