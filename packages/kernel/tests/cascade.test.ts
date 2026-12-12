@@ -1,0 +1,378 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import type { AgentDescriptor } from "@keel/shared";
+import { createKernel } from "../src/kernel.ts";
+
+function setup(context: TestContext, options: Parameters<typeof createKernel>[1] = {}) {
+  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false, ...options });
+  context.after(async () => {
+    kernel.autonomy.dispose();
+    await kernel.runtime.waitIdle();
+    kernel.close();
+  });
+  kernel.db.exec("DELETE FROM agents WHERE role = 'member'");
+  const member = (id: string, costTier?: AgentDescriptor["costTier"]) => kernel.runtime.registerAgent({
+    id, name: id, costTier, role: "member", adapter: "mock", status: "idle", capabilities: [],
+  });
+  const task = (payload: Record<string, unknown> = {}) => kernel.board.createItem({
+    zone: "tasks", kind: "task", title: "Test task", summary: "Make a change", author: "human-owner", payload,
+  });
+  return { kernel, member, task };
+}
+
+test("reviews prefer lower cost tiers unless the project specifies a reviewer order", (context) => {
+  const { kernel, member } = setup(context);
+  member("author");
+  member("expensive", 3);
+  member("local", 0);
+  assert.equal(kernel.runtime.getAgent("author")?.costTier, 2);
+  const pick = () => kernel.autonomy.reviews.pickPeerReviewer("author")?.id;
+  assert.equal(pick(), "local");
+  kernel.autonomy.updateConfig({ reviewerCostRank: ["expensive"] });
+  assert.equal(pick(), "expensive");
+});
+
+test("all claim modes prefer another adapter, then lower price and lighter load", (context) => {
+  const { kernel, member } = setup(context);
+  member("author");
+  member("same", 0);
+  for (const [id, costTier] of [["cheap", 1], ["idle", 1], ["costly", 3]] as const) {
+    kernel.runtime.registerAgent({ id, name: id, adapter: "pi-cli", role: "member", costTier, status: "idle", capabilities: [] });
+  }
+  kernel.db.exec("UPDATE agents SET status = 'running' WHERE id = 'cheap'");
+  for (const claimMode of ["race", "bid", "cascade"] as const) {
+    kernel.autonomy.updateConfig({ claimMode });
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author")?.id, "idle");
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author", undefined, new Set(["idle"]))?.id, "cheap");
+  }
+});
+
+test("reviews exclude every previous author even when selected on the card or for key reviews", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => "review" });
+  member("first", 0);
+  member("second", 1);
+  member("author", 2);
+  member("independent", 3);
+  kernel.autonomy.updateConfig({ claimMode: "cascade", keyReviewer: "second" });
+  const escalationChain = [{ from: "first", to: "second" }, { from: "second", to: "author" }];
+  for (const critical of [false, true]) {
+    const item = task({ escalationChain, critical });
+    kernel.board.claimOwner(item.id, "author");
+    const submitted = kernel.board.submitItem(item.id, "author", "draft").item;
+    kernel.autonomy.reviews.continueToReview(submitted, "author", "draft", critical ? undefined : "first");
+    assert.equal(kernel.board.latestItemEvent(item.id, "review.requested")?.payload.reviewerId, "independent");
+    await kernel.runtime.waitIdle();
+  }
+  kernel.db.exec("DELETE FROM agents WHERE id = 'independent'");
+  const item = task({ escalationChain });
+  kernel.board.claimOwner(item.id, "author");
+  const submitted = kernel.board.submitItem(item.id, "author", "draft").item;
+  kernel.autonomy.reviews.continueToReview(submitted, "author", "draft");
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.requested"), null);
+  assert.ok(kernel.board.latestItemEvent(item.id, "highlight.flagged"));
+});
+
+test("a spot check with only former authors available stays open for human review", (context) => {
+  const { kernel, member, task } = setup(context);
+  member("author");
+  member("former");
+  member("reviewer");
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", reviewSpotCheckRate: 1 });
+  const item = task({ escalationChain: [{ from: "former", to: "author" }] });
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "approve", "ok");
+  assert.equal(result.item.ownerState, "reviewing");
+  assert.ok(kernel.board.latestItemEvent(item.id, "highlight.flagged"));
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.requested"), null);
+});
+
+test("a failed reviewer does not cause the author to lose the task", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
+    if (agent.id === "reviewer") throw new Error("review unavailable");
+    return '```keel-result\n{"submit":"draft"}\n```';
+  } });
+  member("author", 0);
+  member("reviewer", 3);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultReview: "peer", conflictEscalation: [] });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  const stalled = kernel.board.getItem(item.id)!;
+  assert.equal(stalled.owner, "author");
+  assert.equal(stalled.ownerState, "reviewing");
+  assert.equal(stalled.payload.reviewStalled, true);
+  assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
+});
+
+for (const claimMode of ["race", "bid", "cascade"] as const) {
+  test(`${claimMode} uses the task timeout on claim and after a rejection`, async (context) => {
+    const timeouts: number[] = [];
+    const { kernel, member, task } = setup(context, { mockHandler: (_agent, _packet, options) => {
+      timeouts.push(options.timeoutMs);
+      return '```keel-result\n{"submit":"draft"}\n```';
+    } });
+    member("author");
+    kernel.autonomy.updateConfig({ claimMode });
+    const item = task({ timeoutMs: 12345 });
+    kernel.autonomy.claimItemForAgent(item.id, "author");
+    await kernel.runtime.waitIdle();
+    kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+    await kernel.runtime.waitIdle();
+    assert.deepEqual(timeouts, [12345, 12345]);
+  });
+}
+
+test("cascade assigns directly by tier, open tasks and configuration order", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: async () => '```keel-result\n{"submit":"done"}\n```' });
+  member("expensive", 3);
+  member("full", 0);
+  member("loaded", 1);
+  member("z-first", 1);
+  member("a-second", 1);
+  for (const owner of ["full", "full", "loaded"]) kernel.board.claimOwner(task().id, owner);
+  kernel.runtime.registerAgent({ id: "unavailable", name: "offline", costTier: 0, adapter: "http-worker", role: "member", status: "idle", capabilities: [] });
+  kernel.autonomy.updateConfig({ enabled: true, defaultSelfClaim: true, claimMode: "cascade", maxOpenCardsPerMember: 2 });
+  const item = task();
+  assert.equal(kernel.autonomy.triggerSwarmOffers(), 1);
+  assert.equal(kernel.board.getItem(item.id)?.owner, "z-first");
+  await kernel.runtime.waitIdle();
+  assert.deepEqual(kernel.runtime.listRuns().map((run) => run.purpose), ["task"]);
+  assert.ok(!kernel.board.listEvents(0, 100).some((event) => event.kind === "swarm.offered"));
+});
+
+test("two rejections transfer the working copy and all feedback, then the last tier can ask for help", async (context) => {
+  const attempts: Array<{ id: string; prompt: string; cwd: string }> = [];
+  const { kernel, member, task } = setup(context, {
+    mockHandler: (agent, packet, options) => {
+      attempts.push({ id: agent.id, prompt: packet.prompt, cwd: options.cwd });
+      fs.writeFileSync(path.join(options.cwd, "work.txt"), agent.id);
+      return '```keel-result\n{"submit":"draft ' + attempts.length + '"}\n```';
+    },
+  });
+  const cwd = kernel.runtime.getWorkspaceDir();
+  const git = (...args: string[]) => execFileSync("git", args, { cwd, windowsHide: true });
+  git("init", "-q", "-b", "main");
+  git("-c", "user.name=Tester", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "initial");
+  member("local", 0);
+  member("expert", 3);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultSelfClaim: true });
+  const item = task();
+  kernel.autonomy.triggerSwarmOffers();
+  const reject = async (reason: string) => {
+    await kernel.runtime.waitIdle();
+    return kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", reason);
+  };
+  await reject("missing input check");
+  const result = await reject("missing output check");
+  await kernel.runtime.waitIdle();
+  assert.equal(result.item.owner, "expert");
+  assert.equal(result.item.payload.rejectionCount, 0);
+  assert.deepEqual(attempts.map((attempt) => attempt.id), ["local", "local", "expert"]);
+  assert.notEqual(attempts[0]!.cwd, cwd);
+  assert.equal(attempts[2]!.cwd, attempts[0]!.cwd);
+  for (const text of ["draft 2", "missing input check", "missing output check"]) assert.ok(attempts[2]!.prompt.includes(text));
+  const transfers = kernel.board.listEvents(0, 500).filter((event) => event.kind === "task.escalated");
+  assert.equal(transfers.length, 1);
+  const transfer = transfers[0]!.payload;
+  assert.deepEqual(result.item.payload.escalationChain, [transfer]);
+  assert.equal(transfer.from, "local");
+  assert.equal(transfer.to, "expert");
+  assert.match(String(transfer.reason), /missing output check/);
+  assert.ok(Number.isFinite(Date.parse(String(transfer.at))));
+  assert.equal((await reject("still incomplete")).divergence, undefined);
+  assert.equal((await reject("still broken")).divergence?.payload.reason, "peer_review_escalated");
+  assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 1);
+});
+
+test("failed task runs retry per author and stop for a human only at the highest tier", async (context) => {
+  const seen: string[] = [];
+  const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
+    seen.push(agent.id);
+    throw new Error("Timed out");
+  } });
+  member("local", 0);
+  member("middle", 1);
+  member("expert", 3);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultSelfClaim: true });
+  const item = task();
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  assert.deepEqual(seen, ["local", "local", "middle", "middle", "expert", "expert"]);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+  assert.deepEqual(kernel.board.listEvents(0, 500).filter((event) => event.kind === "task.blocked").map((event) => event.refId), [item.id]);
+});
+
+test("an explicit review escalation or exhausted budget bypasses reassignment", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => '```keel-result\n{"submit":"draft"}\n```' });
+  member("local", 0);
+  member("expert", 3);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultSelfClaim: true });
+  for (const verdict of ["escalate", "changes"] as const) {
+    const item = task();
+    kernel.autonomy.triggerSwarmOffers();
+    await kernel.runtime.waitIdle();
+    if (verdict === "changes") kernel.budget.updateLimits({ maxRuns: 2 });
+    const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", verdict, "needs clarification");
+    assert.ok(result.divergence);
+    assert.equal(result.item.owner, "local");
+  }
+});
+
+for (const action of ["submit", "cancel"] as const) {
+  test(`${action} clears the pending transfer when the author leaves waiting`, async (context) => {
+    const { kernel, member, task } = setup(context);
+    member("author", 0);
+    const item = task();
+    kernel.board.claimOwner(item.id, "author", "waiting");
+    kernel.board.amendItem({ itemId: item.id, actor: "author", payloadPatch: { pendingEscalation: { from: "author", reason: "failed" } } });
+    if (action === "submit") {
+      kernel.board.submitItem(item.id, "author", "draft");
+    } else {
+      const run = kernel.runtime.enqueueRun("author", "continue", { sliceId: item.id });
+      kernel.runtime.cancelRun(run.runId);
+      await run.done;
+    }
+    const restored = kernel.board.getItem(item.id)!;
+    assert.equal(restored.ownerState, action === "submit" ? "reviewing" : "editing");
+    assert.equal(restored.payload.pendingEscalation, null);
+  });
+}
+
+test("a superseded or manually blocked task no longer waits for a transfer", (context) => {
+  const { kernel, task } = setup(context);
+  const waiting = () => {
+    const item = kernel.board.claimOwner(task().id, "author");
+    return kernel.board.waitForTransfer(item, { from: "author", targetTier: 2, since: Date.now(), reason: "failed", hasSubmission: false });
+  };
+  const replaced = waiting();
+  const blocked = waiting();
+  kernel.board.supersedeItem(replaced.id, task().id, "human-owner", "replaced");
+  kernel.board.flagBlocked(blocked.id, "author", "missing input");
+  for (const item of [replaced, blocked]) assert.ok(!kernel.board.getItem(item.id)!.payload.pendingEscalation);
+});
+
+test("a stale transfer marker cannot strand a rejected submission in review", (context) => {
+  const { kernel, member, task } = setup(context);
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1 });
+  const item = task();
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  kernel.board.amendItem({ itemId: item.id, actor: "author", payloadPatch: { pendingEscalation: { from: "author", reason: "old" } } });
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  assert.equal(result.item.ownerState, "waiting");
+  assert.match(JSON.stringify(result.item.payload.pendingEscalation), /missing tests/);
+});
+
+test("waiting shows the target tier once and expires without new activity", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const { kernel, member, task } = setup(context);
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  assert.equal(kernel.autonomy.getConfig().escalationWaitMs, 1_800_000);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1, escalationWaitMs: 1000 });
+  const item = task();
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  const event = kernel.board.latestItemEvent(item.id, "task.escalation_waiting")!;
+  assert.equal(event.payload.targetTier, 2);
+  assert.deepEqual(result.item.payload.pendingEscalation, event.payload);
+  context.mock.timers.tick(500);
+  kernel.autonomy.triggerSwarmOffers();
+  assert.equal(kernel.board.latestItemEvent(item.id, "task.escalation_waiting")?.seq, event.seq);
+  context.mock.timers.tick(499);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+  context.mock.timers.tick(1);
+  assert.equal(kernel.board.getItem(item.id)?.payload.pendingEscalation, null);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+  kernel.autonomy.triggerSwarmOffers();
+  const decisions = kernel.board.listItems({ zone: "divergences" });
+  assert.equal(decisions.length, 1);
+  assert.match(decisions[0]!.summary, /超时/);
+  assert.equal(decisions[0]!.payload.refItemId, item.id);
+});
+
+test("a timed out failed run can be retried but not accepted as a submission", async (context) => {
+  let attempts = 0;
+  const { kernel, member, task } = setup(context, { mockHandler: () => {
+    if (++attempts === 1) throw new Error("failed");
+    return '```keel-result\n{"submit":"draft"}\n```';
+  } });
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1, escalationWaitMs: 0 });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  kernel.autonomy.triggerSwarmOffers();
+  const decision = kernel.board.listItems({ zone: "divergences" })[0]!;
+  assert.equal(kernel.secretary.listBriefings("open").length, 1);
+  assert.equal(decision.payload.reason, "task_transfer_failed");
+  assert.doesNotMatch(JSON.stringify(decision.payload.options), /opt-accept/);
+  kernel.secretary.applySovereignDecision({ divergenceId: decision.id, action: "adopt", chosenOptionId: "retry", note: "" });
+  await kernel.runtime.waitIdle();
+  assert.equal(attempts, 2);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+});
+
+test("a busy higher tier takes over when free without another claim invitation", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => '```keel-result\n{"submit":"draft"}\n```' });
+  member("local", 0);
+  member("expert", 2);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultSelfClaim: true, maxRejectionsBeforeEscalate: 1 });
+  const item = task();
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  kernel.runtime.enqueueRun("expert", "other work");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  assert.equal(result.item.ownerState, "waiting");
+  assert.equal(result.divergence, undefined);
+  await kernel.runtime.waitIdle();
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.board.getItem(item.id)?.owner, "expert");
+  assert.equal(kernel.board.getItem(item.id)?.payload.pendingEscalation, null);
+});
+
+test("key reviews respect card overrides, exclude authors and use the highest tier as fallback", async (context) => {
+  const reviewers: string[] = [];
+  const { kernel, member, task } = setup(context, {
+    mockHandler: (agent, packet) => {
+      if (agent.id === "author") return '```keel-result\n{"submit":"draft"}\n```';
+      reviewers.push(agent.id);
+      kernel.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
+      return "approved";
+    },
+  });
+  member("author", 3);
+  member("cheap", 0);
+  member("key", 1);
+  member("highest", 2);
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", keyReviewer: "key" });
+  const submit = async (payload: Record<string, unknown>) => {
+    const item = task(payload);
+    kernel.runtime.assignItem(item.id, "author");
+    await kernel.runtime.waitIdle();
+    assert.equal(kernel.board.getItem(item.id)?.status, "resolved");
+  };
+  await submit({ critical: true });
+  await submit({ critical: true, autonomy: { reviewer: "cheap" } });
+  await submit({ escalationChain: [{ from: "cheap", to: "author", at: new Date().toISOString(), reason: "changes" }] });
+  kernel.autonomy.updateConfig({ keyReviewer: null });
+  await submit({ critical: true });
+  kernel.autonomy.updateConfig({ keyReviewer: "author" });
+  await submit({ critical: true });
+  assert.deepEqual(reviewers, ["key", "cheap", "key", "highest", "highest"]);
+  kernel.autonomy.updateConfig({ keyReviewer: "key", reviewSpotCheckRate: 1 });
+  await submit({});
+  assert.deepEqual(reviewers.slice(5), ["cheap", "key"]);
+});

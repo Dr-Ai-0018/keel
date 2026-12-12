@@ -44,6 +44,7 @@ export interface AgentAdapter {
 
 export interface RunTokenContext {
   runId: string;
+  sharedCwd?: string;
   agentId: string;
   itemId: string | null;
   purpose: RunPurpose;
@@ -164,6 +165,7 @@ export class RuntimeService {
   private readonly db: DatabaseSync;
   private readonly board: BlackboardService;
   private readonly adapters = new Map<AgentDescriptor["adapter"], AgentAdapter>();
+  private readonly registrationOrder = new Map<string, number>();
   private readonly defaultTimeoutMs: number;
   private readonly workspaceDir: string;
   private keelUrl: string;
@@ -357,11 +359,13 @@ export class RuntimeService {
   }
 
   registerAgent(agent: AgentDescriptor): AgentDescriptor {
+    const costTier = agent.costTier ?? 2;
+    if (![0, 1, 2, 3].includes(costTier)) throw new KernelError("costTier must be 0, 1, 2 or 3.", 400);
     this.db
       .prepare(
         `INSERT OR REPLACE INTO agents
-         (id, name, adapter, role, capabilities, status, command, extra_args, default_timeout_ms, env_json, cwd)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (id, name, adapter, role, capabilities, status, command, extra_args, default_timeout_ms, env_json, cwd, cost_tier)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         agent.id,
@@ -375,8 +379,17 @@ export class RuntimeService {
         agent.defaultTimeoutMs ?? null,
         agent.env ? JSON.stringify(agent.env) : null,
         agent.cwd ?? null,
+        costTier,
       );
-    return agent;
+    if (!this.registrationOrder.has(agent.id)) this.registrationOrder.set(agent.id, this.registrationOrder.size);
+    return { ...agent, costTier };
+  }
+
+  taskMembers(): AgentDescriptor[] {
+    return this.listAgents()
+      .filter((agent) => agent.role === "member" && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .map((agent) => this.runningAgents.has(agent.id) ? { ...agent, status: "running" as const } : agent)
+      .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
 
   listAgents(): AgentDescriptor[] {
@@ -387,6 +400,7 @@ export class RuntimeService {
       return {
         id,
         name: String(row.name),
+        costTier: Number(row.cost_tier) as AgentDescriptor["costTier"],
         adapter: String(row.adapter) as AgentDescriptor["adapter"],
         role: String(row.role) as AgentDescriptor["role"],
         capabilities: JSON.parse(String(row.capabilities)) as string[],
@@ -771,10 +785,6 @@ export class RuntimeService {
       });
     }
 
-    const effectiveTimeoutMs =
-      options.timeoutMs ??
-      (typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : undefined);
-
     const effectivePrompt =
       options.prompt?.trim() ||
       `Work on assigned task [${item.id}] "${item.title}". ${item.summary} When finished, submit your summary via \`keel submit\` or a \`\`\`keel-result\`\`\` block.`;
@@ -790,7 +800,7 @@ export class RuntimeService {
       const { runId, queued } = this.enqueueRun(agentId, effectivePrompt, {
         sliceId: item.id,
         purpose: "task",
-        timeoutMs: effectiveTimeoutMs,
+        timeoutMs: options.timeoutMs,
         skipReview: effectiveSkipReview,
         requireSubmission: true,
       });
@@ -823,6 +833,10 @@ export class RuntimeService {
     const purpose: RunPurpose = options.purpose ?? "task";
     if (purpose !== "recommend") {
       this.budget?.assertWithinBudget();
+    }
+    if (purpose === "task" && options.sliceId && options.timeoutMs === undefined) {
+      const timeoutMs = this.board.getItem(options.sliceId)?.payload.timeoutMs;
+      if (typeof timeoutMs === "number") options = { ...options, timeoutMs };
     }
 
     const runId = `run_${crypto.randomBytes(5).toString("hex")}`;

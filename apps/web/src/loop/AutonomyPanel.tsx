@@ -252,7 +252,11 @@ function ScoreBar({ score }: { score: number }) {
  * `payload.autonomy`: who may take the card, who reviews it, and whether it gets its own worktree.
  * "跟随项目默认" leaves the key out, so the kernel's project default applies.
  */
-export function AutonomyFields({ value, onChange, disabled, members, config, idPrefix }: { value: ItemAutonomy; onChange: (next: ItemAutonomy) => void; disabled: boolean; members: AgentDescriptor[]; config: AutonomyConfig | null; idPrefix: string }) {
+export function AutonomyFields({ value, onChange, critical, onCriticalChange, disabled, members, config, idPrefix }: {
+  value: ItemAutonomy; onChange: (next: ItemAutonomy) => void;
+  critical: boolean; onCriticalChange: (next: boolean) => void;
+  disabled: boolean; members: AgentDescriptor[]; config: AutonomyConfig | null; idPrefix: string;
+}) {
   const resolved = resolveAutonomy({ payload: { autonomy: value } }, config);
   const set = (patch: Partial<ItemAutonomy>) => {
     const next: ItemAutonomy = { ...value, ...patch };
@@ -266,6 +270,10 @@ export function AutonomyFields({ value, onChange, disabled, members, config, idP
       <label className="flex items-center gap-1.5 text-body text-ink-2">
         <input type="checkbox" checked={resolved.selfClaim} disabled={disabled} onChange={(e) => set({ selfClaim: e.target.checked })} />
         {t("autonomyPanel.allowMembersToClaimTasks")}{value.selfClaim === undefined && <span className="text-meta text-ink-3">{t("autonomyPanel.projectDefault")}</span>}
+      </label>
+      <label className="flex items-center gap-1.5 text-body text-ink-2">
+        <input type="checkbox" checked={critical} disabled={disabled} onChange={(event) => onCriticalChange(event.target.checked)} />
+        {t("autonomyPanel.critical")}
       </label>
       <div className="grid grid-cols-2 gap-2">
         <div>
@@ -314,7 +322,34 @@ export function AutonomyFields({ value, onChange, disabled, members, config, idP
   );
 }
 
-/** The drawer's editor: every change is saved to the card right away. */
+export function AllowedPathsField({ initial = "", disabled, onChange, onSave }: {
+  initial?: string;
+  disabled: boolean;
+  onChange?: (paths: string[]) => void;
+  onSave?: (paths: string[]) => void;
+}) {
+  const fieldId = useId();
+  const [draft, setDraft] = useState(initial);
+  const parse = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
+  return (
+    <div className="mt-2 space-y-1">
+      <label htmlFor={fieldId} className="text-body text-ink-2">{t("autonomyPanel.allowedPaths")}</label>
+      <textarea id={fieldId} className="field py-1.5 font-mono" rows={2} disabled={disabled}
+        spellCheck={false} aria-describedby={`${fieldId}-hint`} value={draft}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          onChange?.(parse(event.target.value));
+        }} />
+      <p id={`${fieldId}-hint`} className="text-meta text-ink-3">{t("autonomyPanel.pathsHint")}</p>
+      {onSave && draft !== initial && (
+        <button type="button" className="btn h-7 min-h-0" disabled={disabled} onClick={() => onSave(parse(draft))}>
+          {t("autonomyPanel.savePaths")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
   const agents = useSociety((s) => s.agents);
   const config = useSociety((s) => s.autonomy);
@@ -327,10 +362,11 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
   const unsupported = support === "no";
   const locked = item.status !== "active";
 
-  const save = async (next: ItemAutonomy) => {
+  const paths = Array.isArray(item.payload.allowedPaths) ? item.payload.allowedPaths.join("\n") : "";
+  const save = async (payload: { autonomy: ItemAutonomy } | { critical: boolean } | { allowedPaths: string[] }) => {
     setSaving(true);
     try {
-      await api.patchItem(item.id, { payload: { autonomy: next } });
+      await api.patchItem(item.id, { payload });
       society.refreshNow();
     } catch (err) {
       toast.error(errorText(err, t("autonomyPanel.couldNotSaveAutomationSettings")));
@@ -346,7 +382,11 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
       <p className="text-label text-ink-3" role="status">{saving ? t("autonomySheet.saving") : summary}</p>
       {unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
       {locked && !unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.thisTaskHasEndedAutomationSettingsAreRead")}</p>}
-      <AutonomyFields value={own} onChange={(next) => void save(next)} disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
+      <AutonomyFields value={own} onChange={(autonomy) => void save({ autonomy })}
+        critical={item.payload.critical === true} onCriticalChange={(critical) => void save({ critical })}
+        disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
+      <AllowedPathsField key={`${item.id}:${paths}`} initial={paths} disabled={unsupported || locked || saving}
+        onSave={(allowedPaths) => void save({ allowedPaths })} />
       {config && !config.enabled && !unsupported && <p className="text-meta leading-relaxed text-ink-3">{t("autonomyPanel.projectAutomationIsDisabledEnableSelfAssignmentIn")}</p>}
     </div>
   );

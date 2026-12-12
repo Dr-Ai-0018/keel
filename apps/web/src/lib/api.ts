@@ -152,6 +152,8 @@ export const api = {
         author: "human-owner",
         payload: {
           ...(input.keel && Object.keys(input.keel).length > 0 ? { keel: input.keel } : {}),
+          ...(input.critical ? { critical: true } : {}),
+          ...(input.allowedPaths?.length ? { allowedPaths: input.allowedPaths } : {}),
           ...(input.autonomy && Object.keys(input.autonomy).length > 0 ? { autonomy: input.autonomy } : {}),
         },
       },

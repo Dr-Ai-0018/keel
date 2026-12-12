@@ -47,6 +47,8 @@ export type LedgerEventKind =
   | "review.run_failed"
   | "review.stalled"
   | "swarm.offered"
+  | "task.escalated"
+  | "task.escalation_waiting"
   | "swarm.bid"
   | "secretary.allocated"
   | "claim.contested"
@@ -75,6 +77,21 @@ export type ConflictEscalationOption = "human" | "peer_arbiter" | "all_vote";
 
 export type ConflictResolutionPath = "member_self" | ConflictEscalationOption | "none";
 
+export interface PendingEscalation {
+  from: string;
+  reason: string;
+  targetTier: number;
+  since: number;
+  hasSubmission: boolean;
+}
+
+export interface TaskEscalation {
+  from: string;
+  to: string;
+  reason: string;
+  at: string;
+}
+
 export interface ItemAutonomy {
   selfClaim?: boolean;
   review?: ReviewPolicy;
@@ -88,6 +105,7 @@ export interface AutonomyConfig {
   defaultReview: ReviewPolicy;
   autoApproveSubtasks: boolean;
   maxRejectionsBeforeEscalate: number;
+  escalationWaitMs: number;
   swarmCooldownMs: number;
   swarmReofferMs: number;
   swarmOfferTimeoutMs: number;
@@ -98,18 +116,18 @@ export interface AutonomyConfig {
   preReviewCheck: boolean;
   /**
    * Member ids from cheapest to most expensive. Reviewers are picked cheapest-first among members
-   * that are not overloaded; empty = choose by availability without a cost preference.
+   * that are not overloaded; empty = use each member's cost tier.
    */
   reviewerCostRank: string[];
+  keyReviewer: string | null;
   /** Share (0..1) of peer approvals that get a second, independent review before merging. */
   reviewSpotCheckRate: number;
   /** Adapters whose submissions first get one fresh-session self-check run before review. */
   selfCheckAdapters: AgentDescriptor["adapter"][];
-  /** "race": first `keel claim` wins. "bid": members bid with reasons, the secretary allocates. */
-  claimMode: "race" | "bid";
+  claimMode: "race" | "bid" | "cascade";
   /** Bid mode: how long bids are collected before the secretary allocates. */
   bidWindowMs: number;
-  /** Bid mode: max unfinished cards (editing or in review) per member; 0 = no limit. */
+  /** Maximum open cards per member in bid and cascade modes; 0 = no limit. */
   maxOpenCardsPerMember: number;
   /** Bid mode: member profile summary (e.g. from past rounds) shown to the secretary. */
   memberProfileBrief: string;
@@ -534,6 +552,7 @@ export interface SecretaryBriefing {
 
 export interface AgentDescriptor {
   id: string;
+  costTier?: 0 | 1 | 2 | 3;
   name: string;
   adapter: "mock" | "codex-cli" | "claude-cli" | "agy-cli" | "grok-cli" | "dsh-cli" | "pi-cli" | "http-worker";
   role: "secretary" | "member" | "verifier";

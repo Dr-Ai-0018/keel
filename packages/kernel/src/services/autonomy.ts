@@ -9,6 +9,7 @@ import type { RuntimeService } from "./runtime.ts";
 import type { WorktreeService } from "./worktree.ts";
 import type { AutonomyContext, ItemPolicy } from "./autonomy/context.ts";
 import { ClaimService } from "./autonomy/claims.ts";
+import { handleTaskFailure } from "./autonomy/cascade.ts";
 import { ConflictService } from "./autonomy/conflicts.ts";
 import { RecommendationService } from "./autonomy/recommendations.ts";
 import { ReviewService } from "./autonomy/reviews.ts";
@@ -92,6 +93,7 @@ export class AutonomyService {
       get config() { return service.config; },
       get disposed() { return service.disposed; },
       random: () => service.random(),
+      requestTransferDecision: (item, reason, hasSubmission) => service.reviews.requestTransferDecision(item, reason, hasSubmission),
       resolveItemAutonomy: (item) => service.resolveItemAutonomy(item),
     };
     const recommendations = new RecommendationService(context);
@@ -108,7 +110,7 @@ export class AutonomyService {
     this.submitRun = this.reviews.submitRun.bind(this.reviews);
     this.submitPeerReview = this.reviews.submitPeerReview.bind(this.reviews);
     this.applyEscalatedDivergenceDecision = this.reviews.applyEscalatedDivergenceDecision.bind(this.reviews);
-    this.attachListeners();
+    this.attachListeners(context);
   }
 
   getConfig(): AutonomyConfig {
@@ -157,7 +159,7 @@ export class AutonomyService {
     this.unsubscribers.length = 0;
   }
 
-  private attachListeners(): void {
+  private attachListeners(context: AutonomyContext): void {
     const triggers = [
       "run.finished",
       "item.created",
@@ -213,6 +215,7 @@ export class AutonomyService {
       this.bus.subscribe("run.finished", (event) => {
         if (this.disposed || !event.refId || event.payload.state === "cancelled") return;
         if (!this.config.enabled && !event.payload.interrupted) return;
+        handleTaskFailure(context, event);
         if (event.payload.purpose === "self_check" && event.payload.interrupted) {
           const item = this.board.getItem(event.refId);
           if (item?.status !== "active" || item.ownerState !== "reviewing") return;

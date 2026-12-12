@@ -22,6 +22,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   defaultReview: "human",
   autoApproveSubtasks: false,
   maxRejectionsBeforeEscalate: 2,
+  escalationWaitMs: 30 * 60_000,
   swarmCooldownMs: 30_000,
   swarmReofferMs: 180_000,
   // Loose cap only: members may browse cards before claiming; this just prevents a hung offer.
@@ -31,6 +32,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   conflictEscalation: ["human"],
   preReviewCheck: false,
   reviewerCostRank: [],
+  keyReviewer: null,
   // Off by default so runs stay deterministic; projects turn it on (e.g. 0.1) in keel.agents.json.
   reviewSpotCheckRate: 0,
 
@@ -138,6 +140,7 @@ export function loadProjectConfig(
     return {
       agents: DEFAULT_AGENTS.map((a) => ({
         ...a,
+        costTier: a.costTier ?? 2,
         defaultTimeoutMs: a.defaultTimeoutMs ?? fallbackTimeoutMs,
       })),
       autonomy: { ...DEFAULT_AUTONOMY_CONFIG },
@@ -152,6 +155,7 @@ export function loadProjectConfig(
   const baseTimeout = typeof parsed.defaultTimeoutMs === "number" ? parsed.defaultTimeoutMs : fallbackTimeoutMs;
   const agents = list.map((agent) => ({
     ...agent,
+    costTier: agent.costTier ?? 2,
     status: "idle" as const,
     defaultTimeoutMs: agent.defaultTimeoutMs ?? baseTimeout,
   }));

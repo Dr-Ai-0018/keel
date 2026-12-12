@@ -65,7 +65,8 @@ export interface CreateItemInput {
   zone?: string;
   kind?: string;
   keel?: KeelPayload;
-
+  critical?: boolean;
+  allowedPaths?: string[];
   autonomy?: ItemAutonomy;
 }
 
@@ -86,6 +87,8 @@ export const LOOP_EVENT_KINDS = [
   "item.reviewed",
   "secretary.recommended",
   "review.requested",
+  "task.escalated",
+  "task.escalation_waiting",
   "swarm.offered",
   "claim.contested",
   "budget.exhausted",

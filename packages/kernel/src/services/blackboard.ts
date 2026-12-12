@@ -14,6 +14,8 @@ import type {
   LedgerEventKind,
   OwnerState,
   ReviewVerdict,
+  TaskEscalation,
+  PendingEscalation,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KernelEventBus } from "./event-bus.ts";
@@ -135,6 +137,7 @@ export class BlackboardService {
 
   /** Commit cards, structure and their ledger records before broadcasting any of them. */
   private transaction<T>(write: () => T): T {
+    if (this.transactionEvents) return write();
     const events: LedgerEvent[] = [];
     this.db.exec("BEGIN IMMEDIATE");
     this.transactionEvents = events;
@@ -328,6 +331,7 @@ export class BlackboardService {
       ? { ...existing.payload, ...changesPayload }
       : existing.payload;
     if (keelChange?.after === null) delete mergedPayload.keel;
+    if (input.status && input.status !== "active" && mergedPayload.pendingEscalation) mergedPayload.pendingEscalation = null;
     const updatedAt = nowIso();
     this.db
       .prepare(
@@ -416,7 +420,8 @@ export class BlackboardService {
     }
     this.db
       .prepare(
-        `UPDATE board_items SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE board_items SET status = 'superseded', superseded_by = ?, updated_at = ?,
+         payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`,
       )
       .run(newId, nowIso(), oldId);
 
@@ -504,8 +509,11 @@ export class BlackboardService {
     meta: { self?: boolean; reason?: string } = {},
   ): BoardItem {
     return this.transaction(() => {
-      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
-        .run(owner, state, nowIso(), item.id);
+      const clearTransfer = state !== "waiting" || owner !== item.owner;
+      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ?,
+        payload = CASE WHEN ? AND json_extract(payload, '$.pendingEscalation') IS NOT NULL
+          THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END WHERE id = ?`)
+        .run(owner, state, nowIso(), Number(clearTransfer), item.id);
       if (owner === null) {
         this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
       } else {
@@ -517,6 +525,43 @@ export class BlackboardService {
       }
       return this.getItem(item.id)!;
     });
+  }
+
+  waitForTransfer(item: BoardItem, pending: PendingEscalation): BoardItem {
+    return this.transaction(() => {
+      const actor = "tianqing-secretary";
+      this.updateItem({ itemId: item.id, actor, reason: "task:wait-for-member", payloadPatch: { pendingEscalation: pending } });
+      const waiting = this.restoreOwnership(item.id, pending.from, pending.from, "waiting", pending.reason)!;
+      this.appendEvent(actor, "task.escalation_waiting", { ...pending }, item.id);
+      return waiting;
+    });
+  }
+
+  transferTask(itemId: string, transfer: TaskEscalation): BoardItem {
+    return this.transaction(() => {
+      const item = this.getItem(itemId);
+      if (!item || item.owner !== transfer.from) throw new KernelError("Task owner changed.", 409);
+      this.assertClaimableLeaf(item);
+      const chain = Array.isArray(item.payload.escalationChain) ? item.payload.escalationChain : [];
+      const actor = "tianqing-secretary";
+      this.updateItem({
+        itemId, actor, reason: "task:transfer",
+        payloadPatch: {
+          escalationChain: [...chain, transfer], pendingEscalation: null, rejectionCount: 0,
+          rejectionAuthor: null, taskFailures: null, selfCheck: null, spotCheck: null, failedReviewers: [],
+        },
+      });
+      const assigned = this.writeOwnership(item, actor, transfer.to, "editing", { reason: transfer.reason });
+      this.appendEvent(actor, "task.escalated", { ...transfer }, itemId);
+      return assigned;
+    });
+  }
+
+  rejectionReasons(itemId: string): string[] {
+    const rows = this.db.prepare(`SELECT json_extract(payload, '$.comment') AS comment FROM ledger_events
+      WHERE ref_id = ? AND kind = 'item.reviewed' AND json_extract(payload, '$.verdict') = 'changes'
+      ORDER BY seq`).all(itemId);
+    return rows.map((row) => String(row.comment || "No comment"));
   }
 
   releaseOwner(itemId: string, actor: string, nextState: OwnerState = "done"): BoardItem {
@@ -555,6 +600,7 @@ export class BlackboardService {
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
+      ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastSubmission: {
         by: actor,
         summary,
@@ -652,6 +698,7 @@ export class BlackboardService {
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
+      ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastReview: {
         verdict,
         comment,
@@ -901,7 +948,8 @@ export class BlackboardService {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
     this.db
-      .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ? WHERE id = ?`)
+      .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
+        payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }

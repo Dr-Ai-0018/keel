@@ -3,6 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
 import type { RunTokenContext } from "../runtime.ts";
 import type { AutonomyContext } from "./context.ts";
+import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
@@ -18,10 +19,10 @@ export class ReviewService {
     authorId: string,
     preferredReviewer?: string,
     exclude: ReadonlySet<string> = new Set(),
+    keyReview = false,
   ): AgentDescriptor | null {
-    const members = this.context.runtime
-      .listAgents()
-      .filter((a) => a.role === "member" && a.id !== authorId && !exclude.has(a.id));
+    const pool = keyReview ? this.context.runtime.taskMembers() : this.context.runtime.listAgents();
+    const members = pool.filter((agent) => agent.role === "member" && agent.id !== authorId && !exclude.has(agent.id));
     if (members.length === 0) {
       return null;
     }
@@ -29,32 +30,26 @@ export class ReviewService {
       const explicit = members.find((m) => m.id === preferredReviewer);
       if (explicit) return explicit;
     }
+    if (keyReview) {
+      const configured = members.find((member) => member.id === this.context.config.keyReviewer);
+      return configured ?? members.sort((left, right) => (right.costTier ?? 2) - (left.costTier ?? 2))[0]!;
+    }
     const author = this.context.runtime.getAgent(authorId);
 
-    // A member already holding a queued run counts as overloaded and only serves as a fallback.
     const costRank = (agent: AgentDescriptor): number => {
       const ranked = this.context.config.reviewerCostRank;
       if (ranked.length > 0) {
         const rank = ranked.indexOf(agent.id);
         return rank < 0 ? ranked.length : rank;
       }
-      return 0;
+      return agent.costTier ?? 2;
     };
     const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
-    const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
-      [...list].sort((a, b) => {
-        const overA = busy(a) > 1 ? 1 : 0;
-        const overB = busy(b) > 1 ? 1 : 0;
-        return overA - overB || costRank(a) - costRank(b) || busy(a) - busy(b);
-      });
-
-    if (author) {
-      const diffHarness = members.filter((m) => m.adapter !== author.adapter);
-      if (diffHarness.length > 0) {
-        return sortByAvailability(diffHarness)[0]!;
-      }
-    }
-    return sortByAvailability(members)[0]!;
+    return members.sort((left, right) =>
+      Number(left.adapter === author?.adapter) - Number(right.adapter === author?.adapter) ||
+      costRank(left) - costRank(right) ||
+      busy(left) - busy(right),
+    )[0]!;
   }
 
   submitRun(ctx: RunTokenContext, summary: string) {
@@ -62,18 +57,30 @@ export class ReviewService {
     if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
     const item = this.context.board.getItem(itemId);
     if (!item) throw new KernelError("Task not found.", 404);
-    const merge = ctx.skipReview ? this.context.worktree.mergeWorktree(item, this.context.runtime.getWorkspaceDir()) : null;
+    const workspace = this.context.runtime.getWorkspaceDir();
+    const outside = this.context.worktree.outsideAllowedPaths(item, workspace, ctx.sharedCwd);
+    const skipReview = ctx.skipReview && outside?.length === 0;
+    const merge = skipReview ? this.context.worktree.mergeWorktree(item, workspace) : null;
     const mergeFailed = merge?.ok === false;
     if (mergeFailed && !merge.conflict) {
       this.context.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
     }
     const submission = this.context.board.submitItem(itemId, agentId, summary, {
-      runId, skipReview: ctx.skipReview, mergeFailed,
+      runId, skipReview, mergeFailed,
     });
     this.context.runtime.markRunSubmitted(runId, summary);
     if (mergeFailed) return { ...submission, mergeConflict: true };
-    if (ctx.skipReview) return submission;
+    if (skipReview) return submission;
+    if (outside === null || outside.length) return { ...submission, ...this.stopForScope(submission.item, outside) };
     return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
+  }
+
+  private stopForScope(item: BoardItem, outside: string[] | null) {
+    if (outside === null) {
+      this.stallReview(item, "无法读取 Git 改动，请人工核对改动范围。");
+      return { item: this.context.board.getItem(item.id)! };
+    }
+    return this.submitPeerReview(item.id, "tianqing-secretary", "changes", `以下文件超出允许的改动范围，请撤销这些改动：\n${outside.join("\n")}`);
   }
 
   private handleSubmission(
@@ -157,6 +164,14 @@ export class ReviewService {
     preferredReviewer?: string,
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
+    if (item.payload.selfCheck) {
+      const workspace = this.context.runtime.getAgent(authorId)?.cwd ?? this.context.runtime.getWorkspaceDir();
+      const outside = this.context.worktree.outsideAllowedPaths(item, workspace);
+      if (outside === null || outside.length) {
+        this.stopForScope(item, outside);
+        return {};
+      }
+    }
     const acceptanceCommand =
       typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
     if (this.context.config.preReviewCheck && acceptanceCommand) {
@@ -205,7 +220,7 @@ export class ReviewService {
     const fresh = this.context.board.getItem(item.id);
     if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing" || this.context.disposed) return;
     if (result.passed) {
-      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, new Set(), command);
+      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, { passedCheck: command });
       return;
     }
     this.submitPeerReview(
@@ -216,16 +231,32 @@ export class ReviewService {
     );
   }
 
+  private needsKeyReview(item: BoardItem, authorId: string): boolean {
+    if (item.payload.critical === true) return true;
+    const chain = item.payload.escalationChain;
+    if (!Array.isArray(chain) || chain.at(-1)?.to !== authorId) return false;
+    const tier = this.context.runtime.getAgent(authorId)?.costTier ?? 2;
+    return this.context.runtime.taskMembers().every((member) => (member.costTier ?? 2) <= tier);
+  }
+
   private requestPeerReview(
     item: BoardItem,
     authorId: string,
     submitSummary: string,
     preferredReviewer?: string,
-    exclude: ReadonlySet<string> = new Set(),
-    passedCheck?: string,
+    options: { exclude?: ReadonlySet<string>; passedCheck?: string; spotCheck?: boolean } = {},
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
-    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude);
+    const { passedCheck, spotCheck } = options;
+    const exclude = new Set(options.exclude);
+    const chain = item.payload.escalationChain;
+    if (Array.isArray(chain)) {
+      for (const transfer of chain) {
+        if (typeof transfer?.from === "string") exclude.add(transfer.from);
+        if (typeof transfer?.to === "string") exclude.add(transfer.to);
+      }
+    }
+    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude, spotCheck || this.needsKeyReview(item, authorId));
     if (!reviewer) {
       this.context.board.flagHighlight(
         itemId,
@@ -333,7 +364,11 @@ export class ReviewService {
       return;
     }
     const summary = typeof lastSubmission?.summary === "string" ? lastSubmission.summary : "";
-    const retried = this.requestPeerReview(fresh, authorId, summary, undefined, new Set(failedReviewers));
+    const firstReviewer = (fresh.payload.spotCheck as { by?: string } | undefined)?.by;
+    const exclude = new Set(failedReviewers);
+    if (firstReviewer) exclude.add(firstReviewer);
+    const retried = this.requestPeerReview(fresh, authorId, summary, this.context.resolveItemAutonomy(fresh).reviewer,
+      { exclude, spotCheck: Boolean(firstReviewer) });
     if (!retried.peerReviewRunId) {
       this.stallReview(fresh, `找不到其他成员接手审核（${reason}）。`);
     }
@@ -406,7 +441,8 @@ export class ReviewService {
     if (verdict === "approve" && this.shouldSpotCheck(existing, reviewerId)) {
       const author = this.submissionAuthor(existing);
       const summary = String((existing.payload.lastSubmission as { summary?: unknown } | undefined)?.summary ?? "");
-      const second = this.requestPeerReview(existing, author, summary, undefined, new Set([reviewerId]));
+      const second = this.requestPeerReview(existing, author, summary, this.context.resolveItemAutonomy(existing).reviewer,
+        { exclude: new Set([reviewerId]), spotCheck: true });
       if (second.peerReviewRunId) {
         this.context.board.amendItem({
           itemId,
@@ -420,8 +456,8 @@ export class ReviewService {
           { itemId, firstReviewerId: reviewerId, runId: second.peerReviewRunId },
           itemId,
         );
-        return { item: this.context.board.getItem(itemId)! };
       }
+      return { item: this.context.board.getItem(itemId)! };
     }
 
     if (verdict === "approve") {
@@ -437,14 +473,20 @@ export class ReviewService {
     }
 
     // verdict === "changes"
-    const prevRejections = Number(existing.payload.rejectionCount ?? 0);
+    const cascade = this.context.config.claimMode === "cascade";
+    const prevRejections = cascade && existing.payload.rejectionAuthor !== existing.owner
+      ? 0 : Number(existing.payload.rejectionCount ?? 0);
     const nextRejections = prevRejections + 1;
-    if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate) {
+    if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate || (cascade && this.context.budget.isExhausted())) {
       this.recordEscalatedReview(existing, reviewerId, "changes", comment, nextRejections);
+      const fresh = this.context.board.getItem(itemId)!;
+      const transfer = escalateTask(this.context, fresh, `${existing.owner} 被退回 ${nextRejections} 次：${comment || "无补充说明"}`);
+      if (transfer.status === "transferred") return { item: transfer.item, rerunId: transfer.rerunId };
+      if (transfer.status === "waiting") return { item: transfer.item };
       return this.escalateReviewToHuman(
-        this.context.board.getItem(itemId)!,
+        fresh,
         reviewerId,
-        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类决策。`,
+        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），请决定如何继续。`,
         nextRejections,
       );
     }
@@ -452,7 +494,7 @@ export class ReviewService {
     this.context.board.amendItem({
       itemId,
       actor: reviewerId,
-      payloadPatch: { rejectionCount: nextRejections },
+      payloadPatch: { rejectionCount: nextRejections, ...(cascade ? { rejectionAuthor: existing.owner } : {}) },
       reason: "peer-review:changes",
     });
     const reviewed = this.context.board.reviewItem(itemId, "changes", comment, reviewerId, {
@@ -481,6 +523,7 @@ export class ReviewService {
       actor: reviewerId,
       payloadPatch: {
         rejectionCount,
+        pendingEscalation: null,
         lastReview: {
           verdict,
           comment,
@@ -504,6 +547,19 @@ export class ReviewService {
       },
       item.id,
     );
+  }
+
+  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): void {
+    const secretary = "tianqing-secretary";
+    if (hasSubmission) {
+      const reviewing = this.context.board.restoreOwnership(item.id, item.owner!, item.owner, "reviewing", reason)!;
+      this.escalateReviewToHuman(reviewing, secretary, reason, Number(item.payload.rejectionCount ?? 0));
+      return;
+    }
+    this.context.board.openDivergence(secretary, `任务转交失败：${item.title}`, reason, [
+      { id: "retry", proposedBy: item.owner!, label: "让原负责人重试", rationale: "在现有工作副本上继续。" },
+      { id: "pause", proposedBy: secretary, label: "暂停任务", rationale: "保留当前进度，稍后手动分配。" },
+    ], { refItemId: item.id, reason: "task_transfer_failed", links: { derivedFrom: [item.id] } });
   }
 
   private escalateReviewToHuman(
@@ -556,7 +612,7 @@ export class ReviewService {
     if (input.action !== "adopt") {
       return {};
     }
-    if (divergence.payload.reason !== "peer_review_escalated") {
+    if (divergence.payload.reason !== "peer_review_escalated" && divergence.payload.reason !== "task_transfer_failed") {
       return {};
     }
     const refItemId =
@@ -567,6 +623,13 @@ export class ReviewService {
       return {};
     }
     const refItem = this.context.board.getItem(refItemId);
+    if (divergence.payload.reason === "task_transfer_failed") {
+      const author = divergence.payload.options.find((option) => option.id === "retry")?.proposedBy;
+      if (input.chosenOptionId !== "retry" || !author || refItem?.owner !== author || refItem.status !== "active" ||
+          refItem.ownerState !== "waiting" || refItem.payload.pendingEscalation) return { refItem };
+      const assigned = this.context.runtime.assignItem(refItemId, author, { prompt: input.note || undefined });
+      return { refItem: assigned.item, rerunId: assigned.runId, dispatchedAgentId: author };
+    }
     if (!refItem || refItem.status === "resolved" || refItem.ownerState !== "reviewing") {
       return { refItem };
     }
