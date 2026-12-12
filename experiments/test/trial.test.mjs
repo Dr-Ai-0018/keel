@@ -32,14 +32,14 @@ test("模拟试用从低档开始，两次退回后转手，合入后再开放�
   const options = trialOptions(["--repo", repo, "--cards", file, "--agents", "codex-member,dsh-member,pi-member",
     "--budget-usd", "0", "--timeout-min", "0.6", "--dry-run"]);
   const { dir, metadata } = await runTrial({ ...options, mockTransfer: "first" }, temp);
-  assert.equal(metadata.outcome, "completed");
+  const report = await readFile(path.join(dir, "out", "report.md"), "utf8");
+  assert.equal(metadata.outcome, "completed", report);
   const events = await readJson(path.join(dir, "out", "events.json"));
   const history = events.filter((event) => event.refId === metadata.itemIds.first);
   assert.equal(history.find(({ kind }) => kind === "owner.claimed").payload.owner, "pi-member");
   assert.equal(history.find(({ kind }) => kind === "task.escalated").payload.to, "codex-member");
   const approval = history.find((event) => event.kind === "item.reviewed" && event.payload.verdict === "approve");
   assert.ok(events.find((event) => event.refId === metadata.itemIds.last && event.kind === "owner.claimed").seq > approval.seq);
-  const report = await readFile(path.join(dir, "out", "report.md"), "utf8");
   for (const field of ["pi-member → codex-member", "退回 2 次", "模拟退回", "通过 2/2", "总耗时", "总花费", "需要用户出面 0 次"]) {
     assert.ok(report.includes(field), field);
   }

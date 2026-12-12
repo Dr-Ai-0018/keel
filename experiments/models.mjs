@@ -190,7 +190,8 @@ async function configModel(agent, { home, env, read, window, sessionIds, runs, e
       if (override) return { model: override, source: "ANTHROPIC_MODEL" };
       if (agent.extraArgs?.some((arg) => /^--settings(?:=|$)/.test(arg))) return null;
       const file = path.join(setting("CLAUDE_CONFIG_DIR") || path.join(home, ".claude"), "settings.json");
-      const model = modelName(JSON.parse(await read(file, "utf8")).model);
+      const settings = JSON.parse(await read(file, "utf8"));
+      const model = modelName(settings.model ?? settings.env?.ANTHROPIC_MODEL);
       if (model) return { model, source: "Claude settings.json" };
     }
     if (agent.adapter === "pi-cli") {

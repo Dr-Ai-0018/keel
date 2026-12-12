@@ -1,20 +1,32 @@
 import { once } from "node:events";
 import { createHttpServer } from "../packages/kernel/src/api/server.ts";
 import { createKernel } from "../packages/kernel/src/kernel.ts";
-import { ClaudeCliAdapter } from "../packages/kernel/src/adapters/cli-harness.ts";
+import { ClaudeCliAdapter, CodexCliAdapter } from "../packages/kernel/src/adapters/cli-harness.ts";
 import { AgyCliAdapter, DshCliAdapter, GrokCliAdapter, PiCliAdapter } from "../packages/kernel/src/adapters/extra-harnesses.ts";
 import { isActiveRun } from "./common.mjs";
 import { mockLedgerlite } from "./mock-ledgerlite.mjs";
 import { observeAdapterModels } from "./models.mjs";
 import { mockTrial } from "./mock-trial.mjs";
+import { takeTrialEnv } from "./members.mjs";
 
 async function main() {
   const mock = process.argv.includes("--mock");
-  const mockHandler = process.argv.includes("--trial") ? mockTrial : mockLedgerlite;
+  const trial = process.argv.includes("--trial");
+  const scoped = trial ? takeTrialEnv(process.env) : new Map();
+  const mockHandler = trial ? mockTrial : mockLedgerlite;
   const kernel = createKernel({}, mock ? { mockHandler } : {});
   if (!mock) {
-    for (const Adapter of [ClaudeCliAdapter, AgyCliAdapter, GrokCliAdapter, DshCliAdapter, PiCliAdapter]) {
-      kernel.runtime.registerAdapter(observeAdapterModels(new Adapter(), kernel.board));
+    const adapters = [ClaudeCliAdapter, AgyCliAdapter, GrokCliAdapter, DshCliAdapter, PiCliAdapter];
+    if (trial) adapters.push(CodexCliAdapter);
+    for (const Adapter of adapters) {
+      const adapter = observeAdapterModels(new Adapter(), kernel.board);
+      kernel.runtime.registerAdapter({
+        kind: adapter.kind,
+        invoke(agent, packet, options) {
+          const envOverrides = { ...scoped.get(agent.id), ...options.envOverrides };
+          return adapter.invoke(agent, packet, { ...options, envOverrides });
+        },
+      });
     }
   }
   const recommendations = new Set();

@@ -125,7 +125,7 @@ export function launchKernel(cwd, configPath, options) {
   }
   const args = [];
   if (options.dryRun) args.push("--mock");
-  if (options.dryRun && options.trial) args.push("--trial");
+  if (options.trial) args.push("--trial");
   if (options.mockDeclineOffers) args.push("--mock-decline-offers");
   if (options.dryRun && options.mockNoSubmit) args.push(`--mock-no-submit=${options.mockNoSubmit}`);
   if (options.dryRun && options.mockBlockConflicts) args.push("--mock-block-conflicts");

@@ -3,6 +3,19 @@ import path from "node:path";
 import { test } from "node:test";
 import { codexExperimentModel, experimentAgents, secretaryId } from "../members.mjs";
 import { actualModelLabel, modelRows, modelWarning, observeAdapterModels, readModelConfigs, readRunModelEvidence } from "../models.mjs";
+import { takeTrialEnv } from "../members.mjs";
+
+test("试用变量按成员分开，不留在公共环境里", async () => {
+  const shared = { KEEL_TRIAL_ENV_PI__EXAMPLE_KEY: "one", KEEL_TRIAL_ENV_DSH__EXAMPLE_KEY: "two", LANG: "zh" };
+  const scoped = takeTrialEnv(shared);
+  assert.deepEqual(shared, { LANG: "zh" });
+  assert.deepEqual(scoped.get("pi-member"), { EXAMPLE_KEY: "one" });
+  assert.deepEqual(scoped.get("dsh-member"), { EXAMPLE_KEY: "two" });
+  const configs = await readModelConfigs([{ id: "claude-member", adapter: "claude-cli" }], {
+    env: {}, read: async () => JSON.stringify({ env: { ANTHROPIC_MODEL: "claude-opus-5-5" } }),
+  });
+  assert.equal(configs["claude-member"].model, "claude-opus-5-5");
+});
 
 test("experiment appends the Codex pin without mutating the source or giving mock a real adapter", async () => {
   const source = { id: "codex-member", adapter: "codex-cli", model: "ignored", extraArgs: ["--existing"] };

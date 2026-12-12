@@ -11,6 +11,8 @@ node experiments/trial.mjs --repo . --cards experiments/trials/self-review.json 
 
 清单是 JSON 数组。每项填写唯一的 `title`、要求 `summary`、`acceptanceCommand`、`allowedPaths`（非空相对路径列表）、`critical`、`dependsOn`（标题或可选的字符串 `id`）和单次执行时限 `timeoutMs`。依赖合入后才开放认领。只使用可信仓库和清单：真实验收会执行命令，成员工作目录不是安全沙箱。不会复制原仓库未提交的文件或安装依赖。
 
+可用 `KEEL_TRIAL_CODEX_PROFILE` 选择已有的 Codex 配置。需要单独给成员传环境变量时，只在启动进程中设置 `KEEL_TRIAL_ENV_成员简称__变量名`，例如 `KEEL_TRIAL_ENV_PI__EXAMPLE_KEY`。内核启动后移除带前缀的变量，只给对应成员传入 `EXAMPLE_KEY`，不写入成员配置。不要同时在父进程设置无前缀的同名变量，普通环境变量仍会被继承。
+
 运行目录在 Keel 同级的 `keel-exp-runs/trial-*/`。`repo/` 是去掉远端的本地克隆，`.keel-exp/` 保存独立配置和数据库，`out/` 保存报告、活动记录、任务、运行和价格快照。只在本机保留这些文件。默认用 `trials/prices.json`（2026-12-12 的试用费率，按每百万令牌的标准短上下文单价），或用 `KEEL_EXP_PRICES` 指定同格式的价格表。优先用上报美元，其余按用量估算，未上报用量和在途费用可能导致实际费用超出预算。退出码 0 表示全部完成，2 表示需要人处理、预算耗尽或超时，1 表示工具出错。等待高档成员不算人工介入；无运行、无待转手任务且两分钟没有进展时，报告会列出需要排查的任务。
 
 ## LedgerLite Hard 难题包

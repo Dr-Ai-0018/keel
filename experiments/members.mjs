@@ -14,20 +14,33 @@ export const memberModels = Object.freeze({
 export const defaultMembers = Object.keys(memberModels);
 export const secretaryId = "pi-secretary";
 
+export function takeTrialEnv(env) {
+  const scoped = new Map();
+  for (const key of Object.keys(env)) {
+    const match = /^KEEL_TRIAL_ENV_([A-Z]+)__([A-Z][A-Z0-9_]*)$/.exec(key);
+    if (!match) continue;
+    const id = `${match[1].toLowerCase()}-member`;
+    if (!defaultMembers.includes(id)) throw new Error("请检查试用环境变量中的成员名");
+    scoped.set(id, { ...scoped.get(id), [match[2]]: env[key] });
+    delete env[key];
+  }
+  return scoped;
+}
+
 export function warnMissingClaudeConfig(agentIds) {
   if (agentIds.includes("claude-member") && !process.env.CLAUDE_CONFIG_DIR?.trim()) {
     console.warn("警告：当前 shell 未设置 CLAUDE_CONFIG_DIR，Claude 成员可能无法读取预期配置。");
   }
 }
 
-export function experimentAgents(root, { dryRun, agentIds, secretary, codexModel = codexExperimentModel }) {
+export function experimentAgents(root, { dryRun, agentIds, secretary, codexModel = codexExperimentModel, codexProfile }) {
   function descriptor(sourceId, id = sourceId, role = "member") {
     if (dryRun) return { id, name: id, role, adapter: "mock", capabilities: [] };
     const source = root.agents.find((entry) => entry.id === sourceId);
     if (!source) throw new Error(`项目配置缺少成员 ${sourceId}`);
     const { cwd: _cwd, model: _model, ...agent } = source;
     if (sourceId === "codex-member") {
-      agent.extraArgs = [...(agent.extraArgs ?? []), "-m", codexModel];
+      agent.extraArgs = [...(agent.extraArgs ?? []), ...(codexProfile ? ["-p", codexProfile] : []), "-m", codexModel];
     }
     return { ...agent, id, name: id === sourceId ? agent.name : id, role };
   }

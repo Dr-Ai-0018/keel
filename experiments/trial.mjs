@@ -125,7 +125,8 @@ async function supervise(api, metadata, tasks, events, prices) {
 export async function runTrial({ repo, cards, mockTransfer, ...options }, rootDir = path.join(path.dirname(repoDir), "keel-exp-runs")) {
   const tasks = trialCards(await readJson(cards));
   const root = await readJson(path.join(repoDir, "keel.agents.json"));
-  const agents = experimentAgents(root, { ...options, codexModel: expectedModels["codex-member"] });
+  const agents = experimentAgents(root, { ...options, codexModel: expectedModels["codex-member"],
+    codexProfile: process.env.KEEL_TRIAL_CODEX_PROFILE });
   for (const agent of agents) agent.costTier = root.agents.find(({ id }) => agent.id === id).costTier;
   const prices = await loadPrices(process.env.KEEL_EXP_PRICES || new URL("./trials/prices.json", import.meta.url));
   if (options.agentIds.includes("codex-member") && prices.members["codex-member"] !== expectedModels["codex-member"]) {
