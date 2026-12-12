@@ -91,7 +91,7 @@ export function actorName(actorId: string | null | undefined, agents?: AgentDesc
 export type ZoneKey = "intent" | "tasks" | "divergences" | "artifacts" | "ideas" | "proposals";
 
 export const ZONE_META: Record<ZoneKey, { label: string; noun: string }> = {
-  intent: { label: "原始构想", noun: "构想" },
+  intent: { label: "项目目标", noun: "目标" },
   tasks: { label: "任务", noun: "任务" },
   divergences: { label: "分歧", noun: "分歧" },
   artifacts: { label: "产出", noun: "产出" },
@@ -185,7 +185,7 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
   }
   switch (event.kind) {
     case "intent.set":
-      return `${who}更新了原始构想「${String(p.title ?? "")}」`;
+      return `${who}更新了项目目标「${String(p.title ?? "")}」`;
     case "item.created":
       return `${who}在${ZONE_META[(p.zone as ZoneKey) ?? "tasks"]?.noun ?? "黑板"}区写下「${String(p.title ?? title)}」`;
     case "proposal.submitted":

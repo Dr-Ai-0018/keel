@@ -60,7 +60,7 @@ function BudgetPill() {
   );
 }
 
-export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
+export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>; empty: boolean }) {
   const ui = useUi();
   const connection = useSociety((s) => s.connection);
   const demo = useSociety((s) => s.demo);
@@ -84,7 +84,7 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
             type="button"
             onClick={(event) => ui.openItem(intent.id, { returnFocus: event.currentTarget })}
             className="min-w-0 truncate text-[13px] text-ink-2 hover:text-ink"
-            title="查看原始构想"
+            title="查看项目目标"
           >
             {intent.title}
           </button>
@@ -97,11 +97,18 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
           {status.text}
         </span>
         <BudgetPill />
-        <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
-          <Plus size={15} strokeWidth={2} aria-hidden="true" />
-          建卡
-        </button>
-        {ui.view === "canvas" && (
+        {!empty && !sample && (
+          <>
+            <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
+              {intent ? "修改项目目标" : "设置项目目标"}
+            </button>
+            <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
+              <Plus size={15} strokeWidth={2} aria-hidden="true" />
+              新建任务
+            </button>
+          </>
+        )}
+        {!empty && ui.view === "canvas" && (
           <>
             <button type="button" className="icon-btn" aria-label="回到全景" title="回到全景" onClick={() => canvas.current?.overview()}>
               <Maximize size={16} strokeWidth={1.75} />

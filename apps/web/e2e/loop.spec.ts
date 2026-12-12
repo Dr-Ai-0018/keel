@@ -14,12 +14,12 @@ async function open(page: Page, url = MOCK) {
 
 /** Create a card from the top bar; the new card's drawer opens by itself. */
 async function createCard(page: Page, title: string, parent?: string): Promise<Locator> {
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const sheet = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const sheet = page.getByRole("dialog", { name: "新建任务" });
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill("e2e：闭环冒烟");
-  if (parent) await sheet.getByLabel("挂在哪").selectOption({ label: parent });
-  await sheet.getByRole("button", { name: "建卡", exact: true }).click();
+  if (parent) await sheet.getByLabel("上级任务或里程碑").selectOption({ label: parent });
+  await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
   return drawer;

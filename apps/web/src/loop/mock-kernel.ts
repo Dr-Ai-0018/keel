@@ -1166,6 +1166,15 @@ export class MockKernel {
     if ((method === "PUT" || method === "DELETE") && (m = path.match(/^\/api\/items\/([^/]+)\/keel$/))) {
       return this.replaceNode(decodeURIComponent(m[1]!), method === "PUT" ? body : null);
     }
+    if (method === "POST" && path === "/api/intent") {
+      const previous = [...this.items.values()].find((item) => item.zone === "intent" && item.status === "active");
+      const item = this.card({
+        zone: "intent", kind: "project_intent", title: String(body.title), summary: String(body.summary ?? ""),
+        payload: previous?.payload,
+      });
+      if (previous) this.update(previous.id, { status: "superseded", supersededBy: item.id });
+      return { status: 201, body: { item } };
+    }
     if (method === "POST" && path === "/api/board/items") {
       const item = this.card({
         title: String(body.title ?? "").trim() || "未命名",

@@ -14,13 +14,13 @@ async function open(page: Page, url = MOCK) {
 }
 
 async function createCard(page: Page, title: string, opts: { summary?: string; selfClaim?: boolean; review?: "用户复核" | "成员互审" | "免复核" } = {}): Promise<Locator> {
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const sheet = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const sheet = page.getByRole("dialog", { name: "新建任务" });
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill(opts.summary ?? "e2e：自治");
   if (opts.selfClaim) await sheet.getByLabel("允许成员自己领").check();
   if (opts.review) await sheet.getByLabel("复核方式").selectOption({ label: opts.review });
-  await sheet.getByRole("button", { name: "建卡", exact: true }).click();
+  await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
   return drawer;
@@ -278,12 +278,12 @@ test("settings changed elsewhere: the poll keeps the top bar and an open setting
 test("a member we have no short name for shows its registered name everywhere, never its id", async ({ page }) => {
   await open(page, "/?loop=mock&tick=300&reviewer=1");
   const title = `复核清单 ${Date.now()}`;
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const create = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const create = page.getByRole("dialog", { name: "新建任务" });
   await create.getByLabel("标题").fill(title);
   await create.getByLabel("复核方式").selectOption({ label: "成员互审" });
   await create.getByLabel("复核人（可选）").selectOption({ label: "复核员" });
-  await create.getByRole("button", { name: "建卡", exact: true }).click();
+  await create.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
 
   // Recommendation and the autonomy summary.
