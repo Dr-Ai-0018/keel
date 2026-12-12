@@ -86,7 +86,7 @@ export function replay(scores, mode, reviews = []) {
 function score() {
   const { scores, cases } = loadBatch();
   const scenarios = [replay(scores, 'perfect'), replay(scores, 'public')];
-  const reviews = {};
+  const reviews = {}, partialReviews = {};
   for (const reviewer of ['pi', 'dsh', ...Object.keys(additionalModels)]) {
     const rows = [];
     for (const { id, member, key, hiddenPassed } of cases) {
@@ -96,7 +96,10 @@ function score() {
         matchesFailure: record.matchesFailure, usd: record.usd, reference: record.reference, source: record.source });
     }
     if (rows.length !== cases.length) {
-      console.log(reviewer, `已完成 ${rows.length}/${cases.length}，不计成绩`);
+      const missing = cases.filter(entry => !rows.some(row => row.id === entry.id)).map(entry => entry.id);
+      const usd = rows.reduce((total, row) => total + row.usd, 0);
+      partialReviews[reviewer] = { rows, missing, usd };
+      console.log(reviewer, `已完成 ${rows.length}/${cases.length}，不计整轮成绩`, { usd, missing });
       continue;
     }
     const totals = summarize(rows);
@@ -104,7 +107,7 @@ function score() {
     console.log(reviewer, totals);
     scenarios.push(replay(scores, reviewer, rows));
   }
-  if (!process.argv.includes('--dry-run')) save(join(output, 'summary.json'), { scenarios, reviews });
+  if (!process.argv.includes('--dry-run')) save(join(output, 'summary.json'), { scenarios, reviews, partialReviews });
   console.table(scenarios);
 }
 
