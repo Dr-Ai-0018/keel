@@ -769,11 +769,8 @@ export class PiCliAdapter implements AgentAdapter {
                 }
               }
             }
-            options.onStreamEvent?.({
-              kind: "pi.event",
-              text: extractPiStreamText(evt.parsed),
-              raw: evt.parsed,
-            });
+            const text = extractPiStreamText(evt.parsed);
+            if (text) options.onStreamEvent?.({ kind: "pi.event", text, raw: evt.parsed });
           }
         },
       });

@@ -34,22 +34,12 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   // Off by default so runs stay deterministic; projects turn it on (e.g. 0.1) in keel.agents.json.
   reviewSpotCheckRate: 0,
 
-  selfCheckAdapters: ["pi-cli"],
+  selfCheckAdapters: [],
   claimMode: "race",
   bidWindowMs: 60_000,
   maxOpenCardsPerMember: 0,
   memberProfileBrief: "",
 };
-
-/** Default review cost order by adapter (cheapest first), used when reviewerCostRank is empty. */
-export const DEFAULT_REVIEWER_ADAPTER_COST: AgentDescriptor["adapter"][] = [
-  "pi-cli",
-  "dsh-cli",
-  "codex-cli",
-  "agy-cli",
-  "claude-cli",
-  "grok-cli",
-];
 
 export const DEFAULT_BUDGET_LIMITS: BudgetLimits = {
   maxTokens: null,

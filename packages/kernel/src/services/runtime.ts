@@ -23,6 +23,7 @@ import {
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
+import { RunOutputBuffer } from "./run-output.ts";
 import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
@@ -794,13 +795,10 @@ export class RuntimeService {
       // Roll back ownership if enqueueing fails after claim.
       if (prevOwner !== agentId) {
         if (prevOwner === null) {
-          this.db
-            .prepare(`UPDATE board_items SET owner = NULL, owner_state = ?, updated_at = ? WHERE id = ?`)
-            .run(prevOwnerState, new Date().toISOString(), item.id);
+          this.board.releaseOwner(item.id, agentId, prevOwnerState);
         } else {
-          this.db
-            .prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
-            .run(prevOwner, prevOwnerState, new Date().toISOString(), item.id);
+          this.board.releaseOwner(item.id, agentId, prevOwnerState);
+          this.board.claimOwner(item.id, prevOwner, prevOwnerState, { reason: "assignment-failed" });
         }
       }
       throw err;
@@ -970,10 +968,7 @@ export class RuntimeService {
     }
     const item = this.board.getItem(itemId);
     if (item && item.status !== "resolved" && item.owner === agentId && item.ownerState !== "reviewing") {
-      this.db
-        .prepare(`UPDATE board_items SET owner_state = 'editing', updated_at = ? WHERE id = ?`)
-        .run(new Date().toISOString(), itemId);
-      return this.board.getItem(itemId);
+      return this.board.claimOwner(itemId, agentId, "editing", { reason: "run-stopped" });
     }
     return item;
   }
@@ -1154,6 +1149,8 @@ export class RuntimeService {
       }
     };
 
+    const outputBuffer = new RunOutputBuffer(this.board, agentId, runId, options.sliceId ?? null);
+
     const invokeWithSession = async (resumeId?: string): Promise<AdapterInvokeResult> =>
       adapter.invoke(agent, packet, {
         cwd: effectiveCwd,
@@ -1165,14 +1162,7 @@ export class RuntimeService {
         onUsage: (usage) => {
           observedUsage = usage;
         },
-        onStreamEvent: (streamEvent) => {
-          this.board.appendEvent(
-            agentId,
-            "run.output",
-            { runId, streamKind: streamEvent.kind, text: streamEvent.text ?? null },
-            options.sliceId ?? null,
-          );
-        },
+        onStreamEvent: (streamEvent) => outputBuffer.push(streamEvent),
       });
 
     try {
@@ -1185,6 +1175,7 @@ export class RuntimeService {
       const isAutoSavedResume = !options.resumeSessionId && Boolean(effectiveResumeSessionId);
       try {
         result = await invokeWithSession(usedResumeId);
+        outputBuffer.flush();
         if (usedResumeId && result.sessionId && result.sessionId !== usedResumeId) {
           if (isAutoSavedResume && options.sliceId) {
             this.clearSavedSession(agentId, options.sliceId);
@@ -1193,11 +1184,13 @@ export class RuntimeService {
           }
         }
       } catch (resumeErr) {
+        outputBuffer.flush();
         // Auto-fallback to fresh session when a saved session cannot be resumed.
         if (isAutoSavedResume && !controller.signal.aborted && options.sliceId) {
           this.clearSavedSession(agentId, options.sliceId);
           usedResumeId = undefined;
           result = await invokeWithSession(undefined);
+          outputBuffer.flush();
         } else {
           throw resumeErr;
         }
@@ -1316,6 +1309,7 @@ export class RuntimeService {
         durationMs,
       };
     } catch (err) {
+      outputBuffer.flush();
       const durationMs = Date.now() - startMs;
       const wasCancelled = controller.signal.aborted;
       const error = wasCancelled
@@ -1363,6 +1357,7 @@ export class RuntimeService {
       );
       return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
     } finally {
+      outputBuffer.flush();
       if (scratch && this.worktree) {
         try {
           const strayFiles = await this.worktree.removeScratchWorktree(scratch);

@@ -260,7 +260,7 @@ export class BlackboardService {
     extraPayload?: Record<string, unknown>,
   ): BoardItem<DivergencePayload> {
     if (options.length < 2) {
-      throw new Error("A divergence requires at least two competing options.");
+      throw new KernelError("A divergence requires at least two competing options.", 400, "INVALID_DIVERGENCE");
     }
     const refItemId =
       typeof extraPayload?.refItemId === "string" && extraPayload.refItemId.trim().length > 0
@@ -899,7 +899,7 @@ export class BlackboardService {
   flagHighlight(itemId: string, actor: string, note: string): LedgerEvent {
     const existing = this.getItem(itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${itemId}`);
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
     return this.appendEvent(actor, "highlight.flagged", { title: existing.title, note }, itemId);
   }
@@ -964,6 +964,17 @@ export class BlackboardService {
       "SELECT * FROM ledger_events WHERE ref_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1",
     ).get(itemId, kind) as Record<string, unknown> | undefined;
     return row ? rowToEvent(row) : null;
+  }
+
+  handleBriefings(itemId: string, actor: string, note: string): void {
+    this.transaction(() => {
+      const rows = this.db.prepare("SELECT id FROM briefings WHERE ref_item_id = ? AND status = 'open'")
+        .all(itemId) as Array<{ id: string }>;
+      for (const row of rows) {
+        this.db.prepare("UPDATE briefings SET status = 'handled' WHERE id = ?").run(row.id);
+        this.appendEvent(actor, "briefing.handled", { briefingId: row.id, note }, itemId);
+      }
+    });
   }
 
   listEvents(afterSeq = 0, limit = 100): LedgerEvent[] {

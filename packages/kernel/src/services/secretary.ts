@@ -239,9 +239,7 @@ export class SecretaryService {
     }) as BoardItem<DivergencePayload>;
 
     if (nextStatus === "resolved") {
-      this.db
-        .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
-        .run(existing.id);
+      this.board.handleBriefings(existing.id, actor, "分歧已处理");
       this.board.appendEvent(actor, "divergence.resolved", resolution, existing.id);
     }
 

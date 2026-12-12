@@ -441,6 +441,11 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             : String(body.agentId ?? body.owner ?? "member");
           const reason = typeof body.reason === "string" ? body.reason : undefined;
           const isSelfClaim = Boolean(tokenCtx) || body.self === true;
+          const existing = kernel.board.getItem(itemId);
+          if (existing?.owner === agentId) {
+            sendJson(req, res, 200, { item: existing });
+            return;
+          }
           if (tokenCtx && kernel.autonomy.getConfig().claimMode === "bid") {
             throw new KernelError(
               'Cards are allocated by the secretary in this mode; bid with keel bid <itemId> "<reason>" instead.',
@@ -694,7 +699,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
 
       sendJson(req, res, 404, { error: `Not found: ${method} ${pathname}`, code: "ROUTE_NOT_FOUND" });
     } catch (err) {
-      const statusCode = err instanceof KernelError ? err.statusCode : 400;
+      const statusCode = err instanceof KernelError ? err.statusCode : 500;
       const code = err instanceof KernelError ? err.code : "KERNEL_ERROR";
       const message = err instanceof Error ? err.message : String(err);
       sendJson(req, res, statusCode, { error: message, code });

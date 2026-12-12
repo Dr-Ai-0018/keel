@@ -12,7 +12,7 @@ import type {
   ReviewPolicy,
   SovereignDecisionInput,
 } from "@keel/shared";
-import { DEFAULT_AUTONOMY_CONFIG, DEFAULT_REVIEWER_ADAPTER_COST } from "../config/agents.ts";
+import { DEFAULT_AUTONOMY_CONFIG } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../infrastructure/process-runner.ts";
 import type { BlackboardService } from "./blackboard.ts";
@@ -305,9 +305,7 @@ export class AutonomyService {
     if (typeof lastSub?.by === "string" && this.runtime.getAgent(lastSub.by)?.role === "member") {
       return lastSub.by;
     }
-    const claimed = this.board
-      .listEvents()
-      .findLast((evt) => evt.kind === "owner.claimed" && evt.refId === item.id);
+    const claimed = this.board.latestItemEvent(item.id, "owner.claimed");
     const ownerFromLedger = typeof claimed?.payload.owner === "string" ? claimed.payload.owner : claimed?.actor;
     if (ownerFromLedger && this.runtime.getAgent(ownerFromLedger)?.role === "member") {
       return ownerFromLedger;
@@ -435,9 +433,7 @@ export class AutonomyService {
         payloadPatch: { resolution },
         reason: "conflict:resolved_by_member",
       });
-      this.db
-        .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
-        .run(div.id);
+      this.board.handleBriefings(div.id, resolvedBy, "合并冲突已解决");
       this.board.appendEvent(
         resolvedBy,
         "divergence.resolved",
@@ -512,9 +508,7 @@ export class AutonomyService {
       },
       reason: "conflict:no_escalation",
     });
-    this.db
-      .prepare(`UPDATE briefings SET status = 'handled' WHERE ref_item_id = ?`)
-      .run(divergence.id);
+    this.board.handleBriefings(divergence.id, "tianqing-secretary", "冲突处理已停止");
   }
 
   resolveItemAutonomy(item: BoardItem): {
@@ -765,8 +759,7 @@ export class AutonomyService {
         const rank = ranked.indexOf(agent.id);
         return rank < 0 ? ranked.length : rank;
       }
-      const rank = DEFAULT_REVIEWER_ADAPTER_COST.indexOf(agent.adapter);
-      return rank < 0 ? DEFAULT_REVIEWER_ADAPTER_COST.length : rank;
+      return 0;
     };
     const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
     const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
@@ -1404,6 +1397,7 @@ export class AutonomyService {
     if (!existing) {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
+    if (existing.owner === agentId) return { item: existing };
     if (existing.owner && existing.owner !== agentId) {
       this.board.appendEvent(
         agentId,
@@ -1738,7 +1732,7 @@ export class AutonomyService {
         idle: m.status === "idle" && (m.queueLength ?? 0) === 0,
         openCards: this.openCardCount(m.id),
         remainingCapacity: Number.isFinite(cap) ? cap : "unlimited",
-        thisRound: this.collectMemberStats(m.id),
+        runHistory: this.collectMemberStats(m.id),
       };
     });
     const prompt = [
@@ -1752,6 +1746,7 @@ export class AutonomyService {
       `Open cards: ${JSON.stringify(open.map((item) => ({ itemId: item.id, title: item.title, summary: item.summary.slice(0, 300) })))}`,
       `Bids: ${JSON.stringify(bids.map(({ itemId, agentId, reason }) => ({ itemId, agentId, reason })))}`,
       `Members: ${JSON.stringify(memberBriefs)}`,
+      "runHistory: completedRuns and avgDurationMs cover the latest 30 task runs; rejections counts all recorded change requests.",
       `Track record from past rounds:\n${this.config.memberProfileBrief || "(none yet)"}`,
     ].join("\n");
     const output = await this.runtime.invokeDirectForSecretary(brain, prompt, this.config.secretaryBrainTimeoutMs);
