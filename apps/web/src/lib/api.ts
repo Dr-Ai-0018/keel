@@ -107,6 +107,7 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
+  health: () => request<{ demo?: boolean }>("/api/health"),
   agents: () => request<{ agents: AgentDescriptor[] }>("/api/agents").then((r) => r.agents),
   board: () => request<{ items: BoardItem[] }>("/api/board").then((r) => r.items),
   async keel(): Promise<KeelNodeMeta[] | null> {

@@ -9,7 +9,7 @@ const MOCK = "/?loop=mock&tick=200";
 async function open(page: Page, url = MOCK) {
   await page.goto(url);
   await expect(page.getByRole("status").first()).toHaveText(/实时/, { timeout: 15_000 });
-  await expect(page.getByText("模拟内核", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 /** Create a card from the top bar; the new card's drawer opens by itself. */

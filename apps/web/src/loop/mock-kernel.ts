@@ -1136,6 +1136,7 @@ export class MockKernel {
       return { status: 404, body: { error: `Not found: ${method} ${path}`, code: "ROUTE_NOT_FOUND" } };
     }
 
+    if (method === "GET" && path === "/api/health") return { status: 200, body: { ok: true, demo: true } };
     if (method === "GET" && path === "/api/agents") {
       return {
         status: 200,

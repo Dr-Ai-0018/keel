@@ -63,14 +63,22 @@ function BudgetPill() {
 export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
   const ui = useUi();
   const connection = useSociety((s) => s.connection);
+  const demo = useSociety((s) => s.demo);
+  const sample = ui.view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const items = useSociety((s) => s.items);
   const intent = [...items.values()].find((item) => item.zone === "intent" && item.status === "active");
   const status = CONNECTION[connection];
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface/80 px-4 backdrop-blur-sm">
-      <div className="flex min-w-0 items-baseline gap-2.5">
+    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface/80 px-4 py-1.5 backdrop-blur-sm">
+      <div className="flex min-w-48 flex-1 items-center gap-2.5">
         <span className="text-[15px] font-semibold tracking-tight">Keel</span>
+        {(demo || LOOP_MOCK || sample) && (
+          <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-[12px] font-medium leading-5 text-attention"
+            title={LOOP_MOCK ? "刷新页面后重置演示数据" : demo ? "重启演示内核后重置数据" : "当前视图展示示例，操作仍会写入已连接的项目"}>
+            演示数据
+          </span>
+        )}
         {intent && (
           <button
             type="button"
@@ -83,12 +91,7 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-1">
-        {LOOP_MOCK && (
-          <span className="mr-1 rounded-full bg-attention-soft px-2 text-[11.5px] leading-[20px] font-medium text-attention" title="网页内的模拟内核，数据刷新即丢；去掉地址里的 ?loop=mock 回到真实内核">
-            模拟内核
-          </span>
-        )}
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
         <span className="mr-2 flex items-center gap-1.5 text-[12px] text-ink-2" role="status" aria-live="polite">
           <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
           {status.text}

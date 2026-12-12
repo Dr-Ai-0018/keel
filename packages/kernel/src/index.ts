@@ -1,4 +1,5 @@
 import { createKernel } from "./kernel.ts";
+import { logStoragePaths } from "./config/index.ts";
 import { createHttpServer } from "./api/server.ts";
 
 const kernel = createKernel();
@@ -6,7 +7,7 @@ const server = createHttpServer(kernel);
 
 server.listen(kernel.config.port, kernel.config.host, () => {
   console.log(`Keel Kernel listening at http://${kernel.config.host}:${kernel.config.port}`);
-  console.log(`SQLite blackboard: ${kernel.config.dbPath}`);
+  logStoragePaths(kernel.config);
 });
 
 function shutdown(): void {

@@ -11,6 +11,7 @@ async function writeArtifact(request: import("@playwright/test").APIRequestConte
 
 async function waitLive(page: Page) {
   await expect(page.getByRole("status")).toHaveText(/实时/, { timeout: 15_000 });
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {

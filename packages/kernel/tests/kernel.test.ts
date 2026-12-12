@@ -106,8 +106,9 @@ test("HTTP gateway exposes health, board, briefings, and sovereign endpoints", a
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
-    const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json() as Promise<{ ok: boolean }>);
+    const health = await fetch(`${baseUrl}/api/health`).then((r) => r.json() as Promise<{ ok: boolean; demo: boolean }>);
     assert.equal(health.ok, true);
+    assert.equal(health.demo, false);
 
     const intentRes = await fetch(`${baseUrl}/api/intent`, {
       method: "POST",

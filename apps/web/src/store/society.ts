@@ -21,6 +21,7 @@ export interface AgentRun {
 
 export interface SocietyState {
   connection: ConnectionState;
+  demo: boolean;
   loaded: boolean;
   error: string | null;
   items: KeelBoard;
@@ -103,6 +104,7 @@ function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {
 export class SocietyStore {
   private state: SocietyState = {
     connection: "connecting",
+    demo: false,
     loaded: false,
     error: null,
     items: new Map(),
@@ -224,7 +226,9 @@ export class SocietyStore {
 
   private async bootstrap(): Promise<void> {
     try {
-      const [agents, items, briefings, nodes] = await Promise.all([api.agents(), api.board(), api.briefings(), api.keel()]);
+      const [agents, items, briefings, nodes, health] = await Promise.all([
+        api.agents(), api.board(), api.briefings(), api.keel(), api.health(),
+      ]);
       const history: LedgerEvent[] = [];
       let after = 0;
       for (;;) {
@@ -239,6 +243,7 @@ export class SocietyStore {
       this.bootstrapped = true;
       this.set({
         loaded: true,
+        demo: health.demo === true,
         error: null,
         connection: "live",
         agents,
@@ -310,11 +315,11 @@ export class SocietyStore {
         if (page.length < 500) break;
       }
       if (refreshSnapshots) {
-        const [agents, items, briefings, nodes] = await Promise.all([
-          api.agents(), api.board(), api.briefings(), this.state.items.keelNodes ? undefined : api.keel(),
+        const [agents, items, briefings, nodes, health] = await Promise.all([
+          api.agents(), api.board(), api.briefings(), this.state.items.keelNodes ? undefined : api.keel(), api.health(),
         ]);
         const structure = nodes ? new Map(nodes.map((node) => [node.itemId, node])) : this.state.items.keelNodes;
-        this.set({ agents, items: boardSnapshot(items, structure), briefings });
+        this.set({ agents, items: boardSnapshot(items, structure), briefings, demo: health.demo === true });
         void this.refreshAutonomy();
       }
       this.set({ connection: "live", error: null });

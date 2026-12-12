@@ -10,7 +10,7 @@ const MOCK = "/?loop=mock&tick=300";
 async function open(page: Page, url = MOCK) {
   await page.goto(url);
   await expect(page.getByRole("status").first()).toHaveText(/实时/, { timeout: 15_000 });
-  await expect(page.getByText("模拟内核", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 async function createCard(page: Page, title: string, opts: { summary?: string; selfClaim?: boolean; review?: "用户复核" | "成员互审" | "免复核" } = {}): Promise<Locator> {
