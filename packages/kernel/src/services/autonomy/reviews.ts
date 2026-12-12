@@ -461,7 +461,7 @@ export class ReviewService {
     }
 
     if (verdict === "approve") {
-      const merge = this.context.worktree.mergeWorktree(existing, this.context.runtime.getWorkspaceDir());
+      const merge = this.context.worktree.mergeForApproval(existing, this.context.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { item: this.context.board.getItem(itemId)!, mergeConflict: true };
       }
@@ -640,7 +640,7 @@ export class ReviewService {
 
     // Option 1: Adopt current submission -> merge worktree first, then mark reviewed/approved & resolved.
     if (input.chosenOptionId === "opt-accept") {
-      const merge = this.context.worktree.mergeWorktree(refItem, this.context.runtime.getWorkspaceDir());
+      const merge = this.context.worktree.mergeForApproval(refItem, this.context.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { refItem: this.context.board.getItem(refItemId), mergeConflict: true };
       }

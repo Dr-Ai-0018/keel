@@ -322,7 +322,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const comment = typeof body.comment === "string" ? body.comment : "";
         const existingItem = kernel.board.getItem(itemId);
         if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
-          const merge = kernel.worktree.mergeWorktree(existingItem, kernel.runtime.getWorkspaceDir());
+          const merge = kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());
           if (merge.conflict) {
             sendJson(req, res, 409, {
               error: `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`,

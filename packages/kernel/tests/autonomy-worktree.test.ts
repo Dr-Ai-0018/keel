@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { createKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
 import { extractJsonFromText } from "../src/services/autonomy.ts";
-import { formatCommitMessage } from "../src/services/worktree.ts";
+import { formatCommitMessage, WorktreeService } from "../src/services/worktree.ts";
 import { parseClaudeEvents } from "../src/adapters/cli-harness.ts";
 import { parseAgyEvents, parseDshEvents, parsePiEvents } from "../src/adapters/extra-harnesses.ts";
 import { buildSafeEnv, isHostSessionEnvKey } from "../src/infrastructure/process-runner.ts";
@@ -35,6 +35,69 @@ function createTempGitRepo(): string {
   runGit(dir, ["add", "."]);
   runGit(dir, ["commit", "-m", "chore: init"]);
   return dir;
+}
+
+for (const problem of ["broken index", "missing directory", "changed base directory"]) {
+  test(`merge preserves pending work with a ${problem}`, (context) => {
+    const repo = createTempGitRepo();
+    const baseDir = `${repo}-copies`;
+    const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repo }, { autoWake: false });
+    context.after(() => {
+      kernel.close();
+      for (const folder of [repo, baseDir]) fs.rmSync(folder, { recursive: true, force: true });
+    });
+    kernel.worktree.updateConfig({ enabled: true, baseDir });
+    const task = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Merge", summary: "Ready", author: "human-owner" });
+    const info = kernel.worktree.ensureWorktree(task, repo)!;
+    fs.writeFileSync(path.join(info.path, "result.txt"), "ready");
+    const moved = path.join(baseDir, "moved");
+    if (problem === "broken index") {
+      fs.writeFileSync(path.join(runGit(info.path, ["rev-parse", "--absolute-git-dir"]), "index"), "broken");
+    } else {
+      runGit(info.path, ["add", "."]);
+      runGit(info.path, ["commit", "-m", "result"]);
+      if (problem === "missing directory") fs.renameSync(info.path, moved);
+    }
+    const service = new WorktreeService(kernel.board, { enabled: true, baseDir: problem === "changed base directory" ? `${repo}-other` : baseDir });
+    const result = service.mergeWorktree(task, repo);
+    if (problem === "changed base directory" && result.ok) {
+      assert.equal(fs.readFileSync(path.join(repo, "result.txt"), "utf8"), "ready");
+    } else {
+      assert.equal(result.ok, false);
+      assert.match(result.error!, problem === "broken index" ? /git status/ : /工作副本/);
+      assert.equal(kernel.board.latestItemEvent(task.id, "worktree.merged"), null);
+      assert.equal(fs.existsSync(path.join(problem === "missing directory" ? moved : info.path, "result.txt")), true);
+    }
+  });
+}
+
+for (const entry of ["peer", "human", "decision"]) {
+  test(`${entry} approval keeps the submission open after a failed merge and permits retry`, async (context) => {
+    const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false });
+    context.after(() => kernel.close());
+    const task = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Merge", summary: "Ready", author: "human-owner" });
+    kernel.board.submitItem(task.id, "writer", "Ready");
+    const dispute = entry === "decision" ? kernel.autonomy.submitPeerReview(task.id, "peer", "escalate", "Check").divergence : null;
+    const server = createHttpServer(kernel);
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    context.after(() => { server.close(); });
+    const approve = async () => {
+      if (dispute) return kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" });
+      if (entry === "peer") return kernel.autonomy.submitPeerReview(task.id, "peer", "approve", "OK");
+      const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/items/${task.id}/review`, {
+        method: "POST", body: JSON.stringify({ verdict: "approve" }),
+      });
+      if (!response.ok) throw new Error(`${response.status} ${(await response.json()).code}`);
+    };
+    kernel.worktree.mergeWorktree = () => ({ ok: false, error: "git add failed" });
+    await assert.rejects(approve(), /git add failed|409 WORKTREE_MERGE_FAILED/);
+    assert.equal(kernel.board.getItem(task.id)?.ownerState, "reviewing");
+    assert.equal(kernel.board.latestItemEvent(task.id, "worktree.merge_blocked")?.payload.reason, "git add failed");
+    if (dispute) assert.notEqual(kernel.board.getItem(dispute.id)?.status, "resolved");
+    kernel.worktree.mergeWorktree = () => ({ ok: true });
+    await approve();
+    assert.equal(kernel.board.getItem(task.id)?.status, "resolved");
+  });
 }
 
 test("secretary recommendation uses brain JSON with fence tolerance and falls back to rules", async () => {
