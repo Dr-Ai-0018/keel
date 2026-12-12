@@ -57,18 +57,30 @@ export class ReviewService {
     if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
     const item = this.context.board.getItem(itemId);
     if (!item) throw new KernelError("Task not found.", 404);
-    const merge = ctx.skipReview ? this.context.worktree.mergeWorktree(item, this.context.runtime.getWorkspaceDir()) : null;
+    const workspace = this.context.runtime.getWorkspaceDir();
+    const outside = this.context.worktree.outsideAllowedPaths(item, workspace, ctx.sharedCwd);
+    const skipReview = ctx.skipReview && outside?.length === 0;
+    const merge = skipReview ? this.context.worktree.mergeWorktree(item, workspace) : null;
     const mergeFailed = merge?.ok === false;
     if (mergeFailed && !merge.conflict) {
       this.context.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
     }
     const submission = this.context.board.submitItem(itemId, agentId, summary, {
-      runId, skipReview: ctx.skipReview, mergeFailed,
+      runId, skipReview, mergeFailed,
     });
     this.context.runtime.markRunSubmitted(runId, summary);
     if (mergeFailed) return { ...submission, mergeConflict: true };
-    if (ctx.skipReview) return submission;
+    if (skipReview) return submission;
+    if (outside === null || outside.length) return { ...submission, ...this.stopForScope(submission.item, outside) };
     return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
+  }
+
+  private stopForScope(item: BoardItem, outside: string[] | null) {
+    if (outside === null) {
+      this.stallReview(item, "无法读取 Git 改动，请人工核对改动范围。");
+      return { item: this.context.board.getItem(item.id)! };
+    }
+    return this.submitPeerReview(item.id, "tianqing-secretary", "changes", `以下文件超出允许的改动范围，请撤销这些改动：\n${outside.join("\n")}`);
   }
 
   private handleSubmission(
@@ -152,6 +164,14 @@ export class ReviewService {
     preferredReviewer?: string,
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
+    if (item.payload.selfCheck) {
+      const workspace = this.context.runtime.getAgent(authorId)?.cwd ?? this.context.runtime.getWorkspaceDir();
+      const outside = this.context.worktree.outsideAllowedPaths(item, workspace);
+      if (outside === null || outside.length) {
+        this.stopForScope(item, outside);
+        return {};
+      }
+    }
     const acceptanceCommand =
       typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
     if (this.context.config.preReviewCheck && acceptanceCommand) {

@@ -66,6 +66,7 @@ export interface CreateItemInput {
   kind?: string;
   keel?: KeelPayload;
   critical?: boolean;
+  allowedPaths?: string[];
   autonomy?: ItemAutonomy;
 }
 

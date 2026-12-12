@@ -44,6 +44,7 @@ export interface AgentAdapter {
 
 export interface RunTokenContext {
   runId: string;
+  sharedCwd?: string;
   agentId: string;
   itemId: string | null;
   purpose: RunPurpose;

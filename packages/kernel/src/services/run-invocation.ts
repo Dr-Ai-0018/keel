@@ -49,14 +49,19 @@ export class RunInvocation {
     if (!worktree) return;
     const { purpose, agentId } = context;
     const onDivergence = packet.slice?.kind === "divergence";
-    if ((purpose === "task" || purpose === "self_check") && packet.slice && !onDivergence && options.useWorktree !== false) {
+    if ((purpose === "task" || purpose === "self_check") && packet.slice && !onDivergence) {
       try {
-        const checkout = await worktree.ensureWorktreeAsync(packet.slice, baseCwd);
-        if (checkout) this.cwd = checkout.path;
+        const checkout = options.useWorktree !== false && await worktree.ensureWorktreeAsync(packet.slice, baseCwd);
+        if (checkout) {
+          this.cwd = checkout.path;
+          return;
+        }
       } catch (error) {
         board.flagHighlight(packet.slice.id, "tianqing-secretary",
           `创建工作副本失败，已退回共享目录：${error instanceof Error ? error.message : String(error)}`);
       }
+      context.sharedCwd = baseCwd;
+      worktree.rememberSharedBase(packet.slice, baseCwd);
       return;
     }
     const temporary = purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review"

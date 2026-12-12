@@ -77,7 +77,7 @@ function runGit(cwd: string, args: string[]): GitResult {
   });
   return {
     status: res.status,
-    stdout: (res.stdout ?? "").trim(),
+    stdout: args.includes("-z") ? res.stdout ?? "" : (res.stdout ?? "").trim(),
     stderr: (res.stderr ?? "").trim(),
   };
 }
@@ -342,6 +342,33 @@ export class WorktreeService {
       item.id,
     );
     return info;
+  }
+
+  rememberSharedBase(item: BoardItem, cwd: string): void {
+    if (!Array.isArray(item.payload.allowedPaths) || !item.payload.allowedPaths.length || item.payload.scopeBase) return;
+    const head = runGit(cwd, ["rev-parse", "--verify", "HEAD"]);
+    if (head.status === 0) {
+      this.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: { scopeBase: head.stdout } });
+    }
+  }
+
+  outsideAllowedPaths(item: BoardItem, workspaceDir: string, sharedCwd?: string): string[] | null {
+    const allowed = item.payload.allowedPaths;
+    if (!Array.isArray(allowed) || !allowed.length) return [];
+    if (allowed.some((entry) => typeof entry !== "string" || !entry.trim())) return null;
+    const rules = allowed.map((entry: string) => entry.trim().replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/+$/, ""));
+    const info = sharedCwd ? null : this.findOrRecoverWorktree(item.id, workspaceDir);
+    const cwd = info?.path ?? this.detectRepoRoot(sharedCwd ?? workspaceDir);
+    if (!cwd) return null;
+    const sharedBase = item.payload.scopeBase;
+    if (!info && (typeof sharedBase !== "string" || !/^[a-f0-9]{40,64}$/.test(sharedBase))) return null;
+    const base = info ? ["--merge-base", info.targetBranch] : [String(sharedBase)];
+    const tracked = runGit(cwd, ["diff", "--name-only", "--no-renames", "-z", ...base, "--"]);
+    const untracked = runGit(cwd, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    if (tracked.status !== 0 || untracked.status !== 0) return null;
+    const files = new Set((tracked.stdout + untracked.stdout).split("\0").filter(Boolean));
+    return [...files].filter((file) => !rules.some((rule) =>
+      file === rule || file.startsWith(`${rule}/`) || path.posix.matchesGlob(file, rule)));
   }
 
   getDiffSummary(itemId: string, workspaceDir: string, maxChars = 12_000): string | null {

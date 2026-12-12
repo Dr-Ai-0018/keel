@@ -68,7 +68,7 @@ test("self-check cannot submit through HTTP or a result block before peer review
 
 test("members can edit task notes but only a secretary or human can change review settings", async (t) => {
   const statuses: number[] = [];
-  const fields = ["autonomy", "skipReview", "acceptanceCommand", "rejectionCount", "selfCheck", "spotCheck",
+  const fields = ["autonomy", "skipReview", "acceptanceCommand", "allowedPaths", "scopeBase", "rejectionCount", "selfCheck", "spotCheck",
     "failedReviewers", "reviewStalled", "lastSubmission", "lastReview", "activeConflictRunId", "needsApproval"];
   const { kernel, item } = await setup(t, async (prompt, send, id) => {
     if (prompt === "member") {

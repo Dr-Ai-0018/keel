@@ -99,7 +99,7 @@ function requireRunOwner(tokenCtx: RunTokenContext | null, runId: string): RunTo
 }
 
 const managedFields = new Set([
-  "autonomy", "critical", "skipReview", "acceptanceCommand", "timeoutMs", "needsApproval",
+  "autonomy", "critical", "skipReview", "acceptanceCommand", "allowedPaths", "timeoutMs", "needsApproval",
   "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
   "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
@@ -107,12 +107,20 @@ const managedFields = new Set([
 ]);
 
 function checkTaskFields(kernel: KeelKernel, auth: RunTokenContext | null, payload: Record<string, unknown>): void {
+  if ("scopeBase" in payload) throw new KernelError("The task comparison base is managed by the kernel.", 403);
   if (payload.critical !== undefined && typeof payload.critical !== "boolean") {
     throw new KernelError("critical must be a boolean.", 400);
   }
-  if (!auth || kernel.runtime.getAgent(auth.agentId)?.role === "secretary") return;
-  const field = Object.keys(payload).find((key) => managedFields.has(key));
-  if (field) throw new KernelError(`Only a human or secretary can set ${field}.`, 403);
+  if (auth && kernel.runtime.getAgent(auth.agentId)?.role !== "secretary") {
+    const field = Object.keys(payload).find((key) => managedFields.has(key));
+    if (field) throw new KernelError(`Only a human or secretary can set ${field}.`, 403);
+  }
+  const paths = payload.allowedPaths;
+  if (paths !== undefined && (!Array.isArray(paths) || paths.some((entry) =>
+    typeof entry !== "string" || !entry.trim() || /^(?:[a-z]:|[\\/])/i.test(entry.trim()) ||
+    entry.includes("\0") || entry.split(/[\\/]/).includes("..")))) {
+    throw new KernelError("allowedPaths must be a list of relative paths or glob patterns.", 400);
+  }
 }
 
 export function createHttpServer(kernel: KeelKernel): http.Server {
