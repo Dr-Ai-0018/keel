@@ -270,6 +270,8 @@ test("default reviews use availability and require explicit self-check configura
   const service = kernel.autonomy.reviews;
   assert.equal(service.pickPeerReviewer("author")?.id, "reviewer");
   kernel.autonomy.updateConfig({ reviewerCostRank: ["local", "reviewer"], selfCheckAdapters: ["mock"] });
+  assert.equal(service.pickPeerReviewer("author")?.id, "reviewer");
+  kernel.db.exec("UPDATE agents SET status = 'idle' WHERE id = 'local'");
   assert.equal(service.pickPeerReviewer("author")?.id, "local");
   assert.deepEqual(kernel.autonomy.getConfig().selfCheckAdapters, ["mock"]);
 });
