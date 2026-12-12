@@ -420,7 +420,8 @@ export class BlackboardService {
     }
     this.db
       .prepare(
-        `UPDATE board_items SET status = 'superseded', superseded_by = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE board_items SET status = 'superseded', superseded_by = ?, updated_at = ?,
+         payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`,
       )
       .run(newId, nowIso(), oldId);
 
@@ -947,7 +948,8 @@ export class BlackboardService {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
     this.db
-      .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ? WHERE id = ?`)
+      .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
+        payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }

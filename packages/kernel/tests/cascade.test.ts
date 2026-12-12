@@ -242,6 +242,19 @@ for (const action of ["submit", "cancel"] as const) {
   });
 }
 
+test("a superseded or manually blocked task no longer waits for a transfer", (context) => {
+  const { kernel, task } = setup(context);
+  const waiting = () => {
+    const item = kernel.board.claimOwner(task().id, "author");
+    return kernel.board.waitForTransfer(item, { from: "author", targetTier: 2, since: Date.now(), reason: "failed", hasSubmission: false });
+  };
+  const replaced = waiting();
+  const blocked = waiting();
+  kernel.board.supersedeItem(replaced.id, task().id, "human-owner", "replaced");
+  kernel.board.flagBlocked(blocked.id, "author", "missing input");
+  for (const item of [replaced, blocked]) assert.ok(!kernel.board.getItem(item.id)!.payload.pendingEscalation);
+});
+
 test("a stale transfer marker cannot strand a rejected submission in review", (context) => {
   const { kernel, member, task } = setup(context);
   member("author", 0);
@@ -302,9 +315,10 @@ test("a timed out failed run can be retried but not accepted as a submission", a
   await kernel.runtime.waitIdle();
   kernel.autonomy.triggerSwarmOffers();
   const decision = kernel.board.listItems({ zone: "divergences" })[0]!;
+  assert.equal(kernel.secretary.listBriefings("open").length, 1);
   assert.equal(decision.payload.reason, "task_transfer_failed");
   assert.doesNotMatch(JSON.stringify(decision.payload.options), /opt-accept/);
-  kernel.secretary.applySovereignDecision({ divergenceId: decision.id, action: "adopt", chosenOptionId: "retry" });
+  kernel.secretary.applySovereignDecision({ divergenceId: decision.id, action: "adopt", chosenOptionId: "retry", note: "" });
   await kernel.runtime.waitIdle();
   assert.equal(attempts, 2);
   assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");

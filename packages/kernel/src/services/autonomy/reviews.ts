@@ -503,6 +503,7 @@ export class ReviewService {
       actor: reviewerId,
       payloadPatch: {
         rejectionCount,
+        pendingEscalation: null,
         lastReview: {
           verdict,
           comment,
@@ -535,7 +536,6 @@ export class ReviewService {
       this.escalateReviewToHuman(reviewing, secretary, reason, Number(item.payload.rejectionCount ?? 0));
       return;
     }
-    this.context.board.flagBlocked(item.id, secretary, reason);
     this.context.board.openDivergence(secretary, `任务转交失败：${item.title}`, reason, [
       { id: "retry", proposedBy: item.owner!, label: "让原负责人重试", rationale: "在现有工作副本上继续。" },
       { id: "pause", proposedBy: secretary, label: "暂停任务", rationale: "保留当前进度，稍后手动分配。" },
