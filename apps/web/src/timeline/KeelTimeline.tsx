@@ -77,7 +77,7 @@ export function KeelTimeline() {
 
   return (
     <section aria-label={PRODUCT_LABEL.activity} className="shrink-0 border-t border-line bg-surface">
-      <div className="flex h-10 items-center gap-3 px-4">
+      <div className="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1">
         <button
           id="activity-toggle"
           type="button"
@@ -90,8 +90,10 @@ export function KeelTimeline() {
           {PRODUCT_LABEL.activity}
         </button>
         {target && (
-          <button type="button" className="btn h-7 min-h-0" onClick={() => ui.openActivity(null)}>
-            {target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)} {t("keelTimeline.clearFilter")}</button>
+          <button type="button" className="btn h-7 min-h-0 max-w-[55%]" onClick={() => ui.openActivity(null)}>
+            <span className="truncate">{target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)}</span>
+            <span className="shrink-0">{t("keelTimeline.clearFilter")}</span>
+          </button>
         )}
         {!open && latest && (
           <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
@@ -100,7 +102,7 @@ export function KeelTimeline() {
           </p>
         )}
         {open && (
-          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto" role="group" aria-label={t("keelTimeline.filterActivity")}>
+          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto max-sm:basis-full" role="group" aria-label={t("keelTimeline.filterActivity")}>
             {FILTERS.map((f) => (
               <button
                 key={f.key}

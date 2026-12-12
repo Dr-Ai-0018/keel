@@ -325,7 +325,7 @@ export function SocietyCanvas({
       rectOf,
     });
     return () => onReady(null);
-  }, [flow, onReady, rectOf]);
+  }, [flow, onReady, rectOf, framing]);
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
@@ -347,9 +347,6 @@ export function SocietyCanvas({
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onMove={onMove}
-          onInit={(instance) => {
-            setLevel(zoomLevelOf(instance.getZoom()));
-          }}
           onNodeDragStop={onNodeDragStop}
           onNodeMouseEnter={(_, node) => node.type !== "territory" && node.type !== "rest" && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
@@ -357,8 +354,6 @@ export function SocietyCanvas({
           onNodeDoubleClick={(event, node) => {
             if (node.type !== "territory" && node.type !== "rest") onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
-          fitView
-          fitViewOptions={{ padding: 0.12, maxZoom: 0.9 }}
           minZoom={0.2}
           maxZoom={2}
           nodesConnectable={false}
@@ -384,7 +379,7 @@ export function SocietyCanvas({
             ariaLabel={t("societyCanvas.minimap")}
             nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
-            maskColor="rgb(243 242 238 / 0.7)"
+            maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={{ width: 168, height: 112 }}
           />
           <AgentLayer members={members} spots={spots} />

@@ -12,6 +12,17 @@ test("shared activity and assistant stay available across views", async ({ page 
   await expect(page.getByRole("button", { name: "回到全景", exact: true })).toHaveCount(1);
 });
 
+test("member activity stays filtered across views", async ({ page }) => {
+  await page.goto("/?loop=mock");
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.getByRole("button", { name: /Codex/ }).click();
+  await page.getByRole("button", { name: "在时间线中查看此成员" }).click();
+  await expect(page.locator("#keel-ledger")).toBeVisible();
+  await page.getByRole("button", { name: "路线图", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Codex · 清除筛选/ })).toBeVisible();
+  await expect(page.locator("#activity-toggle")).toHaveAttribute("aria-expanded", "true");
+});
+
 test("task details start with actions and link recent activity to the filtered timeline", async ({ page }) => {
   await page.goto("/?loop=mock");
   await expect(page.getByRole("status").first()).toHaveText(/实时/);
@@ -21,6 +32,9 @@ test("task details start with actions and link recent activity to the filtered t
   const drawer = page.getByRole("dialog", { name: "筛选活动测试" });
   await expect(drawer.getByRole("form", { name: "分配任务" })).toBeVisible();
   await expect(drawer.locator("details[open]")).toHaveCount(0);
+  await expect(drawer.locator("summary").filter({ hasText: "工作副本" })).toHaveCount(0);
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
+  await expect(drawer.getByLabel("审核方式")).toBeVisible();
   await drawer.getByRole("button", { name: "在时间线中查看此任务" }).click();
   await expect(drawer).toHaveCount(0);
   await expect(page.locator("#activity-toggle")).toBeFocused();

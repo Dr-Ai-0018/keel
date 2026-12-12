@@ -17,10 +17,6 @@ import { CURRENT_ID, deriveFromBoard, snapshotAt } from "./source";
 import { useRoadmapCamera } from "./useRoadmapCamera";
 import { useRoadmapReplay } from "./useRoadmapReplay";
 
-const RAIL_W = 296;
-/** The default framing never shrinks the text below this; Ctrl+wheel can still go to 0.45. */
-const FIT_MIN = 0.6;
-
 const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
 const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
 /** Two ways to look at the same keel: the working structure, or the whole dragon at a glance. */
@@ -94,7 +90,7 @@ export function KeelView() {
       const inView = layout.vertebrae.find((v) => v.node.id === id) ?? layout.lanes.find((l) => l.node.id === id);
       if (inView) {
         const el = stageRef.current;
-        if (el) setCam((c) => ({ ...c, x: (el.clientWidth - RAIL_W) / 2 - inView.x * c.k, y: el.clientHeight / 2 - inView.y * c.k }));
+        if (el) setCam((c) => ({ ...c, x: el.clientWidth / 2 - inView.x * c.k, y: el.clientHeight / 2 - inView.y * c.k }));
       } else {
         // Deeper than what is open here: drill to its parent first.
         const p = findPath(tree.root, id);
@@ -180,11 +176,11 @@ export function KeelView() {
   const isRoot = path.length === 1;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="grid h-full grid-rows-[minmax(0,2fr)_minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_320px] md:grid-rows-[minmax(0,1fr)_auto]">
       <div
         ref={stageRef}
         data-look={look}
-        className={`keel-stage relative min-h-0 flex-1 overflow-hidden ${look === "structure" ? "cursor-grab active:cursor-grabbing" : ""}`}
+        className={`keel-stage relative min-h-0 min-w-0 overflow-hidden max-md:mt-16 ${look === "structure" ? "cursor-grab active:cursor-grabbing" : ""}`}
         style={{ backgroundPosition: `${cam.x}px ${cam.y}px`, backgroundSize: `${22 * cam.k}px ${22 * cam.k}px` }}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -194,7 +190,7 @@ export function KeelView() {
         aria-label={t("keelView.roadmapTasks")}
       >
         {look === "atlas" && (
-          <div className="absolute inset-y-0 left-0 p-6" style={{ right: RAIL_W + 24 }}>
+          <div className="absolute inset-0 p-6">
             <DragonAtlas
               tree={tree}
               onSelect={(id) => {
@@ -312,7 +308,7 @@ export function KeelView() {
         </AnimatePresence>
         )}
 
-        <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
+        <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
           <div role="group" aria-label={t("keelView.roadmapDisplay")} className="panel flex items-center gap-0.5 rounded-full p-0.5 text-body shadow-[var(--shadow-float)]">
             {(["structure", "atlas"] as const).map((l) => (
               <button
@@ -335,8 +331,8 @@ export function KeelView() {
           )}
         </div>
 
-        <KeelRail tree={tree} focus={focus} onLocate={locate} onRevealLoose={revealLoose} width={RAIL_W} />
       </div>
+      <KeelRail tree={tree} focus={focus} onLocate={locate} onRevealLoose={revealLoose} />
 
       <ReplayBar disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
     </div>

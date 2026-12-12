@@ -28,6 +28,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const items = useSociety((s) => s.items);
   const events = useSociety((s) => s.events);
   const support = useSociety((s) => s.loopSupport);
+  const hasWorktree = useSociety((state) => Boolean(state.autonomyLedger.worktrees[item.id]));
   const latest = useLatestRuns().get(item.id);
   const live = latest && (latest.state === "queued" || latest.state === "running") ? latest : undefined;
   const queues = useQueueLengths();
@@ -143,9 +144,19 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
       {item.status === "active" && !reviewing && !live && <AssignForm item={item} parent={hasChildren(item, items) || readKeelPayload(item).keel.kind === "milestone"} disabled={unsupported} />}
 
-      <DetailGroup title={t("itemLoopPanel.runAndRecommendationHistory")}><RunHistory item={item} /></DetailGroup>
-      <DetailGroup title={t("itemLoopPanel.workingCopy")}><WorktreeBox item={item} /></DetailGroup>
-      <DetailGroup title={t("itemLoopPanel.automationSettings")}><ItemAutonomyEditor item={item} /></DetailGroup>
+      {!unsupported && (
+        <DetailGroup title={t("itemLoopPanel.runAndRecommendationHistory")}>
+          <RunHistory item={item} />
+        </DetailGroup>
+      )}
+      {hasWorktree && (
+        <DetailGroup title={t("itemLoopPanel.workingCopy")}>
+          <WorktreeBox item={item} />
+        </DetailGroup>
+      )}
+      <DetailGroup title={t("itemLoopPanel.automationSettings")}>
+        <ItemAutonomyEditor item={item} />
+      </DetailGroup>
     </section>
   );
 }

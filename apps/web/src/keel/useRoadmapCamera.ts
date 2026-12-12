@@ -1,7 +1,6 @@
-import { useCallback,useEffect,useLayoutEffect,useRef,useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { SKULL,type KeelLayout } from "./layout";
 
-const RAIL_W = 296;
 const FIT_MIN = 0.6;
 interface Camera { x: number; y: number; k: number }
 
@@ -11,7 +10,7 @@ export function useRoadmapCamera(layout: KeelLayout, focusId: string, look: stri
   const fit = useCallback((l: KeelLayout) => {
     const el = stageRef.current;
     if (!el) return;
-    const w = el.clientWidth - RAIL_W - 24;
+    const w = el.clientWidth;
     const h = el.clientHeight;
     const { minX, maxX, minY, maxY } = l.bounds;
     // The whole level if it fits at a readable size; otherwise read "now" at full size

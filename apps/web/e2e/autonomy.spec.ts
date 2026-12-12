@@ -20,8 +20,6 @@ async function createCard(page: Page, title: string, opts: { summary?: string; s
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
   await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
-  await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
-  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
   return drawer;
 }
 
@@ -107,7 +105,7 @@ test("self-claim + peer review: a member takes the card, a peer sends it back, t
   const drawer = await createCard(page, title, { selfClaim: true, review: "成员交叉审核" });
 
   // Members are offered the card; Claude (代码) takes it, the others are too late.
-  const claim = drawer.getByLabel("主动认领");
+  const claim = drawer.getByLabel("主动认领", { exact: true });
   await expect(claim).toContainText(/Claude (?:主动认领了|曾主动认领)此任务：具备代码能力/, { timeout: 10_000 });
   await expect(claim).toContainText("认领未成功， Claude 已认领");
   // Review history remains visible after the short live status has ended.
@@ -124,6 +122,7 @@ test("self-claim + peer review: a member takes the card, a peer sends it back, t
   await expect(drawer.getByRole("list", { name: "运行记录" }).locator(':scope > li[data-purpose="swarm_offer"]').first()).toContainText("认领邀请");
 
   // Its worktree merged back.
+  await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
   const wt = drawer.getByRole("group", { name: "工作副本" });
   await expect(wt).toContainText("已合并到 main");
   await expect(wt.getByLabel("分支")).toHaveText(/^keel\//);
@@ -146,6 +145,7 @@ test("a self-claimable card is marked on the canvas and the list; with autonomy 
   await open(page);
   const title = `可主动认领标记 ${Date.now()}`;
   const drawer = await createCard(page, title, { selfClaim: true });
+  await drawer.locator("summary").filter({ hasText: "自动化设置" }).click();
   await expect(drawer.getByRole("group", { name: "自治设置" })).toContainText("可主动认领");
   await page.keyboard.press("Escape");
   const node = page.getByRole("group", { name: `${title}，按回车查看详情` });
@@ -312,6 +312,7 @@ test("worktree conflict: approving reports it in Chinese, the drawer lists the f
   await drawer.getByRole("form", { name: "分配任务" }).getByLabel("负责人").selectOption("claude-member");
   await drawer.getByRole("button", { name: "分配" }).click();
 
+  await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
   const wt = drawer.getByRole("group", { name: "工作副本" });
   await expect(wt).toContainText("工作中");
   await expect(wt.getByLabel("分支")).toHaveText(/^keel\//);

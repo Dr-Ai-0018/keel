@@ -76,7 +76,7 @@ export function ReplayBar({
 
   if (disabled) {
     return (
-      <footer className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 text-body text-ink-3">
+      <footer className="col-span-full flex min-h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-1 text-body text-ink-3">
         <span className="grid size-[26px] place-items-center rounded-full bg-ink/10 text-ink-3" aria-hidden="true">
           <Play size={11} strokeWidth={2.4} />
         </span>
@@ -88,7 +88,7 @@ export function ReplayBar({
 
   return (
     <footer
-      className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4"
+      className="col-span-full flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4"
       onPointerEnter={onActivate}
       onFocusCapture={onActivate}
       aria-label={t("roadmapNodes.replay")}
@@ -146,7 +146,7 @@ export function ReplayBar({
         />
       </div>
 
-      <p className="w-[340px] shrink-0 truncate text-label text-ink-3" aria-live="polite">
+      <p className="max-md:sr-only w-[min(340px,30vw)] shrink-0 truncate text-label text-ink-3" aria-live="polite">
         {loading
           ? t("replayBar.loadingActivity")
           : value === null

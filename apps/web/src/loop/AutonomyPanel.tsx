@@ -320,7 +320,6 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
   const config = useSociety((s) => s.autonomy);
   const support = useSociety((s) => s.autonomySupport);
   const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
-  const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const bodyId = useId();
   const own = readItemAutonomy(item);
@@ -343,21 +342,12 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
   const summary = [resolved.selfClaim ? PRODUCT_LABEL.claimable : t("autonomyPanel.notAvailableToClaim"), REVIEW_LABEL[resolved.review] + (resolved.review === "peer" && resolved.reviewer ? t("common.parenthetical", { text: actorName(resolved.reviewer) }) : ""), resolved.useWorktree ? t("autonomyPanel.isolatedCopy") : t("autonomyPanel.sharedDirectory")].join(" · ");
 
   return (
-    <div className="rounded-[10px] border border-line" role="group" aria-label={t("createItemSheet.automationSettings")}>
-      <button type="button" aria-expanded={open} aria-controls={bodyId} onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-body hover:bg-ink/[0.02]">
-        <span className="font-semibold">{t("keelTimeline.automation")}</span>
-        <span className="min-w-0 flex-1 truncate text-ink-3">{summary}</span>
-        {saving && <span className="text-meta text-ink-3">{t("autonomySheet.saving")}</span>}
-        <span className="text-meta text-ink-3">{open ? t("secretaryDock.collapse") : t("autonomyPanel.edit")}</span>
-      </button>
-      {open && (
-        <div id={bodyId} className="border-t border-line px-3 py-2.5">
-          {unsupported && <p className="mb-2 text-label text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
-          {locked && !unsupported && <p className="mb-2 text-label text-ink-3">{t("autonomyPanel.thisTaskHasEndedAutomationSettingsAreRead")}</p>}
-          <AutonomyFields value={own} onChange={(next) => void save(next)} disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
-          {config && !config.enabled && !unsupported && <p className="mt-2 text-meta leading-relaxed text-ink-3">{t("autonomyPanel.projectAutomationIsDisabledEnableSelfAssignmentIn")}</p>}
-        </div>
-      )}
+    <div className="space-y-2 pb-2" role="group" aria-label={t("createItemSheet.automationSettings")}>
+      <p className="text-label text-ink-3" role="status">{saving ? t("autonomySheet.saving") : summary}</p>
+      {unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
+      {locked && !unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.thisTaskHasEndedAutomationSettingsAreRead")}</p>}
+      <AutonomyFields value={own} onChange={(next) => void save(next)} disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
+      {config && !config.enabled && !unsupported && <p className="text-meta leading-relaxed text-ink-3">{t("autonomyPanel.projectAutomationIsDisabledEnableSelfAssignmentIn")}</p>}
     </div>
   );
 }

@@ -41,7 +41,8 @@ export function App() {
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
-  const empty = useSociety((s) => s.loaded && !s.demo && s.items.size === 0) && view !== "keel";
+  const sample = view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
+  const empty = useSociety((state) => state.loaded && !state.demo && state.items.size === 0) && !sample;
   const canvas = useRef<CanvasApi | null>(null);
   const secretaryAnchor = useRef<HTMLElement | null>(null);
   const onCanvasReady = useCallback((api: CanvasApi | null) => {
@@ -113,7 +114,7 @@ export function App() {
             ) : (
               <ListView />
             )}
-            {!empty && !overlay && <SecretaryDock />}
+            {!empty && <SecretaryDock hidden={overlay !== null} />}
             <AnimatePresence>
               {overlay?.kind === "goal" && <ProjectGoalSheet key="goal" onClose={closeOverlay} />}
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}

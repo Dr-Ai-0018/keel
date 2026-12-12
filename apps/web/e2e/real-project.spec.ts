@@ -8,7 +8,7 @@ test("空项目可以设置和修改目标、创建任务并在刷新后查看",
   await page.goto("/");
   const header = page.getByRole("banner");
   const empty = page.getByRole("region", { name: "项目还没有内容" });
-  for (const view of ["画布", "列表"]) {
+  for (const view of ["画布", "路线图", "列表"]) {
     await header.getByRole("button", { name: view, exact: true }).click();
     await expect(empty).toBeVisible();
     await expect(header.getByText("演示数据")).toHaveCount(0);

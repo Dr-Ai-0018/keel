@@ -29,7 +29,7 @@ const INBOX = localized(() => ({
  * The secretary sits beside the human, not above the swarm: quiet by default,
  * it only surfaces divergences, blocks and highlights, and never decides.
  */
-export function SecretaryDock({ inline = false }: { inline?: boolean }) {
+export function SecretaryDock({ hidden }: { hidden: boolean }) {
   const ui = useUi();
   const briefings = useSociety((s) => s.briefings);
   const items = useSociety((s) => s.items);
@@ -57,7 +57,8 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
     if (pending > seen.current) setUserFolded(null);
     seen.current = pending;
   }, [pending]);
-  const folded = !inline && (userFolded ?? (pending === 0 && connection !== "offline"));
+  if (hidden) return null;
+  const folded = userFolded ?? (pending === 0 && connection !== "offline");
   const status = connection === "offline" ? t("secretaryDock.disconnected") : pending > 0 ? t("secretaryDock.pendingItems", { value1: pending }) : t("secretaryDock.nothingPending");
 
   const acknowledge = async (briefing: SecretaryBriefing) => {
@@ -75,174 +76,139 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
   return (
     <aside
       aria-label={PRODUCT_LABEL.assistant}
-      className={
-        inline
-          ? "panel md:sticky md:top-5"
-          : `panel pointer-events-auto absolute top-3 right-3 z-20 max-w-[calc(100%-24px)] ${folded ? "w-auto rounded-full" : "w-[300px]"}`
-      }
+      className={`panel pointer-events-auto absolute top-3 right-3 z-20 flex max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col ${folded ? "w-auto rounded-full" : "w-[300px]"}`}
     >
-      {(() => {
-        const avatar = (
-          <span
-            ref={
-              inline
-                ? undefined
-                : (el) => {
-                    ui.secretaryAnchor.current = el;
-                  }
-            }
-            className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-body font-semibold text-write"
-            aria-hidden="true"
-          >
-            {t("secretaryDock.initial")}
+      <button
+        type="button"
+        aria-expanded={!folded}
+        aria-controls={bodyId}
+        aria-label={t("secretaryDock.schedulingAssistant", { value1: status, value2: folded ? t("secretaryDock.expand") : t("secretaryDock.collapse") })}
+        onClick={() => setUserFolded(!folded)}
+        className={`flex w-full shrink-0 items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2"} hover:bg-ink/[0.02]`}
+      >
+        <span ref={ui.secretaryAnchor} className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-body font-semibold text-write" aria-hidden="true">
+          {t("secretaryDock.initial")}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-body font-semibold">{PRODUCT_LABEL.assistant}</span>
+          <span className={`block text-label ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
+            {folded ? status : t("secretaryDock.membersRunningTasksInProgress", { value1: busy, value2: owned })}
           </span>
-        );
-        const badge = pending > 0 && (
+        </span>
+        {pending > 0 && (
           <span className="rounded-full bg-attention-soft px-2 py-px text-label font-medium text-attention tabular-nums" aria-hidden="true">
             {formatNumber(pending)}
           </span>
-        );
-        if (inline) {
-          return (
-            <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
-              {avatar}
-              <div className="min-w-0 flex-1">
-                <div className="text-body font-semibold">{PRODUCT_LABEL.assistant}</div>
-                <div className="text-label text-ink-3">
-                  {busy} {t("secretaryDock.membersRunning")}{owned} {t("secretaryDock.tasksInProgress")}</div>
-              </div>
-              {badge}
-            </div>
-          );
-        }
-        return (
-          <button
-            type="button"
-            aria-expanded={!folded}
-            aria-controls={bodyId}
-            aria-label={t("secretaryDock.schedulingAssistant", { value1: status, value2: folded ? t("secretaryDock.expand") : t("secretaryDock.collapse") })}
-            onClick={() => setUserFolded(!folded)}
-            className={`flex w-full items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2"} hover:bg-ink/[0.02]`}
-          >
-            {avatar}
-            <span className="min-w-0 flex-1">
-              <span className="block text-body font-semibold">{PRODUCT_LABEL.assistant}</span>
-              <span className={`block text-label ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
-                {folded ? status : t("secretaryDock.membersRunningTasksInProgress", { value1: busy, value2: owned })}
-              </span>
-            </span>
-            {badge}
-            {folded ? (
-              <ChevronDown size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
-            ) : (
-              <ChevronUp size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
-            )}
-          </button>
-        );
-      })()}
+        )}
+        {folded ? (
+          <ChevronDown size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
+        ) : (
+          <ChevronUp size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
+        )}
+      </button>
 
-      {folded ? null : (
-      <div id={bodyId}>
-      {connection === "offline" ? (
-        <p className="px-3.5 pb-3.5 text-body leading-relaxed text-danger">{t("secretaryDock.disconnectedUpdatesWillSyncWhenTheConnectionReturns")}</p>
-      ) : pending === 0 ? (
-        <p className="px-3.5 pb-3.5 text-body leading-relaxed text-ink-2">{t("secretaryDock.nothingPendingDecisionsReviewsAndIssuesThatNeed")}</p>
-      ) : (
-        <ul className="border-t border-line">
-          {inbox.map((entry) => {
-            const meta = INBOX[entry.kind];
-            const Icon = meta.icon;
-            const exists = items.has(entry.itemId);
-            return (
-              <li key={`${entry.kind}:${entry.itemId}`} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
-                <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
-                  <Icon size={13} strokeWidth={2} aria-hidden="true" />
-                  <span className="font-medium">{meta.label}</span>
-                  {entry.agentId && <span className="ml-auto text-ink-3">{actorName(entry.agentId)}</span>}
-                </div>
-                <div className="mt-0.5 text-body leading-snug font-medium">{entry.title}</div>
-                <div className="mt-2 flex gap-1.5">
-                  <button
-                    type="button"
-                    className={`btn h-7 min-h-0 ${entry.kind === "review" ? "btn-primary" : ""}`}
-                    disabled={!exists}
-                    onClick={(event) => ui.openItem(entry.itemId, { returnFocus: event.currentTarget })}
-                  >
-                    {meta.action}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-          {shown.map((briefing) => {
-            // The kernel files "budget exhausted" as a highlight with no card and an English summary.
-            const isBudget = budgetReasonText(briefing.summary) !== null;
-            const meta = isBudget ? BUDGET_KIND : KIND[briefing.triggerKind];
-            const Icon = meta.icon;
-            const isDivergence = briefing.triggerKind === "divergence.opened";
-            const exists = items.has(briefing.refItemId);
-            return (
-              <li key={briefing.id} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
-                <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
-                  <Icon size={13} strokeWidth={2} aria-hidden="true" />
-                  <span className="font-medium">{meta.label}</span>
-                  <span className="ml-auto text-ink-3">{relativeTime(briefing.createdAt)}</span>
-                </div>
-                <div className="mt-0.5 text-body leading-snug font-medium">{briefing.headline.replace(/^[^：]+：/, "")}</div>
-                <p className="mt-0.5 line-clamp-2 text-body leading-relaxed text-ink-2">{briefingText(briefing.summary)}</p>
-                <div className="mt-2 flex gap-1.5">
-                  {isBudget ? (
-                    <>
-                      <button type="button" className="btn h-7 min-h-0" onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}>
-                        {t("secretaryDock.adjustBudget")}
-                      </button>
-                      <button type="button" className="btn btn-ghost h-7 min-h-0 text-ink-2" disabled={acking === briefing.id} onClick={() => void acknowledge(briefing)}>
-                        {acking === briefing.id ? t("secretaryDock.marking") : t("itemDrawer.markAsRead")}
-                      </button>
-                    </>
-                  ) : isDivergence ? (
-                    <button
-                      type="button"
-                      className="btn btn-primary h-7 min-h-0"
-                      disabled={!exists}
-                      onClick={(event) => ui.openTheater(briefing.refItemId, { returnFocus: event.currentTarget })}
-                    >
-                      {t("itemDrawer.viewDecision")}
-                    </button>
-                  ) : (
-                    <>
+      {!folded && (
+        <div id={bodyId} className="min-h-0 overflow-y-auto overscroll-contain">
+          {connection === "offline" ? (
+            <p className="px-3.5 pb-3.5 text-body leading-relaxed text-danger">{t("secretaryDock.disconnectedUpdatesWillSyncWhenTheConnectionReturns")}</p>
+          ) : pending === 0 ? (
+            <p className="px-3.5 pb-3.5 text-body leading-relaxed text-ink-2">{t("secretaryDock.nothingPendingDecisionsReviewsAndIssuesThatNeed")}</p>
+          ) : (
+            <ul className="border-t border-line">
+              {inbox.map((entry) => {
+                const meta = INBOX[entry.kind];
+                const Icon = meta.icon;
+                const exists = items.has(entry.itemId);
+                return (
+                  <li key={`${entry.kind}:${entry.itemId}`} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
+                    <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
+                      <Icon size={13} strokeWidth={2} aria-hidden="true" />
+                      <span className="font-medium">{meta.label}</span>
+                      {entry.agentId && <span className="ml-auto text-ink-3">{actorName(entry.agentId)}</span>}
+                    </div>
+                    <div className="mt-0.5 text-body leading-snug font-medium">{entry.title}</div>
+                    <div className="mt-2 flex gap-1.5">
                       <button
                         type="button"
-                        className="btn h-7 min-h-0"
+                        className={`btn h-7 min-h-0 ${entry.kind === "review" ? "btn-primary" : ""}`}
                         disabled={!exists}
-                        onClick={(event) => ui.openItem(briefing.refItemId, { returnFocus: event.currentTarget })}
+                        onClick={(event) => ui.openItem(entry.itemId, { returnFocus: event.currentTarget })}
                       >
-                        {t("secretaryDock.viewDetails")}
+                        {meta.action}
                       </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost h-7 min-h-0 text-ink-2"
-                        disabled={acking === briefing.id}
-                        onClick={() => void acknowledge(briefing)}
-                      >
-                        {acking === briefing.id ? t("secretaryDock.marking") : t("itemDrawer.markAsRead")}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
-          {open.length > 3 && (
-            <li>
-              <button type="button" className="w-full px-3.5 py-2 text-left text-body text-ink-2 hover:bg-ink/[0.03]" onClick={() => setExpanded((v) => !v)}>
-                {expanded ? t("secretaryDock.collapse") : t("secretaryDock.more", { value1: open.length - 3 })}
-              </button>
-            </li>
+                    </div>
+                  </li>
+                );
+              })}
+              {shown.map((briefing) => {
+                // The kernel files "budget exhausted" as a highlight with no card and an English summary.
+                const isBudget = budgetReasonText(briefing.summary) !== null;
+                const meta = isBudget ? BUDGET_KIND : KIND[briefing.triggerKind];
+                const Icon = meta.icon;
+                const isDivergence = briefing.triggerKind === "divergence.opened";
+                const exists = items.has(briefing.refItemId);
+                return (
+                  <li key={briefing.id} className="border-b border-line px-3.5 py-2.5 last:border-b-0">
+                    <div className={`flex items-center gap-1.5 text-label ${meta.tone}`}>
+                      <Icon size={13} strokeWidth={2} aria-hidden="true" />
+                      <span className="font-medium">{meta.label}</span>
+                      <span className="ml-auto text-ink-3">{relativeTime(briefing.createdAt)}</span>
+                    </div>
+                    <div className="mt-0.5 text-body leading-snug font-medium">{briefing.headline.replace(/^[^：]+：/, "")}</div>
+                    <p className="mt-0.5 line-clamp-2 text-body leading-relaxed text-ink-2">{briefingText(briefing.summary)}</p>
+                    <div className="mt-2 flex gap-1.5">
+                      {isBudget ? (
+                        <>
+                          <button type="button" className="btn h-7 min-h-0" onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}>
+                            {t("secretaryDock.adjustBudget")}
+                          </button>
+                          <button type="button" className="btn btn-ghost h-7 min-h-0 text-ink-2" disabled={acking === briefing.id} onClick={() => void acknowledge(briefing)}>
+                            {acking === briefing.id ? t("secretaryDock.marking") : t("itemDrawer.markAsRead")}
+                          </button>
+                        </>
+                      ) : isDivergence ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary h-7 min-h-0"
+                          disabled={!exists}
+                          onClick={(event) => ui.openTheater(briefing.refItemId, { returnFocus: event.currentTarget })}
+                        >
+                          {t("itemDrawer.viewDecision")}
+                        </button>
+                      ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn h-7 min-h-0"
+                            disabled={!exists}
+                            onClick={(event) => ui.openItem(briefing.refItemId, { returnFocus: event.currentTarget })}
+                          >
+                            {t("secretaryDock.viewDetails")}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost h-7 min-h-0 text-ink-2"
+                            disabled={acking === briefing.id}
+                            onClick={() => void acknowledge(briefing)}
+                          >
+                            {acking === briefing.id ? t("secretaryDock.marking") : t("itemDrawer.markAsRead")}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+              {open.length > 3 && (
+                <li>
+                  <button type="button" className="w-full px-3.5 py-2 text-left text-body text-ink-2 hover:bg-ink/[0.03]" onClick={() => setExpanded((v) => !v)}>
+                    {expanded ? t("secretaryDock.collapse") : t("secretaryDock.more", { value1: open.length - 3 })}
+                  </button>
+                </li>
+              )}
+            </ul>
           )}
-        </ul>
-      )}
-      </div>
+        </div>
       )}
     </aside>
   );

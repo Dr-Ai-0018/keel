@@ -20,7 +20,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
       className={`keel-node relative rounded-[14px] border-[1.5px] border-intent bg-surface px-4 pt-3 pb-3.5 ${
         selected ? "ring-4 ring-intent/10" : ""
       }`}
-      style={{ width: INTENT_W, boxShadow: "0 0 0 6px rgb(67 56 202 / 0.06), var(--shadow-card)" }}
+      style={{ width: INTENT_W, boxShadow: "var(--shadow-intent)" }}
     >
       <SideHandles />
       <div className="flex items-center gap-1.5 text-label font-medium text-intent">
@@ -31,7 +31,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
       <div className="mt-1.5 text-title leading-snug font-semibold text-ink">{item.title}</div>
       {item.summary && <p className="mt-1.5 line-clamp-3 text-body leading-relaxed text-ink-2">{item.summary}</p>}
       <div className="mt-2.5 text-label text-ink-3">
-        {actorName(item.author)}{t("intentNode.goal")}{relativeTime(item.createdAt)}
+        {t("intentNode.setBy", { author: actorName(item.author), time: relativeTime(item.createdAt) })}
       </div>
     </div>
   );

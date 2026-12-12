@@ -13,8 +13,8 @@ export function EmptyProject() {
     <section aria-labelledby="empty-project" className="grid h-full place-items-center overflow-y-auto px-5 py-8 text-center">
       <div className="max-w-md">
         <Target size={32} strokeWidth={1.5} className="mx-auto mb-4 text-intent" aria-hidden="true" />
-        <h1 id="empty-project" className="text-xl font-semibold">{t("projectGoal.yourProjectIsEmpty")}</h1>
-        <p className="mt-2 text-sm leading-6 text-ink-2">
+        <h1 id="empty-project" className="text-title font-semibold">{t("projectGoal.yourProjectIsEmpty")}</h1>
+        <p className="mt-2 text-body leading-6 text-ink-2">
           {t("projectGoal.setAProjectGoalAssignTasksAndTrack")}
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-2">

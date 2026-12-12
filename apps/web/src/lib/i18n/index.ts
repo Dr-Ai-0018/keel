@@ -50,7 +50,11 @@ export function formatScore(score: number): string {
 }
 
 export function formatTokens(value: number): string {
-  return value < 10_000 ? formatNumber(value) : formatNumber(value, { notation: "compact", maximumFractionDigits: 1 });
+  if (value < 10_000) return formatNumber(value);
+  const compact = new Intl.NumberFormat(getLocale(), { notation: "compact", maximumFractionDigits: 1 });
+  return compact.formatToParts(value).map((part) =>
+    part.type === "compact" && language === "zh" ? ` ${part.value}` : part.value,
+  ).join("");
 }
 
 export function formatCost(value: number): string {

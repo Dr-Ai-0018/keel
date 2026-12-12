@@ -14,13 +14,11 @@ export function KeelRail({
   focus,
   onLocate,
   onRevealLoose,
-  width,
 }: {
   tree: KeelTree;
   focus: KeelNode;
   onLocate(id: string): void;
   onRevealLoose(): void;
-  width: number;
 }) {
   // Cards that named no usable place collect on the "当前任务" stage, which sits past the head.
   // It is a holding pen, not a milestone: it never counts towards progress.
@@ -46,9 +44,7 @@ export function KeelRail({
   return (
     <aside
       aria-label={t("keelRail.roadmapOverview")}
-      className="pointer-events-auto absolute top-20 right-3 bottom-3 z-20 flex flex-col gap-2.5 overflow-y-auto"
-      style={{ width }}
-      onPointerDown={(e) => e.stopPropagation()}
+      className="flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3 pb-3 md:mt-20"
     >
 
       <section className="panel py-3" aria-label={t("keelRail.roadmapProgress")}>

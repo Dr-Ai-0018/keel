@@ -53,7 +53,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       eyebrow={
         <>
           <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
-          {ZONE_META[zone].label} · {item.kind}
+          {item.kind === "milestone" ? t("createItemSheet.milestone") : ZONE_META[zone].label}
         </>
       }
       title={item.title}

@@ -7,11 +7,9 @@ import { describeNode } from "./describe";
 import { type LLane, type LStage, type LVertebra } from "./layout";
 import { type KeelNode } from "./model";
 
-const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
 const NODE_SIZE = [22, 18, 15, 12, 11];
 /** Bones grow out of the spine one after another, then their twigs, then the names. */
 const GROW_EASE = [0.22, 1, 0.36, 1] as const;
-const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
 
 /**
  * A bone grows out of its root: scaled about that point in the drawing's own
@@ -65,7 +63,7 @@ export function Grow({
 export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live: boolean; transition: object; onPress(): void; onDrill(): void }) {
   const look =
     s.when === "current"
-      ? "bg-intent text-white shadow-[0_0_0_4px_rgb(67_56_202/0.12)]"
+      ? "bg-intent text-white shadow-[var(--shadow-stage)]"
       : s.when === "past"
         ? "border border-write/45 bg-surface text-ink-2"
         : "border border-dashed border-ink-3/60 bg-surface text-ink-2";
@@ -177,7 +175,7 @@ export function HeadCard({ focus, isRoot, onOpen }: { focus: KeelNode; isRoot: b
       type="button"
       onClick={(e) => onOpen(e.currentTarget)}
       disabled={!focus.itemId}
-      className={`absolute w-[150px] rounded-[12px] border-[1.5px] bg-surface px-3 py-2 text-left shadow-[0_0_0_5px_rgb(67_56_202/0.07),var(--shadow-float)] disabled:cursor-default ${tone}`}
+      className={`absolute w-[150px] rounded-[12px] border-[1.5px] bg-surface px-3 py-2 text-left shadow-[var(--shadow-goal)] disabled:cursor-default ${tone}`}
       style={{ left: 0, top: -31 }}
     >
       <span className="flex items-center gap-1 text-meta font-medium text-intent">
