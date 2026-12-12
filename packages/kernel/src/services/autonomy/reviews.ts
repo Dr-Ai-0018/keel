@@ -523,6 +523,20 @@ export class ReviewService {
     );
   }
 
+  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): void {
+    const secretary = "tianqing-secretary";
+    if (hasSubmission) {
+      const reviewing = this.context.board.restoreOwnership(item.id, item.owner!, item.owner, "reviewing", reason)!;
+      this.escalateReviewToHuman(reviewing, secretary, reason, Number(item.payload.rejectionCount ?? 0));
+      return;
+    }
+    this.context.board.flagBlocked(item.id, secretary, reason);
+    this.context.board.openDivergence(secretary, `任务转交失败：${item.title}`, reason, [
+      { id: "retry", proposedBy: item.owner!, label: "让原负责人重试", rationale: "在现有工作副本上继续。" },
+      { id: "pause", proposedBy: secretary, label: "暂停任务", rationale: "保留当前进度，稍后手动分配。" },
+    ], { refItemId: item.id, reason: "task_transfer_failed", links: { derivedFrom: [item.id] } });
+  }
+
   private escalateReviewToHuman(
     item: BoardItem,
     reviewerId: string,
@@ -573,7 +587,7 @@ export class ReviewService {
     if (input.action !== "adopt") {
       return {};
     }
-    if (divergence.payload.reason !== "peer_review_escalated") {
+    if (divergence.payload.reason !== "peer_review_escalated" && divergence.payload.reason !== "task_transfer_failed") {
       return {};
     }
     const refItemId =
@@ -584,6 +598,13 @@ export class ReviewService {
       return {};
     }
     const refItem = this.context.board.getItem(refItemId);
+    if (divergence.payload.reason === "task_transfer_failed") {
+      const author = divergence.payload.options.find((option) => option.id === "retry")?.proposedBy;
+      if (input.chosenOptionId !== "retry" || !author || refItem?.owner !== author || refItem.status !== "active" ||
+          refItem.ownerState !== "waiting" || refItem.payload.pendingEscalation) return { refItem };
+      const assigned = this.context.runtime.assignItem(refItemId, author, { prompt: input.note || undefined });
+      return { refItem: assigned.item, rerunId: assigned.runId, dispatchedAgentId: author };
+    }
     if (!refItem || refItem.status === "resolved" || refItem.ownerState !== "reviewing") {
       return { refItem };
     }

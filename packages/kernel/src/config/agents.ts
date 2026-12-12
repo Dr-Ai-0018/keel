@@ -22,6 +22,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   defaultReview: "human",
   autoApproveSubtasks: false,
   maxRejectionsBeforeEscalate: 2,
+  escalationWaitMs: 30 * 60_000,
   swarmCooldownMs: 30_000,
   swarmReofferMs: 180_000,
   // Loose cap only: members may browse cards before claiming; this just prevents a hung offer.

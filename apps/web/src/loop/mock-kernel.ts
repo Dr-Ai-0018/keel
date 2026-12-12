@@ -143,6 +143,7 @@ export class MockKernel {
     defaultReview: "human",
     autoApproveSubtasks: false,
     maxRejectionsBeforeEscalate: 2,
+    escalationWaitMs: 30 * 60_000,
     // The kernel waits 30 s between offers to one member; the mock scales it to the tick so it is watchable.
     swarmCooldownMs: this.tick * 6,
 

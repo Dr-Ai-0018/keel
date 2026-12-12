@@ -282,6 +282,7 @@ export const zh = {
   "labels.revision": "（第 {value1} 次退回）",
   "labels.approved": "{value1}审核通过「{value2}」",
   "labels.taskTransferred": "「{title}」从 {from} 转交给 {to}：{reason}",
+  "labels.waitForTier": "等待第 {tier} 档成员空出来接手任务。",
   "labels.requestedChangesTo": "{value1}退回了「{value2}」{value3}{value4}",
   "runHistory.ruleBasedRanking": "规则评分",
   "labels.suggestedFor": "成员推荐「{value1}」交给{value2}（{value3}）",

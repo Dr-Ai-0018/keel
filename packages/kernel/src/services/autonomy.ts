@@ -93,6 +93,7 @@ export class AutonomyService {
       get config() { return service.config; },
       get disposed() { return service.disposed; },
       random: () => service.random(),
+      requestTransferDecision: (item, reason, hasSubmission) => service.reviews.requestTransferDecision(item, reason, hasSubmission),
       resolveItemAutonomy: (item) => service.resolveItemAutonomy(item),
     };
     const recommendations = new RecommendationService(context);

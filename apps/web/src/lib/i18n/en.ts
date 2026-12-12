@@ -284,6 +284,7 @@ export const en = {
   "labels.revision": " (revision {value1})",
   "labels.approved": "{value1} approved “{value2}”",
   "labels.taskTransferred": "“{title}” reassigned from {from} to {to}: {reason}",
+  "labels.waitForTier": "Waiting for a tier {tier} member to take over.",
   "labels.requestedChangesTo": "{value1} requested changes to “{value2}”{value3}{value4}",
   "runHistory.ruleBasedRanking": "Rule-based ranking",
   "labels.suggestedFor": "Suggested {value2} for “{value1}” ({value3})",

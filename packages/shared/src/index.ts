@@ -48,6 +48,7 @@ export type LedgerEventKind =
   | "review.stalled"
   | "swarm.offered"
   | "task.escalated"
+  | "task.escalation_waiting"
   | "swarm.bid"
   | "secretary.allocated"
   | "claim.contested"
@@ -76,6 +77,14 @@ export type ConflictEscalationOption = "human" | "peer_arbiter" | "all_vote";
 
 export type ConflictResolutionPath = "member_self" | ConflictEscalationOption | "none";
 
+export interface PendingEscalation {
+  from: string;
+  reason: string;
+  targetTier: number;
+  since: number;
+  hasSubmission: boolean;
+}
+
 export interface TaskEscalation {
   from: string;
   to: string;
@@ -96,6 +105,7 @@ export interface AutonomyConfig {
   defaultReview: ReviewPolicy;
   autoApproveSubtasks: boolean;
   maxRejectionsBeforeEscalate: number;
+  escalationWaitMs: number;
   swarmCooldownMs: number;
   swarmReofferMs: number;
   swarmOfferTimeoutMs: number;

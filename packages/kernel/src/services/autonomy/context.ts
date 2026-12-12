@@ -21,5 +21,6 @@ export interface AutonomyContext {
   readonly config: AutonomyConfig;
   readonly disposed: boolean;
   random(): number;
+  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): void;
   resolveItemAutonomy(item: BoardItem): ItemPolicy;
 }

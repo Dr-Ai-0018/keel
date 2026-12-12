@@ -15,6 +15,7 @@ import type {
   OwnerState,
   ReviewVerdict,
   TaskEscalation,
+  PendingEscalation,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KernelEventBus } from "./event-bus.ts";
@@ -522,6 +523,16 @@ export class BlackboardService {
         }, item.id);
       }
       return this.getItem(item.id)!;
+    });
+  }
+
+  waitForTransfer(item: BoardItem, pending: PendingEscalation): BoardItem {
+    return this.transaction(() => {
+      const actor = "tianqing-secretary";
+      this.updateItem({ itemId: item.id, actor, reason: "task:wait-for-member", payloadPatch: { pendingEscalation: pending } });
+      const waiting = this.restoreOwnership(item.id, pending.from, pending.from, "waiting", pending.reason)!;
+      this.appendEvent(actor, "task.escalation_waiting", { ...pending }, item.id);
+      return waiting;
     });
   }
 

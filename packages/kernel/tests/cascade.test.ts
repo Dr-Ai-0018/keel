@@ -166,6 +166,59 @@ test("a stale transfer marker cannot strand a rejected submission in review", (c
   assert.match(JSON.stringify(result.item.payload.pendingEscalation), /missing tests/);
 });
 
+test("waiting shows the target tier once and expires without new activity", (context) => {
+  context.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const { kernel, member, task } = setup(context);
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  assert.equal(kernel.autonomy.getConfig().escalationWaitMs, 1_800_000);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1, escalationWaitMs: 1000 });
+  const item = task();
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  const event = kernel.board.latestItemEvent(item.id, "task.escalation_waiting")!;
+  assert.equal(event.payload.targetTier, 2);
+  assert.deepEqual(result.item.payload.pendingEscalation, event.payload);
+  context.mock.timers.tick(500);
+  kernel.autonomy.triggerSwarmOffers();
+  assert.equal(kernel.board.latestItemEvent(item.id, "task.escalation_waiting")?.seq, event.seq);
+  context.mock.timers.tick(499);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+  context.mock.timers.tick(1);
+  assert.equal(kernel.board.getItem(item.id)?.payload.pendingEscalation, null);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+  kernel.autonomy.triggerSwarmOffers();
+  const decisions = kernel.board.listItems({ zone: "divergences" });
+  assert.equal(decisions.length, 1);
+  assert.match(decisions[0]!.summary, /超时/);
+  assert.equal(decisions[0]!.payload.refItemId, item.id);
+});
+
+test("a timed out failed run can be retried but not accepted as a submission", async (context) => {
+  let attempts = 0;
+  const { kernel, member, task } = setup(context, { mockHandler: () => {
+    if (++attempts === 1) throw new Error("failed");
+    return '```keel-result\n{"submit":"draft"}\n```';
+  } });
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1, escalationWaitMs: 0 });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  kernel.autonomy.triggerSwarmOffers();
+  const decision = kernel.board.listItems({ zone: "divergences" })[0]!;
+  assert.equal(decision.payload.reason, "task_transfer_failed");
+  assert.doesNotMatch(JSON.stringify(decision.payload.options), /opt-accept/);
+  kernel.secretary.applySovereignDecision({ divergenceId: decision.id, action: "adopt", chosenOptionId: "retry" });
+  await kernel.runtime.waitIdle();
+  assert.equal(attempts, 2);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+});
+
 test("a busy higher tier takes over when free without another claim invitation", async (context) => {
   const { kernel, member, task } = setup(context, { mockHandler: () => '```keel-result\n{"submit":"draft"}\n```' });
   member("local", 0);

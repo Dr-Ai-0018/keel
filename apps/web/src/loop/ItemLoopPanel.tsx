@@ -1,5 +1,5 @@
 import { t } from "../lib/i18n";
-import { readKeelPayload, type BoardItem } from "@keel/shared";
+import { readKeelPayload, type BoardItem, type PendingEscalation } from "@keel/shared";
 import { AlertTriangle, Hourglass } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { resolveAutonomy } from "../lib/autonomy";
@@ -34,6 +34,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const queues = useQueueLengths();
 
   const review = lastReview(item);
+  const pending = item.payload.pendingEscalation as PendingEscalation | undefined;
   const submission = item.payload.lastSubmission as { summary?: string; by?: string } | undefined;
   const blockedBy = useMemo(() => [...events].reverse().find((e) => e.kind === "task.blocked" && e.refId === item.id), [events, item.id]);
   // The member's own progress line; failing that (it never called `keel progress`), its latest message.
@@ -121,7 +122,11 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
         </div>
       )}
 
-      {!live && item.owner && item.ownerState === "waiting" && (
+      {item.ownerState === "waiting" && pending?.targetTier != null ? (
+        <Notice tone="attention" icon={<Hourglass size={14} aria-hidden="true" />}>
+          {t("labels.waitForTier", { tier: pending.targetTier })}
+        </Notice>
+      ) : !live && item.owner && item.ownerState === "waiting" && (
         <Notice tone="danger" icon={<AlertTriangle size={14} aria-hidden="true" />}>
           {t("itemLoopPanel.blocked")}{blockedBy ? `${t("common.separator")}${String(blockedBy.payload.reason ?? "")}` : ""}{t("itemLoopPanel.resolveTheIssueThenReassignTheTask")}
         </Notice>

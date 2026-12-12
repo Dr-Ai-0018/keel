@@ -140,14 +140,12 @@ export class ClaimService {
 
   triggerSwarmOffers(): number {
     if (!this.context.config.enabled || this.context.disposed) return 0;
-    if (this.context.config.claimMode === "cascade") resumeEscalations(this.context);
+    const nextTransfer = this.context.config.claimMode === "cascade" ? resumeEscalations(this.context) : undefined;
+    if (nextTransfer !== undefined) this.scheduleNextSwarmRecheck(nextTransfer);
     if (this.context.budget.isExhausted()) return 0;
     const claimable = this.listSelfClaimableItems();
     if (claimable.length === 0) {
-      if (this.swarmRecheckTimer) {
-        clearTimeout(this.swarmRecheckTimer);
-        this.swarmRecheckTimer = null;
-      }
+      if (nextTransfer === undefined) this.stopRechecks();
       return 0;
     }
     if (this.context.config.claimMode === "cascade") {
