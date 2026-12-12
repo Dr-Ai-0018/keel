@@ -94,6 +94,7 @@ export class AutonomyService {
       get disposed() { return service.disposed; },
       random: () => service.random(),
       resumeReview: (item) => service.reviews.resumeReview(item),
+      resumeBudgetRevisions: () => service.reviews.resumeBudgetRevisions(),
       requestTransferDecision: (item, reason, hasSubmission) => service.reviews.requestTransferDecision(item, reason, hasSubmission),
       resolveItemAutonomy: (item) => service.resolveItemAutonomy(item),
     };

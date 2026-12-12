@@ -501,6 +501,7 @@ export const en = {
   "itemLoopPanel.runningStarted": " running · started {value1}",
   "itemLoopPanel.noProgressUpdatesShowingTheLatestOutput": "No progress updates; showing the latest output",
   "itemLoopPanel.blocked": "Blocked",
+  "itemLoopPanel.budgetWait": "Budget exhausted. The assignee will resume revisions when budget is available.",
   "itemLoopPanel.resolveTheIssueThenReassignTheTask": ". Resolve the issue, then reassign the task.",
   "itemLoopPanel.didNotSubmitOnTheLastRunCheck": " did not submit on the last run. Check the output before reassigning or editing the task.",
   "itemLoopPanel.lastRunFailed": "Last run failed for {member}",

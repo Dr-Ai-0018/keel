@@ -516,8 +516,9 @@ export class BlackboardService {
     return this.transaction(() => {
       const clearTransfer = state !== "waiting" || owner !== item.owner;
       this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ?,
-        payload = CASE WHEN ? AND json_extract(payload, '$.pendingEscalation') IS NOT NULL
-          THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END WHERE id = ?`)
+        payload = CASE WHEN ? THEN json_remove(
+          CASE WHEN json_extract(payload, '$.pendingEscalation') IS NOT NULL
+            THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END, '$.budgetWait') ELSE payload END WHERE id = ?`)
         .run(owner, state, nowIso(), Number(clearTransfer), item.id);
       if (owner === null) {
         this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
@@ -609,6 +610,7 @@ export class BlackboardService {
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       ...(existing.payload.reviewWait ? { reviewWait: null } : {}),
       ...(existing.payload.environmentWait ? { environmentWait: null } : {}),
+      ...(existing.payload.budgetWait ? { budgetWait: null } : {}),
       lastSubmission: {
         ...ref,
         by: actor,
@@ -961,7 +963,7 @@ export class BlackboardService {
     }
     this.db
       .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
-        payload = json_remove(payload, '$.pendingEscalation', '$.environmentWait', '$.reviewWait') WHERE id = ?`)
+        payload = json_remove(payload, '$.pendingEscalation', '$.environmentWait', '$.reviewWait', '$.budgetWait') WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }

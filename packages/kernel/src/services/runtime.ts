@@ -930,7 +930,7 @@ export class RuntimeService {
     return done;
   }
 
-  cancelRun(runId: string, actor = "human-owner", reason = "Cancelled by user"): { run: RunDetail; item: BoardItem | null } {
+  cancelRun(runId: string, actor = "human-owner", reason = "Cancelled by user", budgetBlocked = false): { run: RunDetail; item: BoardItem | null } {
     const existing = this.getRun(runId);
     if (!existing) {
       throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
@@ -964,7 +964,7 @@ export class RuntimeService {
         { runId, agentId: existing.agentId, wasQueued: true, reason },
         existing.itemId,
       );
-      const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId);
+      const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId, budgetBlocked && existing.purpose === "task");
       entry.resolve({
         runId,
         agentId: existing.agentId,
@@ -995,11 +995,15 @@ export class RuntimeService {
     return { run: this.getRun(runId)!, item };
   }
 
-  private restoreClaimedOnCancel(itemId: string | null, agentId: string): BoardItem | null {
+  private restoreClaimedOnCancel(itemId: string | null, agentId: string, budgetBlocked = false): BoardItem | null {
     if (!itemId) {
       return null;
     }
     const item = this.board.getItem(itemId);
+    if (budgetBlocked) {
+      if (item?.owner !== agentId || item.ownerState !== "editing") return item;
+      return this.board.restoreOwnership(itemId, agentId, null, "idle", "budget-exhausted");
+    }
     if (item && item.status !== "resolved" && item.owner === agentId && item.ownerState !== "reviewing") {
       return this.board.restoreOwnership(itemId, agentId, agentId, "editing", "run-stopped");
     }
@@ -1020,7 +1024,7 @@ export class RuntimeService {
       while (queue.length > 0) {
         const blocked = this.budget?.getSnapshot(true).exhaustedReason;
         if (blocked) {
-          this.cancelRun(queue[0]!.runId, "tianqing-secretary", blocked);
+          this.cancelRun(queue[0]!.runId, "tianqing-secretary", blocked, true);
           continue;
         }
         const entry = queue.shift()!;

@@ -9,6 +9,7 @@ import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
+type RevisionSource = "human" | { reviewerId: string } | { divergenceId: string };
 
 export class ReviewService {
   private readonly context: AutonomyContext;
@@ -583,7 +584,7 @@ export class ReviewService {
       { reviewerId },
     );
 
-    return { item: reviewed.item, rerunId };
+    return { item: this.context.board.getItem(itemId)!, rerunId };
   }
 
   private recordEscalatedReview(
@@ -777,17 +778,39 @@ export class ReviewService {
       { divergenceId: divergence.id },
     );
     const dispatchedAgentId = rerunId ? reviewed.previousOwner ?? undefined : undefined;
-    return { refItem: reviewed.item, rerunId, dispatchedAgentId };
+    return { refItem: this.context.board.getItem(refItemId), rerunId, dispatchedAgentId };
+  }
+
+  resumeBudgetRevisions(): void {
+    const { board, runtime, budget, config } = this.context;
+    for (const item of board.listItems({ zone: "tasks", status: "active" })) {
+      const source = item.payload.budgetWait as RevisionSource | undefined;
+      if (!source || !item.owner || item.ownerState !== "waiting" || !board.isLeafTaskClaimable(item)) continue;
+      if (!config.enabled && source !== "human") continue;
+      if (budget.isExhausted()) break;
+      const agent = runtime.getAgent(item.owner);
+      if (!agent || agent.unavailable) continue;
+      const review = item.payload.lastReview as { comment: string };
+      const runId = this.rerunAfterChanges(item, item.owner, review.comment, source);
+      if (runId) board.restoreOwnership(item.id, item.owner, item.owner, "editing", "budget-restored");
+    }
   }
 
   rerunAfterChanges(
     item: BoardItem,
     previousOwner: string | null,
     feedback: string,
-    source: "human" | { reviewerId: string } | { divergenceId: string },
+    source: RevisionSource,
   ): string | undefined {
-    if (!previousOwner || (source !== "human" && this.context.budget.isExhausted())) return undefined;
-    if (!this.context.runtime.getAgent(previousOwner)) return undefined;
+    if (!previousOwner || !this.context.runtime.getAgent(previousOwner)) return undefined;
+    if (this.context.budget.isExhausted()) {
+      const { board } = this.context;
+      const actor = "tianqing-secretary";
+      board.amendItem({ itemId: item.id, actor, payloadPatch: { budgetWait: source } });
+      board.restoreOwnership(item.id, previousOwner, previousOwner, "waiting", "budget-exhausted");
+      board.flagHighlight(item.id, actor, "预算用完，等待处理。预算恢复后，原负责人会继续修改。");
+      return undefined;
+    }
     const task = `[${item.id}] "${item.title}"`;
     const heading = source === "human"
       ? `Your submission for ${task} received change requests from review:`

@@ -102,7 +102,7 @@ const managedFields = new Set([
   "autonomy", "critical", "skipReview", "acceptanceCommand", "allowedPaths", "timeoutMs", "needsApproval",
   "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
   "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
-  "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures",
+  "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures", "budgetWait",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
 ]);
@@ -187,6 +187,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         requireHuman(tokenCtx, "update budget limits");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const snapshot = kernel.budget.updateLimits(body as Partial<BudgetLimits> & { reset?: boolean });
+        if (kernel.autonomy.getConfig().enabled) kernel.autonomy.scheduleSwarmCheck();
+        else if (!snapshot.exhausted) kernel.autonomy.reviews.resumeBudgetRevisions();
         sendJson(req, res, 200, snapshot);
         return;
       }
@@ -358,7 +360,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human")
           : undefined;
         sendJson(req, res, 200, {
-          item: reviewed.item,
+          item: kernel.board.getItem(itemId),
           event: reviewed.event,
           ...(runId ? { runId } : {}),
         });

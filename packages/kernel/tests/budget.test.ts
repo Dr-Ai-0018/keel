@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { createKernel } from "../src/kernel.ts";
+import { createHttpServer } from "../src/api/server.ts";
 
 function setup(context: TestContext) {
   let finish!: () => void;
@@ -28,6 +29,92 @@ function setup(context: TestContext) {
   kernel.budget.updateLimits({ maxCostUsd: 1, estimatedRunCostUsd: 0.5 });
   return { ...kernel, finish, started };
 }
+
+async function request(kernel: ReturnType<typeof setup>, path: string, body: Record<string, unknown>) {
+  const server = createHttpServer(kernel);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    const response = await fetch(`http://127.0.0.1:${address.port}/api/${path}`, {
+      method: path === "budget" ? "PATCH" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    assert.equal(response.status, 200);
+    await response.json();
+  } finally {
+    server.close();
+  }
+}
+
+test("budget cancellation frees a queued task and its owner's capacity", async context => {
+  const { runtime, board, finish, autonomy } = setup(context);
+  const item = board.createItem({ zone: "tasks", kind: "task", title: "Queued", summary: "", author: "human-owner" });
+  runtime.enqueueRun("first", "pending");
+  const queued = runtime.assignItem(item.id, "first");
+  finish();
+  await runtime.waitIdle();
+  assert.equal(runtime.getRun(queued.runId)?.state, "cancelled");
+  assert.equal(board.getItem(item.id)?.owner, null);
+  assert.equal(board.getItem(item.id)?.ownerState, "idle");
+  assert.equal(runtime.listAgents().find(agent => agent.id === "first")?.queueLength, 0);
+  autonomy.updateConfig({ defaultSelfClaim: true });
+  assert.deepEqual(autonomy.listSelfClaimableItems().map(task => task.id), [item.id]);
+});
+
+test("a returned task waits for budget and resumes once with the original feedback", async context => {
+  const kernel = setup(context);
+  const { board, autonomy, budget, runtime, started } = kernel;
+  autonomy.updateConfig({ enabled: true, claimMode: "race", maxRejectionsBeforeEscalate: 3 });
+  budget.updateLimits({ maxRuns: 0 });
+  const item = board.createItem({ zone: "tasks", kind: "task", title: "Revise", summary: "", author: "human-owner" });
+  board.claimOwner(item.id, "first");
+  board.submitItem(item.id, "first", "ready");
+  const result = autonomy.submitPeerReview(item.id, "next", "changes", "add retry handling");
+  assert.equal(result.item.ownerState, "waiting");
+  assert.ok(board.getItem(item.id)?.payload.budgetWait);
+  assert.match(String(board.latestItemEvent(item.id, "highlight.flagged")?.payload.note), /预算/);
+  assert.deepEqual(started, []);
+  await request(kernel, "budget", { maxRuns: 2 });
+  await context.waitFor(() => assert.equal(started.length, 1), { timeout: 1500 });
+  await runtime.waitIdle();
+  autonomy.triggerSwarmOffers();
+  assert.equal(started.length, 1);
+  assert.match(started[0]!, /add retry handling/);
+  assert.equal(runtime.listRuns()[0]?.agentId, "first");
+  assert.equal(board.getItem(item.id)?.ownerState, "editing");
+  assert.ok(!board.getItem(item.id)?.payload.budgetWait);
+});
+
+test("a human request resumes only the assigned revision when automatic dispatch is off", async context => {
+  const kernel = setup(context);
+  const { board, runtime, budget, started } = kernel;
+  budget.updateLimits({ maxRuns: 0 });
+  for (const title of ["Revise", "Released"]) {
+    const item = board.createItem({ zone: "tasks", kind: "task", title, summary: "", author: "human-owner" });
+    board.claimOwner(item.id, "first");
+    board.submitItem(item.id, "first", "ready");
+    await request(kernel, `items/${item.id}/review`, { verdict: "changes", comment: "fix the typo" });
+    assert.equal(board.getItem(item.id)?.ownerState, "waiting");
+    if (title === "Released") board.releaseOwner(item.id, "human-owner", "idle");
+  }
+  await request(kernel, "budget", { maxRuns: 2 });
+  await runtime.waitIdle();
+  assert.equal(started.length, 1);
+  assert.match(started[0]!, /Revise.*[\s\S]*fix the typo/);
+});
+
+test("resetting a spent budget wakes an otherwise idle dispatcher", async context => {
+  const kernel = setup(context);
+  const { board, autonomy, runtime, started } = kernel;
+  await runtime.enqueueRun("first", "spent").done;
+  autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultSelfClaim: true });
+  const item = board.createItem({ zone: "tasks", kind: "task", title: "Available", summary: "", author: "human-owner" });
+  await new Promise(resolve => setTimeout(resolve, 100));
+  assert.equal(started.length, 1);
+  await request(kernel, "budget", { reset: true });
+  await context.waitFor(() => assert.equal(started.length, 2), { timeout: 1500 });
+  assert.ok(board.getItem(item.id)?.owner);
+});
 
 test("higher live usage replaces the estimate and is settled only once", async context => {
   const { runtime, budget, finish } = setup(context);

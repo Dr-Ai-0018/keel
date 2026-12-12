@@ -138,6 +138,7 @@ export class ClaimService {
 
   triggerSwarmOffers(): number {
     if (!this.context.config.enabled || this.context.disposed) return 0;
+    this.context.resumeBudgetRevisions();
     const escalation = this.context.config.claimMode === "cascade" ? resumeEscalations(this.context) : undefined;
     const replacement = resumeUnavailableTasks(this.context);
     const nextTransfer = escalation === undefined ? replacement : Math.min(escalation, replacement ?? Infinity);

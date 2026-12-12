@@ -499,6 +499,7 @@ export const zh = {
   "itemLoopPanel.runningStarted": " 运行中 · 始于 {value1}",
   "itemLoopPanel.noProgressUpdatesShowingTheLatestOutput": "暂无进度记录，显示最近输出",
   "itemLoopPanel.blocked": "受阻",
+  "itemLoopPanel.budgetWait": "预算用完，等待处理。预算恢复后，原负责人会继续修改。",
   "itemLoopPanel.resolveTheIssueThenReassignTheTask": "。解决后可重新分配负责人。",
   "itemLoopPanel.didNotSubmitOnTheLastRunCheck": " 上次运行未提交。请查看输出后重新分配或修改任务。",
   "itemLoopPanel.lastRunFailed": "{member} 的上一次运行失败",
