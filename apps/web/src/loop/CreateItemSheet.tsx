@@ -151,7 +151,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
         {!milestone && (
           <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
             <legend className="px-1 text-[12.5px] font-medium">自治</legend>
-            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">{UNSUPPORTED_HINT}：自治设置要等内核 M6a。</p>}
+            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
             <AutonomyFields value={autonomy} onChange={setAutonomy} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
           </fieldset>
         )}

@@ -85,7 +85,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
       setLimitsRaw(toDraft(snap.limits));
       toast.success(snap.exhausted ? "已保存，但预算仍是用完的状态" : "自治与预算已保存", { description: snap.exhausted ? exhaustedText(snap) : undefined });
     } catch (err) {
-      setError(errorText(err, "没存上", "自治和预算要等内核 M6a"));
+      setError(errorText(err, "保存失败，请重试"));
     } finally {
       setSaving(false);
     }
@@ -127,7 +127,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
       >
         {unsupported && (
           <p className="rounded-[8px] border border-dashed border-line-strong px-3 py-2 text-[12.5px] text-ink-3">
-            {UNSUPPORTED_HINT}：自治开关和预算要等内核 M6a。想先试界面，在地址后面加 <code className="font-mono">?loop=mock</code>。
+            自治与预算设置{UNSUPPORTED_HINT}。
           </p>
         )}
         {!unsupported && !config && <p className="text-[12.5px] text-ink-3">读取中…</p>}

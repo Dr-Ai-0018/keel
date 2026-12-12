@@ -29,6 +29,7 @@ export interface SocietyState {
   briefings: SecretaryBriefing[];
   /** Most recent ledger events, ascending by seq. */
   events: LedgerEvent[];
+  decisionRounds: ReadonlyMap<string, number>;
   lastSeq: number;
   running: Record<string, AgentRun>;
   /** Every run the ledger has mentioned, by runId (core loop). */
@@ -83,6 +84,17 @@ function boardSnapshot(items: BoardItem[], keelNodes: KeelBoard["keelNodes"]): K
   return Object.assign(new Map(items.map((item) => [item.id, item])), { keelNodes });
 }
 
+// Count all follow-up requests, including those outside the visible history window.
+function decisionRounds(events: LedgerEvent[], previous: ReadonlyMap<string, number> = new Map()) {
+  let rounds: Map<string, number> | undefined;
+  for (const event of events) {
+    if (event.kind !== "sovereign.decided" || event.payload.action !== "debate" || !event.refId) continue;
+    rounds ??= new Map(previous);
+    rounds.set(event.refId, (rounds.get(event.refId) ?? 1) + 1);
+  }
+  return rounds ?? previous;
+}
+
 function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {}): Record<string, AgentRun> {
   const running = { ...base };
   for (const event of events) {
@@ -111,6 +123,7 @@ export class SocietyStore {
     agents: [],
     briefings: [],
     events: [],
+    decisionRounds: new Map(),
     lastSeq: 0,
     running: {},
     runs: {},
@@ -250,6 +263,7 @@ export class SocietyStore {
         items: board,
         briefings,
         events: history.slice(-EVENT_WINDOW),
+        decisionRounds: decisionRounds(history),
         lastSeq,
         running: deriveRunning(history),
         runs: foldRuns(history),
@@ -304,7 +318,7 @@ export class SocietyStore {
           this.catchingUp = false;
           this.bootstrapped = false;
           this.pending = [];
-          this.set({ lastSeq: 0, events: [], running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
+          this.set({ lastSeq: 0, events: [], decisionRounds: new Map(), running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
           await this.bootstrap();
           return;
         }
@@ -341,6 +355,7 @@ export class SocietyStore {
       items: structure === board.keelNodes ? board : Object.assign(new Map(board), { keelNodes: structure }),
       events,
       lastSeq: fresh.at(-1)!.seq,
+      decisionRounds: decisionRounds(fresh, this.state.decisionRounds),
       running: deriveRunning(fresh, this.state.running),
       runs: foldRuns(fresh, this.state.runs),
       autonomyLedger: foldAutonomy(fresh, this.state.autonomyLedger),

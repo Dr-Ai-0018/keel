@@ -330,13 +330,13 @@ test("worktree conflict: approving reports it in Chinese, the drawer lists the f
   await expect(page.getByRole("dialog", { name: `工作副本合并冲突：${title}` })).toBeVisible();
 });
 
-test("a kernel without the M6a routes: budget and recommendation grey out with a hint, assigning still works", async ({ page }) => {
+test("manual assignment works when budget settings and recommendations are unavailable", async ({ page }) => {
   await open(page, `${MOCK}&m6=0`);
   const pill = page.getByRole("banner").getByRole("button", { name: /自治与预算/ });
   await expect(pill).toBeDisabled();
-  await expect(pill).toContainText("内核尚未支持");
-  const drawer = await createCard(page, `旧内核 M6 ${Date.now()}`);
-  await expect(drawer.getByRole("group", { name: "秘书推荐" })).toContainText("内核尚未支持");
+  await expect(pill).toContainText("暂不可用");
+  const drawer = await createCard(page, `手动分配 ${Date.now()}`);
+  await expect(drawer.getByRole("group", { name: "秘书推荐" })).toContainText("暂不可用");
   await drawer.getByRole("button", { name: "派活" }).click();
   await expect(drawer.getByRole("status")).toContainText("运行中");
 });

@@ -16,7 +16,7 @@ const CONNECTION: Record<ConnectionState, { dot: string; text: string }> = {
 
 /**
  * Always on: "已用 / 上限" for the limit closest to running out, and the way into the autonomy settings.
- * Out of budget it turns red and says so; on a kernel without M6a it greys out.
+ * Out of budget it turns red and says so; unavailable controls are disabled.
  */
 function BudgetPill() {
   const ui = useUi();
@@ -25,7 +25,7 @@ function BudgetPill() {
   const autonomy = useSociety((s) => s.autonomy);
   if (support === "no") {
     return (
-      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3" title={`${UNSUPPORTED_HINT}：自治与预算要等内核 M6a`} aria-label={`自治与预算：${UNSUPPORTED_HINT}`}>
+      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3" title="当前连接不支持自治与预算设置" aria-label={`自治与预算：${UNSUPPORTED_HINT}`}>
         <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
         预算 · {UNSUPPORTED_HINT}
       </button>
@@ -128,7 +128,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           {(
             [
               ["canvas", "画布", MapIcon],
-              ["keel", "龙骨", GitCommitHorizontal],
+              ["keel", "计划", GitCommitHorizontal],
               ["list", "列表", LayoutList],
             ] as const
           ).map(([value, label, Icon]) => (

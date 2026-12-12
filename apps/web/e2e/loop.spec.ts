@@ -92,7 +92,7 @@ test("assign → run → submit → send back → re-run → approve → ticked 
 
   // Done only once approved: the keel ticks it.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "龙骨", exact: true }).click();
+  await page.getByRole("button", { name: "计划", exact: true }).click();
   const bone = page.locator(`[data-state][aria-label^="${title}："]`).first();
   await expect(bone).toHaveAttribute("data-state", "done", { timeout: 10_000 });
 });
@@ -138,7 +138,7 @@ test("a kernel without the loop routes: controls grey out with a hint, nothing b
   await open(page, "/?loop=mock&legacy=1");
   // Creating still works (existing route); the drawer then says the loop is not there yet.
   const drawer = await createCard(page, `旧内核 ${Date.now()}`);
-  await expect(drawer).toContainText("内核尚未支持");
+  await expect(drawer).toContainText("任务分配、复核和运行记录暂不可用");
   await expect(drawer.getByRole("button", { name: "派活" })).toBeDisabled();
   await expect(drawer.getByRole("list", { name: "运行记录" })).toHaveCount(0);
 });
