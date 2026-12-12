@@ -232,6 +232,7 @@ export class RuntimeService {
     timeoutMs: number,
     itemId?: string,
   ): Promise<string> {
+    this.budget?.assertWithinBudget();
     if (agent.unavailable) throw new KernelError(recoveryStep(agent, agent.unavailable.reason), 409, "AGENT_UNAVAILABLE");
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) {
@@ -271,16 +272,21 @@ export class RuntimeService {
     };
 
     let settled = false;
+    let observedUsage: RunUsage | undefined;
     try {
       const res = await adapter.invoke(agent, packet, {
         cwd: agent.cwd ?? this.workspaceDir,
         timeoutMs,
         envOverrides: agent.env,
+        onUsage: usage => {
+          observedUsage = usage;
+          this.budget?.observe(runId, usage);
+        },
       });
       const durationMs = Date.now() - startMs;
       const normalizedUsage = this.normalizeRunUsage(
         agent.adapter,
-        res.usage,
+        res.usage ?? observedUsage,
         res.sessionId,
         false,
         agent.id,
@@ -329,9 +335,9 @@ export class RuntimeService {
       const error = issue ? recoveryStep(agent, issue) : err instanceof Error ? err.message : String(err);
       this.db
         .prepare(
-          `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+          `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ?, usage_json = ? WHERE id = ?`,
         )
-        .run(error, durationMs, new Date().toISOString(), runId);
+        .run(error, durationMs, new Date().toISOString(), observedUsage ? JSON.stringify(observedUsage) : null, runId);
       settled = true;
       this.board.appendEvent(
         agent.id,
@@ -352,6 +358,7 @@ export class RuntimeService {
       if (issue) throw new KernelError(error, 409, "AGENT_UNAVAILABLE");
       throw err;
     } finally {
+      this.budget?.settle(runId);
       if (!settled) {
         const durationMs = Date.now() - startMs;
         this.db
@@ -844,9 +851,7 @@ export class RuntimeService {
     }
 
     const purpose: RunPurpose = options.purpose ?? "task";
-    if (purpose !== "recommend") {
-      this.budget?.assertWithinBudget();
-    }
+    this.budget?.assertWithinBudget();
     if (purpose === "review" && options.reviewItemId) {
       const item = this.board.getItem(options.reviewItemId);
       if (item) options = { ...options, reviewVersion: submissionRef(item).version };
@@ -925,7 +930,7 @@ export class RuntimeService {
     return done;
   }
 
-  cancelRun(runId: string, actor = "human-owner"): { run: RunDetail; item: BoardItem | null } {
+  cancelRun(runId: string, actor = "human-owner", reason = "Cancelled by user"): { run: RunDetail; item: BoardItem | null } {
     const existing = this.getRun(runId);
     if (!existing) {
       throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
@@ -951,12 +956,12 @@ export class RuntimeService {
       const entry = queue.splice(queuedIdx, 1)[0]!;
       entry.cancelled = true;
       this.db
-        .prepare(`UPDATE runs SET status = 'cancelled', error = 'Cancelled by user', finished_at = ?, duration_ms = 0 WHERE id = ?`)
-        .run(now, runId);
+        .prepare(`UPDATE runs SET status = 'cancelled', error = ?, finished_at = ?, duration_ms = 0 WHERE id = ?`)
+        .run(reason, now, runId);
       this.board.appendEvent(
         actor,
         "run.cancelled",
-        { runId, agentId: existing.agentId, wasQueued: true },
+        { runId, agentId: existing.agentId, wasQueued: true, reason },
         existing.itemId,
       );
       const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId);
@@ -965,7 +970,7 @@ export class RuntimeService {
         agentId: existing.agentId,
         ok: false,
         output: "",
-        error: "Cancelled by user",
+        error: reason,
         durationMs: 0,
       });
       return { run: this.getRun(runId)!, item };
@@ -974,6 +979,7 @@ export class RuntimeService {
     // Case 2: Currently running
     const controller = this.abortControllers.get(runId);
     if (controller) {
+      this.budget?.markCancelling(runId);
       controller.abort();
     }
     this.db
@@ -1012,6 +1018,11 @@ export class RuntimeService {
     this.runningAgents.add(agentId);
     try {
       while (queue.length > 0) {
+        const blocked = this.budget?.getSnapshot(true).exhaustedReason;
+        if (blocked) {
+          this.cancelRun(queue[0]!.runId, "tianqing-secretary", blocked);
+          continue;
+        }
         const entry = queue.shift()!;
         if (entry.cancelled) {
           continue;
@@ -1062,6 +1073,7 @@ export class RuntimeService {
       signal: controller.signal, resumeId: effectiveResumeSessionId,
       baseCwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
       timeoutMs: options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs,
+      onUsage: usage => this.budget?.observe(runId, usage),
       onSessionId: (sessionId) => {
         this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sessionId, runId);
         if (options.sliceId && !options.freshSession) this.saveSession(agentId, options.sliceId, sessionId);
@@ -1160,7 +1172,12 @@ export class RuntimeService {
     this.db
       .prepare(`UPDATE runs SET duration_ms = ?, session_id = ?, usage_json = ?, error = 'Cancelled by user' WHERE id = ?`)
       .run(durationMs, cancelledSid, cancelledUsageJson, runId);
+    this.budget?.settle(runId);
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
+    this.board.appendEvent(agentId, "run.finished", {
+      runId, ok: false, purpose: active.tokenCtx.purpose, state: "cancelled", durationMs,
+      ...(cancelledUsage ? { usage: cancelledUsage } : {}),
+    }, options.sliceId ?? null);
     return {
       runId,
       agentId,
@@ -1182,6 +1199,10 @@ export class RuntimeService {
     }
 
     const resultBlock = parseKeelResultBlock(result.output);
+    if (result.usage) {
+      invocation.observedUsage = result.usage;
+      this.budget?.observe(runId, result.usage);
+    }
     if (resultBlock) {
       this.applyResultBlock(tokenCtx, resultBlock);
     }
@@ -1224,6 +1245,7 @@ export class RuntimeService {
       );
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
 
+    this.budget?.settle(runId);
     if (isUnsubmitted && options.sliceId) {
       this.restoreClaimedOnCancel(options.sliceId, agentId);
       this.board.flagHighlight(
@@ -1295,6 +1317,7 @@ export class RuntimeService {
         `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
       )
       .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
+    this.budget?.settle(runId);
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
     this.board.appendEvent(
       agentId,

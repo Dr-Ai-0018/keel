@@ -32,6 +32,7 @@ export const zh = {
   "agentPanel.couldNotSendInstruction": "发送指令失败",
   "agentPanel.member": "成员 · ",
   "agentPanel.costTier": "价格档位",
+  "autonomy.insufficientBudget": "计入已用和预留额度后，预算不足以再启动一次运行。",
   "agentPanel.pause.login": "暂时不可用：请在终端登录该成员的命令行工具。",
   "agentPanel.pause.key": "暂时不可用：请配置 API 密钥并重启内核。",
   "agentPanel.pause.command": "暂时不可用：请安装命令行工具并检查 PATH。",

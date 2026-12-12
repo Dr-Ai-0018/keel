@@ -84,6 +84,7 @@ export function budgetHeadline(snap: BudgetSnapshot): BudgetLine & { unlimited: 
  * Null when it is not one of the kernel's four sentences (see packages/kernel/src/services/budget.ts).
  */
 export function budgetReasonText(reason: string | null | undefined): string | null {
+  if (reason?.includes(", including estimates)")) return t("autonomy.insufficientBudget");
   const m = /^(Token|Cost|Run count|Wall time) budget exhausted \(\$?([\d.]+)(?:ms)? \/ \$?([\d.]+)(?:ms)?\)/i.exec((reason ?? "").trim());
   if (!m) return null;
   const key: BudgetDim = /^token/i.test(m[1]!) ? "tokens" : /^cost/i.test(m[1]!) ? "cost" : /^run/i.test(m[1]!) ? "runs" : "wall";
@@ -100,6 +101,7 @@ export function briefingText(summary: string): string {
 /** The kernel's reason is English ("Run count budget exhausted (3 / 3)"); say which limit, in Chinese. */
 export function exhaustedText(snap: Pick<BudgetSnapshot, "exhaustedReason" | "limits" | "used">): string {
   const reason = snap.exhaustedReason ?? "";
+  if (reason.includes(", including estimates)")) return t("autonomy.insufficientBudget");
   const pick = /^Token/i.test(reason) ? "tokens" : /^Cost/i.test(reason) ? "cost" : /^Run/i.test(reason) ? "runs" : /^Wall/i.test(reason) ? "wall" : null;
   const lines = budgetLines(snap as BudgetSnapshot);
   const line = (pick && lines.find((l) => l.key === pick)) || lines.filter((l) => l.ratio !== null && l.ratio >= 1)[0];

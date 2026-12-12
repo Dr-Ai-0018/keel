@@ -135,6 +135,8 @@ export interface AutonomyConfig {
 }
 
 export interface BudgetLimits {
+  estimatedRunCostUsd?: number | null;
+  estimatedRunTokens?: number | null;
   maxTokens?: number | null;
   maxCostUsd?: number | null;
   maxRuns?: number | null;
@@ -149,6 +151,9 @@ export interface BudgetUsage {
 }
 
 export interface BudgetSnapshot {
+  reservedCostUsd?: number;
+  reservedTokens?: number;
+  unreportedCostUsd?: number;
   limits: BudgetLimits;
   used: BudgetUsage;
   exhausted: boolean;

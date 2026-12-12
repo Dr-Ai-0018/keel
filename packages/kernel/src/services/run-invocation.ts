@@ -23,6 +23,7 @@ interface InvocationConfig {
   timeoutMs: number;
   resumeId?: string;
   onSessionId(sessionId: string): void;
+  onUsage(usage: RunUsage): void;
   clearSavedSession(): void;
 }
 
@@ -104,7 +105,10 @@ export class RunInvocation {
           this.observedSessionId = sessionId;
           onSessionId(sessionId);
         },
-        onUsage: (usage) => { this.observedUsage = usage; },
+        onUsage: (usage) => {
+          this.observedUsage = usage;
+          this.config.onUsage(usage);
+        },
         onStreamEvent: (event) => {
           if (!signal.aborted) this.output.push(event);
         },

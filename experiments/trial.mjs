@@ -106,13 +106,18 @@ async function supervise(api, metadata, tasks, events, prices) {
         }
       }
     }
-    if ((budgetUsd && cost >= budgetUsd) || (await api("GET", "/api/budget")).exhausted) return "budget_exhausted";
+    const budget = await api("GET", "/api/budget");
     const { items } = await api("GET", "/api/board");
     const byId = new Map(items.map((item) => [item.id, item]));
     const active = activeRuns(events);
     const ready = readyCards(tasks, itemIds, byId, active);
     const idle = active.size === 0;
     if (idle && !ready.length) return "completed";
+    if (budget.exhausted || (budgetUsd && cost + (budget.reservedCostUsd ?? 0) >= budgetUsd)) {
+      if (idle && !budget.reservedCostUsd) return "budget_exhausted";
+      await pause(metadata.dryRun ? 150 : 1000);
+      continue;
+    }
     const pending = ready.filter((task) => !humanRequests(byId.get(itemIds[task.key]), items, events).length);
     if (idle && !pending.length) return "blocked";
     if (idle && Date.now() - lastChange > 120_000 && !pending.some((task) => byId.get(itemIds[task.key]).payload.pendingEscalation)) {

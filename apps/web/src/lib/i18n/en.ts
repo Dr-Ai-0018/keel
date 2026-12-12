@@ -34,6 +34,7 @@ export const en = {
   "agentPanel.couldNotSendInstruction": "Could not send instruction",
   "agentPanel.member": "Member · ",
   "agentPanel.costTier": "Cost tier",
+  "autonomy.insufficientBudget": "After spending and reservations, there is not enough budget for another run.",
   "agentPanel.pause.login": "Temporarily unavailable: sign in to this member’s CLI in a terminal.",
   "agentPanel.pause.key": "Temporarily unavailable: set the API key and restart the kernel.",
   "agentPanel.pause.command": "Temporarily unavailable: install the CLI and check PATH.",

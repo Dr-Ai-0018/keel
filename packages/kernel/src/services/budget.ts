@@ -4,6 +4,16 @@ import { DEFAULT_BUDGET_LIMITS } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { BlackboardService } from "./blackboard.ts";
 
+function validateLimits(limits: BudgetLimits): BudgetLimits {
+  for (const [key, value] of Object.entries(limits)) {
+    if (value == null) continue;
+    if (!Number.isFinite(value) || value < 0 || (key.startsWith("estimated") && !value)) {
+      throw new KernelError(`Invalid budget setting: ${key}`, 400, "INVALID_BUDGET");
+    }
+  }
+  return limits;
+}
+
 export class BudgetService {
   private readonly db: DatabaseSync;
   private readonly board: BlackboardService;
@@ -12,11 +22,16 @@ export class BudgetService {
   private startedAtMs: number;
   private wallStartedAtMs: number;
   private exhaustedNotified = false;
+  private cutoff: number;
+  private carried: string[] = [];
+  private readonly cancelling = new Set<string>();
+  private readonly observed = new Map<string, RunUsage>();
 
   constructor(db: DatabaseSync, board: BlackboardService, limits: Partial<BudgetLimits> = {}) {
     this.db = db;
     this.board = board;
-    this.limits = { ...DEFAULT_BUDGET_LIMITS, ...limits };
+    this.limits = validateLimits({ ...DEFAULT_BUDGET_LIMITS, ...limits });
+    this.cutoff = this.lastRow();
     this.startedAtMs = Date.now();
     this.wallStartedAtMs = this.startedAtMs;
     this.startedAt = new Date(this.startedAtMs).toISOString();
@@ -26,11 +41,31 @@ export class BudgetService {
     return { ...this.limits };
   }
 
+  private lastRow(): number {
+    return Number(this.db.prepare("SELECT coalesce(max(rowid), 0) AS last FROM runs").get()!.last);
+  }
+
+  markCancelling(runId: string): void {
+    this.cancelling.add(runId);
+  }
+
+  observe(runId: string, usage: RunUsage): void {
+    this.observed.set(runId, usage);
+  }
+
+  settle(runId: string): void {
+    this.cancelling.delete(runId);
+    this.observed.delete(runId);
+  }
+
   updateLimits(patch: Partial<BudgetLimits> & { reset?: boolean }): BudgetSnapshot {
     const { reset, ...limitPatch } = patch;
     const now = Date.now();
-    this.limits = { ...this.limits, ...limitPatch };
+    this.limits = validateLimits({ ...this.limits, ...limitPatch });
     if (reset) {
+      this.cutoff = this.lastRow();
+      const active = this.db.prepare("SELECT id FROM runs WHERE status IN ('queued', 'running')").all();
+      this.carried = [...this.cancelling, ...active.map(row => String(row.id))];
       this.startedAtMs = now;
       this.wallStartedAtMs = now;
       this.startedAt = new Date(this.startedAtMs).toISOString();
@@ -46,42 +81,57 @@ export class BudgetService {
   }
 
   getUsed(): BudgetUsage {
-    const rows = this.db
-      .prepare(`SELECT usage_json FROM runs WHERE started_at >= ? AND purpose != 'recommend'`)
-      .all(this.startedAt) as Array<{ usage_json: string | null }>;
+    return this.getSnapshot().used;
+  }
 
+  getSnapshot(alreadyQueued = false): BudgetSnapshot {
+    const rows = this.db
+      .prepare(`SELECT id, status, usage_json FROM runs WHERE rowid > ? OR id IN (SELECT value FROM json_each(?))`)
+      .all(this.cutoff, JSON.stringify(this.carried)) as Array<{ id: string; status: string; usage_json: string | null }>;
+
+    const { maxCostUsd, maxTokens } = this.limits;
+    const estimate = this.limits.estimatedRunCostUsd ?? Math.min(1, maxCostUsd ?? 1);
+    const tokenEstimate = this.limits.estimatedRunTokens ?? Math.min(1000, maxTokens ?? 1000);
     let tokens = 0;
     let costUsd = 0;
+    let reservedCostUsd = 0;
+    let reservedTokens = 0;
+    let unknown = 0;
     for (const row of rows) {
-      if (!row.usage_json) {
+      if (row.status === "running" || row.status === "queued" || this.cancelling.has(row.id)) {
+        const live = this.observed.get(row.id);
+        reservedCostUsd += Math.max(estimate, live?.totalCostUsd ?? 0);
+        reservedTokens += Math.max(tokenEstimate, (live?.inputTokens ?? 0) + (live?.outputTokens ?? 0) + (live?.cacheCreationTokens ?? 0));
         continue;
       }
+      let usage: RunUsage = {};
       try {
-        const u = JSON.parse(row.usage_json) as RunUsage;
-        tokens += (u.inputTokens ?? 0) + (u.outputTokens ?? 0) + (u.cacheCreationTokens ?? 0);
-        costUsd += u.totalCostUsd ?? 0;
+        if (row.usage_json) usage = JSON.parse(row.usage_json) ?? {};
       } catch {
-        // ignore malformed usage json
+        usage = {};
       }
+      tokens += (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0) + (usage.cacheCreationTokens ?? 0);
+      if (typeof usage.totalCostUsd === "number" && usage.totalCostUsd >= 0) costUsd += usage.totalCostUsd;
+      else if (row.status !== "cancelled") unknown++;
     }
 
-    return {
+    const used = {
       tokens,
       costUsd: Number(costUsd.toFixed(6)),
       runs: rows.length,
       wallMs: Math.max(0, Date.now() - this.wallStartedAtMs),
     };
-  }
-
-  getSnapshot(): BudgetSnapshot {
-    const used = this.getUsed();
+    const unreportedCostUsd = unknown * estimate;
+    const additional = alreadyQueued ? 0 : 1;
+    const projectedCost = Number((costUsd + reservedCostUsd + unreportedCostUsd + additional * estimate).toPrecision(15));
+    const projectedTokens = tokens + reservedTokens + additional * tokenEstimate;
     let exhaustedReason: string | null = null;
 
-    if (typeof this.limits.maxTokens === "number" && used.tokens >= this.limits.maxTokens) {
-      exhaustedReason = `Token budget exhausted (${used.tokens} / ${this.limits.maxTokens})`;
-    } else if (typeof this.limits.maxCostUsd === "number" && used.costUsd >= this.limits.maxCostUsd) {
-      exhaustedReason = `Cost budget exhausted ($${used.costUsd.toFixed(4)} / $${this.limits.maxCostUsd.toFixed(4)})`;
-    } else if (typeof this.limits.maxRuns === "number" && used.runs >= this.limits.maxRuns) {
+    if (typeof maxTokens === "number" && (tokens >= maxTokens || projectedTokens > maxTokens)) {
+      exhaustedReason = `Token budget exhausted (${projectedTokens} / ${maxTokens}, including estimates)`;
+    } else if (typeof maxCostUsd === "number" && (costUsd >= maxCostUsd || projectedCost > maxCostUsd)) {
+      exhaustedReason = `Cost budget exhausted ($${projectedCost.toFixed(4)} / $${maxCostUsd.toFixed(4)}, including estimates)`;
+    } else if (typeof this.limits.maxRuns === "number" && used.runs + additional > this.limits.maxRuns) {
       exhaustedReason = `Run count budget exhausted (${used.runs} / ${this.limits.maxRuns})`;
     } else if (typeof this.limits.maxWallMs === "number" && used.wallMs >= this.limits.maxWallMs) {
       exhaustedReason = `Wall time budget exhausted (${used.wallMs}ms / ${this.limits.maxWallMs}ms)`;
@@ -90,6 +140,9 @@ export class BudgetService {
     return {
       limits: this.getLimits(),
       used,
+      reservedCostUsd,
+      unreportedCostUsd,
+      reservedTokens,
       exhausted: exhaustedReason !== null,
       exhaustedReason,
       startedAt: this.startedAt,
