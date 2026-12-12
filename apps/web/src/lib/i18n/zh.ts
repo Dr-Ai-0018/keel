@@ -82,7 +82,7 @@ export const zh = {
   "topBar.thisViewUsesSampleDataActionsStillUpdate": "当前视图展示示例，操作仍会写入已连接的项目",
   "topBar.demoData": "演示数据",
   "topBar.viewProjectGoal": "查看项目目标",
-  "topBar.fitCanvas": "回到全景",
+  "topBar.fitCanvas": "适配全部",
   "topBar.resetLayout": "恢复自动布局",
   "topBar.views": "视图",
   "topBar.canvas": "画布",
