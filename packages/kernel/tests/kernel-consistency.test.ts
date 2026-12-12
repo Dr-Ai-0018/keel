@@ -224,6 +224,33 @@ test("invalid highlights and divergences use domain errors", (t) => {
     (err: unknown) => err instanceof KernelError && err.statusCode === 400);
 });
 
+test("invalid briefing acknowledgements remain client errors", async (t) => {
+  const { kernel } = setup(t);
+  const divergence = kernel.board.openDivergence("author", "选择方案", "", [
+    { id: "a", label: "重试", rationale: "", proposedBy: "author" },
+    { id: "b", label: "等待", rationale: "", proposedBy: "reviewer" },
+  ]);
+  const briefing = kernel.secretary.listBriefings().find((entry) => entry.refItemId === divergence.id)!;
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  for (const id of ["missing", briefing.id]) {
+    const response = await fetch(`${url}/api/briefings/${id}/ack`, { method: "POST", body: "{}" });
+    assert.equal(response.status, 400);
+  }
+});
+
+test("a failed activity write leaves a briefing open", (t) => {
+  const { kernel, item } = setup(t);
+  kernel.board.flagHighlight(item.id, "author", "检查结果");
+  const briefing = kernel.secretary.listBriefings().find((entry) => entry.refItemId === item.id)!;
+  kernel.db.exec(`CREATE TRIGGER fail_handled BEFORE INSERT ON ledger_events
+    WHEN NEW.kind = 'briefing.handled' BEGIN SELECT RAISE(ABORT, 'write failed'); END`);
+  assert.throws(() => kernel.secretary.acknowledgeBriefing(briefing.id), /write failed/);
+  assert.ok(kernel.secretary.listBriefings("open").some((entry) => entry.id === briefing.id));
+});
+
 test("default reviews use availability and require explicit self-check configuration", (t) => {
   const { kernel } = setup(t);
   assert.deepEqual(kernel.autonomy.getConfig().selfCheckAdapters, []);

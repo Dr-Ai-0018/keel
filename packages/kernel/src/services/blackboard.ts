@@ -966,12 +966,12 @@ export class BlackboardService {
     return row ? rowToEvent(row) : null;
   }
 
-  handleBriefings(itemId: string, actor: string, note: string): void {
+  handleBriefings(itemId: string, actor: string, note: string, briefingId?: string): void {
     this.transaction(() => {
-      const rows = this.db.prepare("SELECT id FROM briefings WHERE ref_item_id = ? AND status = 'open'")
-        .all(itemId) as Array<{ id: string }>;
+      const rows = this.db.prepare(`UPDATE briefings SET status = 'handled'
+        WHERE ref_item_id = ? AND status = 'open' AND (? IS NULL OR id = ?) RETURNING id`)
+        .all(itemId, briefingId ?? null, briefingId ?? null) as Array<{ id: string }>;
       for (const row of rows) {
-        this.db.prepare("UPDATE briefings SET status = 'handled' WHERE id = ?").run(row.id);
         this.appendEvent(actor, "briefing.handled", { briefingId: row.id, note }, itemId);
       }
     });

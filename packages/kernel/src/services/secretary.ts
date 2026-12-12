@@ -161,15 +161,15 @@ export class SecretaryService {
       | Record<string, unknown>
       | undefined;
     if (!row) {
-      throw new Error(`Briefing not found: ${briefingId}`);
+      throw new KernelError(`Briefing not found: ${briefingId}`, 400, "BRIEFING_NOT_FOUND");
     }
     const briefing = rowToBriefing(row);
     if (briefing.triggerKind === "divergence.opened") {
-      throw new Error("Divergence briefings are closed by a sovereign decision, not by acknowledgement.");
+      throw new KernelError("Divergence briefings are closed by a sovereign decision, not by acknowledgement.",
+        400, "DECISION_REQUIRED");
     }
     if (briefing.status === "open") {
-      this.db.prepare(`UPDATE briefings SET status = 'handled' WHERE id = ?`).run(briefingId);
-      this.board.appendEvent(actor, "briefing.handled", { briefingId, note }, briefing.refItemId);
+      this.board.handleBriefings(briefing.refItemId, actor, note, briefingId);
     }
     return { ...briefing, status: "handled" };
   }
