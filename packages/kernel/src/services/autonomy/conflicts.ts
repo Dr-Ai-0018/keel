@@ -35,14 +35,14 @@ export class ConflictService {
     const maxAttempts = Math.max(1, this.context.config.maxRejectionsBeforeEscalate);
 
     if (!ownerId) {
-      this.escalateMergeConflict(item, divergence, "找不到该卡最近的成员持有人，无法自动唤醒解决合并冲突。");
+      this.escalateMergeConflict(item, divergence, "找不到任务的最近负责人，无法自动安排处理合并冲突。");
       return;
     }
     if (prevAttempts >= maxAttempts) {
       this.escalateMergeConflict(
         item,
         divergence,
-        `合并冲突已尝试由成员自行解决 ${prevAttempts} 次仍未合并到，达到上限。`,
+        `成员已尝试解决冲突 ${prevAttempts} 次，仍无法合并。已达到重试上限。`,
       );
       return;
     }
@@ -61,7 +61,7 @@ export class ConflictService {
     const fileList = conflictFiles.length > 0 ? conflictFiles.join(", ") : "(see git status)";
     const escalationHint = this.context.config.conflictEscalation.includes("human")
       ? '若确实存在无法自行裁决的冲突，可使用 keel block "<原因>" 阻塞并升级给用户决策。'
-      : "当前未开启任何冲突退路，请务必在工作副本中自行解决冲突并重新提交。";
+      : "未启用人工处理，请在工作副本中解决冲突并重新提交。";
 
     const prompt = [
       `任务 [${item.id}]「${item.title}」合并到主分支 ${targetBranch} 时发生合并冲突（涉及文件：${fileList}）。`,
@@ -133,7 +133,7 @@ export class ConflictService {
         action: "adopt" as const,
         decidedBy: resolvedBy,
         chosenOptionId: "opt-rework",
-        note: `成员 ${resolvedBy} 已在最新主线上解决合并冲突并成功合并到。`,
+        note: `成员 ${resolvedBy} 已解决冲突，任务改动已合并到目标分支。`,
         decidedAt,
         resolutionPath: "member_self" as const,
       };
@@ -192,7 +192,7 @@ export class ConflictService {
       this.context.board.flagHighlight(
         item.id,
         "tianqing-secretary",
-        `合并冲突未能由成员自动解决，已按冲突退路（上诉给人）升级等待决策：${reason}`,
+        `合并冲突需要人工处理：${reason}`,
       );
       return;
     }

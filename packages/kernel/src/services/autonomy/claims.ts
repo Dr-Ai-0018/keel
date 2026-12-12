@@ -174,8 +174,6 @@ export class ClaimService {
       const prev = this.lastOfferByAgent.get(member.id);
       if (prev) {
         const elapsed = now - prev.at;
-        // Only cards this member has not been offered yet justify a quick re-wake; a list that merely
-
         const hasNewCards = itemIds.some((id) => !prev.itemIds.has(id));
         const requiredWait = hasNewCards ? cooldownMs : reofferMs;
         if (elapsed < requiredWait) {
