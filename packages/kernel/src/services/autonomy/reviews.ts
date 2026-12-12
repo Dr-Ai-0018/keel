@@ -362,7 +362,7 @@ export class ReviewService {
   }
 
   stallReview(item: BoardItem, reason: string): void {
-    if (this.context.config.enabled && escalateTask(this.context, item, reason)) return;
+    if (this.context.config.enabled && escalateTask(this.context, item, reason).status !== "unavailable") return;
     if (this.context.config.conflictEscalation.includes("human")) {
       this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
       return;
@@ -456,7 +456,8 @@ export class ReviewService {
       this.recordEscalatedReview(existing, reviewerId, "changes", comment, nextRejections);
       const fresh = this.context.board.getItem(itemId)!;
       const transfer = escalateTask(this.context, fresh, `${existing.owner} 被退回 ${nextRejections} 次：${comment || "无补充说明"}`);
-      if (transfer) return transfer;
+      if (transfer.status === "transferred") return { item: transfer.item, rerunId: transfer.rerunId };
+      if (transfer.status === "waiting") return { item: transfer.item };
       return this.escalateReviewToHuman(
         fresh,
         reviewerId,

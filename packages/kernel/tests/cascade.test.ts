@@ -131,6 +131,41 @@ test("an explicit review escalation or exhausted budget bypasses reassignment", 
   }
 });
 
+for (const action of ["submit", "cancel"] as const) {
+  test(`${action} clears the pending transfer when the author leaves waiting`, async (context) => {
+    const { kernel, member, task } = setup(context);
+    member("author", 0);
+    const item = task();
+    kernel.board.claimOwner(item.id, "author", "waiting");
+    kernel.board.amendItem({ itemId: item.id, actor: "author", payloadPatch: { pendingEscalation: { from: "author", reason: "failed" } } });
+    if (action === "submit") {
+      kernel.board.submitItem(item.id, "author", "draft");
+    } else {
+      const run = kernel.runtime.enqueueRun("author", "continue", { sliceId: item.id });
+      kernel.runtime.cancelRun(run.runId);
+      await run.done;
+    }
+    const restored = kernel.board.getItem(item.id)!;
+    assert.equal(restored.ownerState, action === "submit" ? "reviewing" : "editing");
+    assert.equal(restored.payload.pendingEscalation, null);
+  });
+}
+
+test("a stale transfer marker cannot strand a rejected submission in review", (context) => {
+  const { kernel, member, task } = setup(context);
+  member("author", 0);
+  member("expert", 2);
+  kernel.board.claimOwner(task().id, "expert");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxOpenCardsPerMember: 1, maxRejectionsBeforeEscalate: 1 });
+  const item = task();
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  kernel.board.amendItem({ itemId: item.id, actor: "author", payloadPatch: { pendingEscalation: { from: "author", reason: "old" } } });
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  assert.equal(result.item.ownerState, "waiting");
+  assert.match(JSON.stringify(result.item.payload.pendingEscalation), /missing tests/);
+});
+
 test("a busy higher tier takes over when free without another claim invitation", async (context) => {
   const { kernel, member, task } = setup(context, { mockHandler: () => '```keel-result\n{"submit":"draft"}\n```' });
   member("local", 0);

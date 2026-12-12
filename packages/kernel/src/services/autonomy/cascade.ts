@@ -32,31 +32,36 @@ function continueTask(context: AutonomyContext, item: BoardItem, reason: string)
   }).runId;
 }
 
-export function escalateTask(context: AutonomyContext, item: BoardItem, reason: string):
-  { item: BoardItem; rerunId?: string } | undefined {
+type EscalationResult =
+  | { status: "unavailable" }
+  | { status: "waiting"; item: BoardItem }
+  | { status: "transferred"; item: BoardItem; rerunId?: string };
+
+export function escalateTask(context: AutonomyContext, item: BoardItem, reason: string): EscalationResult {
   const { board, runtime } = context;
-  if (context.config.claimMode !== "cascade" || !item.owner || context.budget.isExhausted()) return;
+  if (context.config.claimMode !== "cascade" || !item.owner || context.budget.isExhausted()) return { status: "unavailable" };
   const author = runtime.getAgent(item.owner);
-  if (!author) return;
+  if (!author) return { status: "unavailable" };
   const higher = runtime.taskMembers().filter((member) => (member.costTier ?? 2) > (author.costTier ?? 2));
-  if (!higher.length) return;
+  if (!higher.length) return { status: "unavailable" };
   const next = availableMembers(context, higher)[0];
   const writing = runtime.listRuns({ itemId: item.id, agentId: item.owner }).some((run) =>
     run.purpose === "task" && (run.state === "running" || run.state === "queued"));
   if (!next || writing || !board.isLeafTaskClaimable(item)) {
-    if (item.payload.pendingEscalation) return { item };
+    const pending = item.payload.pendingEscalation as { from: string } | undefined;
+    if (item.ownerState === "waiting" && pending?.from === item.owner) return { status: "waiting", item };
     board.amendItem({
       itemId: item.id, actor: secretary, reason: "task:wait-for-member",
       payloadPatch: { pendingEscalation: { from: item.owner, reason } },
     });
-    return { item: board.restoreOwnership(item.id, item.owner, item.owner, "waiting", reason)! };
+    return { status: "waiting", item: board.restoreOwnership(item.id, item.owner, item.owner, "waiting", reason)! };
   }
   const assigned = board.transferTask(item.id, { from: item.owner, to: next.id, reason, at: new Date().toISOString() });
   try {
-    return { item: assigned, rerunId: continueTask(context, assigned, reason) };
+    return { status: "transferred", item: assigned, rerunId: continueTask(context, assigned, reason) };
   } catch (error) {
     board.flagBlocked(item.id, secretary, `无法启动接手任务的成员，请检查运行设置：${String(error)}`);
-    return { item: board.getItem(item.id)! };
+    return { status: "transferred", item: board.getItem(item.id)! };
   }
 }
 
@@ -64,7 +69,7 @@ export function resumeEscalations(context: AutonomyContext): void {
   for (const item of context.board.listItems({ zone: "tasks", status: "active" })) {
     const pending = item.payload.pendingEscalation as { from: string; reason: string } | undefined;
     if (!pending || item.owner !== pending.from || item.ownerState !== "waiting") continue;
-    if (escalateTask(context, item, pending.reason)) continue;
+    if (escalateTask(context, item, pending.reason).status !== "unavailable") continue;
     context.board.amendItem({ itemId: item.id, actor: secretary, payloadPatch: { pendingEscalation: null } });
     context.board.flagBlocked(item.id, secretary, `预算不足或没有更高档的成员，请处理：${pending.reason}`);
   }
@@ -85,7 +90,7 @@ export function handleTaskFailure(context: AutonomyContext, event: LedgerEvent):
   });
   if (!context.budget.isExhausted() && count < context.config.maxRejectionsBeforeEscalate) {
     continueTask(context, updated, reason);
-  } else if (!escalateTask(context, updated, reason)) {
+  } else if (escalateTask(context, updated, reason).status === "unavailable") {
     context.board.flagBlocked(item.id, secretary, `${reason}。请检查任务并决定如何继续。`);
   }
 }

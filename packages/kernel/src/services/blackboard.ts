@@ -330,6 +330,7 @@ export class BlackboardService {
       ? { ...existing.payload, ...changesPayload }
       : existing.payload;
     if (keelChange?.after === null) delete mergedPayload.keel;
+    if (input.status && input.status !== "active" && mergedPayload.pendingEscalation) mergedPayload.pendingEscalation = null;
     const updatedAt = nowIso();
     this.db
       .prepare(
@@ -506,8 +507,11 @@ export class BlackboardService {
     meta: { self?: boolean; reason?: string } = {},
   ): BoardItem {
     return this.transaction(() => {
-      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
-        .run(owner, state, nowIso(), item.id);
+      const clearTransfer = state !== "waiting" || owner !== item.owner;
+      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ?,
+        payload = CASE WHEN ? AND json_extract(payload, '$.pendingEscalation') IS NOT NULL
+          THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END WHERE id = ?`)
+        .run(owner, state, nowIso(), Number(clearTransfer), item.id);
       if (owner === null) {
         this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
       } else {
@@ -584,6 +588,7 @@ export class BlackboardService {
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
+      ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastSubmission: {
         by: actor,
         summary,
@@ -681,6 +686,7 @@ export class BlackboardService {
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
+      ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastReview: {
         verdict,
         comment,
