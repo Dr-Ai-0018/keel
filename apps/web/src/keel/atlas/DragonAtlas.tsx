@@ -360,7 +360,7 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
         viewBox={`0 0 ${geom.viewBox.width} ${geom.viewBox.height}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label={`龙骨图鉴：${tree.root.title}，目标 ${tree.goal.title}`}
+        aria-label={`路线图图鉴：${tree.root.title}，目标 ${tree.goal.title}`}
         className="block w-full h-full select-none"
       >
         <defs>

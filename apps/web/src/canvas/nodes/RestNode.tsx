@@ -14,7 +14,7 @@ function RestNodeImpl({ data }: NodeProps<RestNodeType>) {
     >
       <span className="flex items-center gap-1 text-[12px] text-ink-3">
         <Coffee size={12} strokeWidth={1.75} />
-        休息区
+        空闲成员
       </span>
     </div>
   );

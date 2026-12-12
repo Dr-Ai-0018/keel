@@ -1,4 +1,5 @@
 import type { RefObject } from "react";
+import { PRODUCT_LABEL } from "../lib/labels";
 import { AlertTriangle, Gauge, GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, Plus, RotateCcw } from "lucide-react";
 import { UNSUPPORTED_HINT } from "../lib/api";
 import { budgetHeadline, budgetLines, exhaustedText } from "../lib/autonomy";
@@ -128,7 +129,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           {(
             [
               ["canvas", "画布", MapIcon],
-              ["keel", "计划", GitCommitHorizontal],
+              ["keel", PRODUCT_LABEL.roadmap, GitCommitHorizontal],
               ["list", "列表", LayoutList],
             ] as const
           ).map(([value, label, Icon]) => (

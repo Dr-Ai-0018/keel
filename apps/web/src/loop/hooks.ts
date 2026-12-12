@@ -33,7 +33,7 @@ export function useLoopInbox(): InboxEntry[] {
     for (const item of items.values()) {
       if (item.zone !== "tasks" || item.status !== "active") continue;
       const run = latest.get(item.id);
-      // A member reviewing it right now (M6a peer review) is not yet the human's business.
+
       if (awaitingReview(item) && peerReviewing(run)) continue;
       if (awaitingReview(item)) out.push({ itemId: item.id, kind: "review", title: item.title, agentId: item.owner ?? run?.agentId ?? null });
       else if (needsApproval(item)) out.push({ itemId: item.id, kind: "approve", title: item.title, agentId: item.author });
@@ -44,7 +44,7 @@ export function useLoopInbox(): InboxEntry[] {
   }, [items, latest]);
 }
 
-/** Waiting runs per member: the kernel's `queueLength` when it sends one (§12), else counted from the ledger. */
+
 export function useQueueLengths(): Map<string, number> {
   const agents = useSociety((s) => s.agents);
   const runs = useSociety((s) => s.runs);

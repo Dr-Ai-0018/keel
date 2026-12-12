@@ -1,6 +1,6 @@
+import { ZONE_META, zoneOf } from "../lib/labels";
 import type { BoardItem } from "@keel/shared";
 import type { ZoneKey } from "../lib/labels";
-import { zoneOf } from "../lib/labels";
 
 /**
  * World layout. The active intent is the anchor at the origin; every zone is a
@@ -32,11 +32,11 @@ export interface Territory extends Rect {
 export const INTENT_POS = { x: -INTENT_W / 2, y: -INTENT_H / 2 };
 
 export const TERRITORIES: Territory[] = [
-  { zone: "tasks", label: "任务", x: -1100, y: -560, w: 790, h: 420, grow: "up" },
-  { zone: "artifacts", label: "产出", x: 310, y: -560, w: 790, h: 420, grow: "up" },
-  { zone: "divergences", label: "分歧", x: -(DIVERGENCE_W + 44) / 2, y: -560, w: DIVERGENCE_W + 44, h: 400, grow: "up" },
-  { zone: "ideas", label: "灵感 · 假设", x: -1100, y: 190, w: 790, h: 380, grow: "down" },
-  { zone: "proposals", label: "提案 · 社会成长", x: 310, y: 190, w: 790, h: 380, grow: "down" },
+  { zone: "tasks", label: ZONE_META.tasks.label, x: -1100, y: -560, w: 790, h: 420, grow: "up" },
+  { zone: "artifacts", label: ZONE_META.artifacts.label, x: 310, y: -560, w: 790, h: 420, grow: "up" },
+  { zone: "divergences", label: ZONE_META.divergences.label, x: -(DIVERGENCE_W + 44) / 2, y: -560, w: DIVERGENCE_W + 44, h: 400, grow: "up" },
+  { zone: "ideas", label: ZONE_META.ideas.label, x: -1100, y: 190, w: 790, h: 380, grow: "down" },
+  { zone: "proposals", label: ZONE_META.proposals.label, x: 310, y: 190, w: 790, h: 380, grow: "down" },
 ];
 
 /** Superseded intents trail below the anchor like a wake. */

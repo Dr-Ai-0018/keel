@@ -13,9 +13,9 @@ export function zoomLevelOf(zoom: number): ZoomLevel {
 }
 
 export const ZOOM_LEVEL_LABEL: Record<ZoomLevel, string> = {
-  overview: "全景 · 看社会脉搏",
-  near: "近景 · 看进展",
-  detail: "细读 · 看证据与讨论",
+  overview: "全景 · 查看项目概况",
+  near: "近景 · 查看进展",
+  detail: "详情 · 查看产出与讨论",
 };
 
 export interface SceneContextValue {

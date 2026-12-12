@@ -1,9 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
-/**
- * The core loop end to end, against the in-page mock kernel (`?loop=mock`).
- * The mock follows docs/plans/keel-core-loop.md §12; a fast tick keeps each run to about a second.
- */
+
 const MOCK = "/?loop=mock&tick=200";
 
 async function open(page: Page, url = MOCK) {
@@ -27,12 +24,12 @@ async function createCard(page: Page, title: string, parent?: string): Promise<L
 
 /** By id: a busy member's option reads "Codex（运行中）". */
 async function assign(drawer: Locator, member: "Claude" | "Codex", opts: { skipReview?: boolean; hours?: string } = {}) {
-  const form = drawer.getByRole("form", { name: "点名派活" });
-  await form.getByLabel("派给").selectOption(member === "Claude" ? "claude-member" : "codex-member");
-  if (opts.skipReview) await form.getByLabel("免复核").check();
+  const form = drawer.getByRole("form", { name: "分配任务" });
+  await form.getByLabel("负责人").selectOption(member === "Claude" ? "claude-member" : "codex-member");
+  if (opts.skipReview) await form.getByLabel("无需审核").check();
   await expect(form.getByLabel("超时（小时）")).toHaveValue("3");
   if (opts.hours) await form.getByLabel("超时（小时）").fill(opts.hours);
-  await form.getByRole("button", { name: "派活" }).click();
+  await form.getByRole("button", { name: "分配" }).click();
 }
 
 const runRows = (drawer: Locator) => drawer.getByRole("list", { name: "运行记录" }).locator(":scope > li");
@@ -41,34 +38,33 @@ const statusField = (drawer: Locator) => drawer.locator("div:has(> dt)").filter(
 test("assign → run → submit → send back → re-run → approve → ticked on the keel", async ({ page }) => {
   await open(page);
   const title = `闭环冒烟 ${Date.now()}`;
-  const drawer = await createCard(page, title, "P2 网页闭环");
+  const drawer = await createCard(page, title, "网页闭环");
 
   await assign(drawer, "Claude");
-  await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
-  await expect(drawer.getByRole("status")).toContainText("›");
+  // The run row survives submission; the live status may last less than a browser command.
+  await expect(runRows(drawer).first()).toContainText("Claude");
 
   // Submitted: the card waits for review.
-  const review = drawer.getByRole("group", { name: "复核" });
+  const review = drawer.getByRole("group", { name: "审核", exact: true });
   await expect(review).toBeVisible({ timeout: 10_000 });
-  await expect(review).toContainText("做完了");
-  await expect(statusField(drawer)).toHaveText("待复核");
-  await expect(page.getByRole("group", { name: `${title}，按回车查看详情` })).toContainText("待复核");
+  await expect(review).toContainText("已完成");
+  await expect(statusField(drawer)).toHaveText("待审核");
+  await expect(page.getByRole("group", { name: `${title}，按回车查看详情` })).toContainText("待审核");
 
   // The secretary points at it once the drawer is out of the way, and leads straight back.
   await page.keyboard.press("Escape");
-  const dock = page.getByRole("complementary", { name: "天晴小秘书" });
-  await expect(dock).toContainText("待你复核");
-  await dock.getByRole("button", { name: "去复核" }).click();
+  const dock = page.getByRole("complementary", { name: "调度助手" });
+  await expect(dock).toContainText("待你审核");
+  await dock.getByRole("button", { name: "查看审核" }).click();
   await expect(review).toBeVisible();
 
   // Sending back needs a comment.
-  await review.getByRole("button", { name: "打回" }).click();
-  await expect(review).toContainText("打回要写上意见");
-  await review.getByLabel("意见（打回时必填）").fill("补一条边界测试");
-  await review.getByRole("button", { name: "打回" }).click();
+  await review.getByRole("button", { name: "退回" }).click();
+  await expect(review).toContainText("请填写退回意见");
+  await review.getByLabel("审核意见（退回时必填）").fill("补一条边界测试");
+  await review.getByRole("button", { name: "退回" }).click();
 
   // The same member picks it up again with the comment.
-  await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
   await expect(runRows(drawer)).toHaveCount(2);
   await expect(review).toBeVisible({ timeout: 10_000 });
   await expect(review).toContainText("补一条边界测试");
@@ -76,7 +72,7 @@ test("assign → run → submit → send back → re-run → approve → ticked 
   // The newest run's full output, result block and artifacts are one click away.
   await runRows(drawer).first().getByRole("button").click();
   const detail = drawer.getByLabel("运行详情");
-  await expect(detail.getByLabel("完整输出")).toContainText("按复核意见修改：补一条边界测试");
+  await expect(detail.getByLabel("完整输出")).toContainText("按审核意见修改：补一条边界测试");
   await expect(detail).toContainText("结果块");
   await expect(detail).toContainText("测试结果");
   await expect(detail.getByRole("heading", { name: "进度" })).toBeVisible();
@@ -92,19 +88,19 @@ test("assign → run → submit → send back → re-run → approve → ticked 
 
   // Done only once approved: the keel ticks it.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "计划", exact: true }).click();
+  await page.getByRole("button", { name: "路线图", exact: true }).click();
   const bone = page.locator(`[data-state][aria-label^="${title}："]`).first();
   await expect(bone).toHaveAttribute("data-state", "done", { timeout: 10_000 });
 });
 
 test("skip review: a submit is a finish", async ({ page }) => {
   await open(page);
-  const title = `免复核 ${Date.now()}`;
+  const title = `无需审核 ${Date.now()}`;
   const drawer = await createCard(page, title);
   await assign(drawer, "Codex", { skipReview: true });
-  await expect(drawer.getByRole("status")).toContainText("Codex 运行中");
+  await expect(runRows(drawer).first()).toContainText("Codex");
   await expect(drawer).toContainText("已完成，已释放", { timeout: 10_000 });
-  await expect(drawer.getByRole("group", { name: "复核" })).toHaveCount(0);
+  await expect(drawer.getByRole("group", { name: "审核", exact: true })).toHaveCount(0);
   await expect(runRows(drawer).first()).toContainText("已提交");
   // No cost reported: the row falls back to output tokens.
   await expect(runRows(drawer).first().getByLabel(/^用量 /)).toHaveText(/^出 [\d,]+ token$/);
@@ -112,7 +108,7 @@ test("skip review: a submit is a finish", async ({ page }) => {
 
 test("review guard: reviewing a card that is not awaiting review is a readable 409", async ({ page }) => {
   await open(page, "/?loop=mock&tick=5000");
-  const title = `复核守卫 ${Date.now()}`;
+  const title = `审核守卫 ${Date.now()}`;
   const drawer = await createCard(page, title);
   await assign(drawer, "Claude");
   await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
@@ -130,7 +126,7 @@ test("review guard: reviewing a card that is not awaiting review is a readable 4
       return { status: e?.status ?? 0, code: e?.code ?? null, text: errorText(err, "") as string };
     }
   }, title);
-  expect(result).toEqual({ status: 409, code: "ITEM_NOT_REVIEWING", text: expect.stringContaining("不在待复核") });
+  expect(result).toEqual({ status: 409, code: "ITEM_NOT_REVIEWING", text: expect.stringContaining("不在待审核") });
   await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
 });
 
@@ -138,8 +134,8 @@ test("a kernel without the loop routes: controls grey out with a hint, nothing b
   await open(page, "/?loop=mock&legacy=1");
   // Creating still works (existing route); the drawer then says the loop is not there yet.
   const drawer = await createCard(page, `旧内核 ${Date.now()}`);
-  await expect(drawer).toContainText("任务分配、复核和运行记录暂不可用");
-  await expect(drawer.getByRole("button", { name: "派活" })).toBeDisabled();
+  await expect(drawer).toContainText("任务分配、审核和运行记录暂不可用");
+  await expect(drawer.getByRole("button", { name: "分配" })).toBeDisabled();
   await expect(drawer.getByRole("list", { name: "运行记录" })).toHaveCount(0);
 });
 
@@ -159,8 +155,8 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
 
   await drawer.getByRole("button", { name: "取消运行" }).click();
   await expect(runRows(drawer).first()).toContainText("已取消");
-  const again = drawer.getByRole("form", { name: "点名派活" });
-  await expect(again).toContainText("重新派活");
+  const again = drawer.getByRole("form", { name: "分配任务" });
+  await expect(again).toContainText("重新分配");
   // The per-card timeout is kept on the card and shown again.
   await expect(again.getByLabel("超时（小时）")).toHaveValue("1.5");
 

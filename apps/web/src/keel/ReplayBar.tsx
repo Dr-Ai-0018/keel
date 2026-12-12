@@ -1,7 +1,7 @@
+import { describeEvent } from "../lib/labels";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pause, Play, Radio } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
-import { describeEvent } from "../lib/labels";
 import { useSociety } from "../store/society";
 
 const BUCKETS = 64;
@@ -80,7 +80,7 @@ export function ReplayBar({
           <Play size={11} strokeWidth={2.4} />
         </span>
         <b className="font-medium text-ink-2">回放</b>
-        示例数据没有账本，回放只在真实黑板上可用。
+        示例数据没有活动记录，回放只在真实项目看板上可用。
       </footer>
     );
   }
@@ -134,7 +134,7 @@ export function ReplayBar({
           step={1}
           value={value ?? last}
           disabled={!history}
-          aria-label="拖动倒带到账本中的某一刻"
+          aria-label="拖动查看历史状态"
           aria-valuetext={value === null ? "现在" : `第 ${value} 号事件`}
           onPointerDown={onActivate}
           onChange={(e) => {
@@ -147,9 +147,9 @@ export function ReplayBar({
 
       <p className="w-[340px] shrink-0 truncate text-[12px] text-ink-3" aria-live="polite">
         {loading
-          ? "正在读取账本……"
+          ? "正在加载活动记录…"
           : value === null
-            ? "拖动可倒带：任务退回、成员走回原位"
+            ? "拖动时间条，查看任务和成员的历史状态"
             : at
               ? `#${at.seq} · ${describeEvent(at, items, agents)}`
               : `#${value}`}

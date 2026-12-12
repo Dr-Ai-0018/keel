@@ -1,10 +1,4 @@
-/**
- * Core-loop wire types (docs/plans/keel-core-loop.md §12, "定稿对齐").
- *
- * The kernel's own versions now live in `@keel/shared`. Where the two are identical the shared one is
- * used; the web keeps its own `RunSummary` / `RunDetail` / `RunProgressEntry` because they stay lenient
- * about fields an older kernel does not send (`purpose`, `sessionId`, `seq`, `submitted`).
- */
+
 import type { ArtifactKind, BoardItem, ItemAutonomy, KeelPayload, LedgerEvent, ReviewVerdict, RunPurpose, RunResultBlock, RunState, RunUsage } from "@keel/shared";
 
 export type { ArtifactKind, ReviewVerdict, RunPurpose, RunState };
@@ -17,7 +11,7 @@ export interface RunSummary {
   runId: string;
   agentId: string;
   itemId: string | null;
-  /** M6a: what the run was for. Missing on kernels before M6a, which only ran tasks. */
+
   purpose?: RunPurpose;
   state: RunState;
   startedAt: string | null;
@@ -31,7 +25,7 @@ export interface RunSummary {
   usage?: RunUsage | null;
 }
 
-/** The ```keel-result {...}``` block the kernel parses off the end of the output (§4.3). */
+
 export type ResultBlock = RunResultBlock;
 
 export interface RunProgressEntry {
@@ -40,11 +34,7 @@ export interface RunProgressEntry {
   text: string;
 }
 
-/**
- * Full output and the result block (§12). Since P1 (§13 item 6) the kernel also returns the run's
- * progress lines and artifact cards; when they are missing (older build) the web rebuilds them from
- * `run.progress` events and artifact cards carrying `payload.runId`, which only covers the event window.
- */
+
 export interface RunDetail extends RunSummary {
   output: string;
   resultBlock: ResultBlock | null;
@@ -77,7 +67,7 @@ export interface CreateItemInput {
   zone?: string;
   kind?: string;
   keel?: KeelPayload;
-  /** M6a: goes into `payload.autonomy`. */
+
   autonomy?: ItemAutonomy;
 }
 
@@ -89,7 +79,7 @@ export interface PatchItemInput {
   payload?: Record<string, unknown>;
 }
 
-/** Ledger kinds added by the core loop and M6a; the stream sends each under its own name. */
+
 export const LOOP_EVENT_KINDS = [
   "run.queued",
   "run.progress",

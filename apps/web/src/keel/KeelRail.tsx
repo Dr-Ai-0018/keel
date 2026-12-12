@@ -1,7 +1,7 @@
+import { agentColor, initialsOf } from "../lib/labels";
 import { useMemo } from "react";
 import { Check, Eye } from "lucide-react";
 import { SecretaryDock } from "../secretary/SecretaryDock";
-import { agentColor, initialsOf } from "../lib/labels";
 import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
 import { describeNode } from "./describe";
 import { CURRENT_ID } from "./source";
@@ -61,7 +61,7 @@ export function KeelRail({
           {ribs.length === 0 && focus.kind !== "root" ? (
             // Nothing below it, only branches off it (or nothing at all): say so instead of "0 / 0".
             <p className="mt-1 mb-1 text-[13px] text-ink-2">
-              <b className="font-semibold text-ink">没有分任务</b>
+              <b className="font-semibold text-ink">没有子任务</b>
               {branchSummary(focus) && ` · ${branchSummary(focus)}`}
               <span className="mt-0.5 block text-[12px] text-ink-3">{describeNode(focus)}</span>
             </p>
@@ -96,40 +96,40 @@ export function KeelRail({
               {current.children.length > 0 && ` · ${countDone(current.children)}/${current.children.length}`}
             </button>
           ) : ribs.length > 0 || focus.kind === "root" ? (
-            <p className="text-[12px] text-ink-2">这一段已经走完。</p>
+            <p className="text-[12px] text-ink-2">此阶段已完成。</p>
           ) : null}
           {looseCount > 0 && (
             <button
               type="button"
               onClick={onRevealLoose}
-              title="把镜头移到「当前任务」那一段并展开"
+              title="展开并定位当前任务"
               className="mt-1.5 flex w-full items-center justify-between rounded-[6px] border border-dashed border-ink-3/50 px-2 py-1 text-left text-[12px] text-ink-2 hover:border-ink-3 hover:text-ink"
             >
               <span>
-                还有 <b className="font-semibold text-ink tabular-nums">{looseCount}</b> 张卡没挂到龙骨上
+                还有 <b className="font-semibold text-ink tabular-nums">{looseCount}</b> 项任务未归入路线图
               </span>
-              <span className="text-[11px] text-ink-3">去看 ›</span>
+              <span className="text-[11px] text-ink-3">查看 ›</span>
             </button>
           )}
-          {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">方向稿 D 的示意，不是真实进度。去掉地址里的 ?keel=sample 看真实黑板。</p>}
+          {tree.sample && <p className="mt-1.5 text-[11px] leading-snug text-ink-3">当前为示例路线图。移除地址参数 ?keel=sample 可查看项目数据。</p>}
         </div>
 
-        {review.length > 0 && <RailList title="待你复核" nodes={review} onLocate={onLocate} empty="" />}
-        <RailList title="在做" nodes={busy} onLocate={onLocate} empty="此刻没人在这一段上。" />
+        {review.length > 0 && <RailList title="待你审核" nodes={review} onLocate={onLocate} empty="" />}
+        <RailList title="进行中" nodes={busy} onLocate={onLocate} empty="暂无进行中的任务。" />
         <RailList title="待认领" nodes={waiting} onLocate={onLocate} empty="没有待认领的任务。" />
       </section>
 
       <div className="flex-1" />
       <section className="panel grid grid-cols-2 gap-x-2.5 gap-y-2 px-3 py-2.5 text-[11px] text-ink-2" aria-label="图例">
         <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-ink-3/70" />} text="待认领" />
-        <Legend dot={<span className="size-3.5 rounded-full" style={{ background: agentColor("codex-member"), boxShadow: `0 0 0 3px color-mix(in srgb, ${agentColor("codex-member")} 25%, transparent)` }} />} text="在做" />
+        <Legend dot={<span className="size-3.5 rounded-full" style={{ background: agentColor("codex-member"), boxShadow: `0 0 0 3px color-mix(in srgb, ${agentColor("codex-member")} 25%, transparent)` }} />} text="进行中" />
         <Legend
           dot={
             <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-write/55 bg-[#f3faf6] text-write">
               <Check size={8} strokeWidth={3} />
             </span>
           }
-          text="完成（复核通过）"
+          text="完成（审核通过）"
         />
         <Legend
           dot={
@@ -137,14 +137,14 @@ export function KeelRail({
               <Eye size={8} strokeWidth={3} />
             </span>
           }
-          text="待复核"
+          text="待审核"
         />
         <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-experiment bg-attention-soft" />} text="试验" />
         <span className="col-span-2 flex items-center gap-1.5">
           <svg width="28" height="10" aria-hidden="true">
             <path d="M0 9 C8 9,8 1,16 1 H28" fill="none" stroke="var(--color-side)" strokeWidth="1.6" />
           </svg>
-          支线：从主线分出、做完汇回
+          支线：从主线分出、完成合并
         </span>
         {/* Same ends as on the bone: an open ring while it is still going, a cross once abandoned. */}
         <span className="col-span-2 flex items-center gap-1.5">
@@ -152,7 +152,7 @@ export function KeelRail({
             <path d="M0 1 C8 1,8 6,14 6 H22" fill="none" stroke="var(--color-experiment)" strokeWidth="1.6" strokeDasharray="3 2" />
             <circle cx="25" cy="6" r="2.6" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
           </svg>
-          试验：不汇回，末端
+          试验：不合并，末端
           <svg width="9" height="9" aria-hidden="true">
             <circle cx="4.5" cy="4.5" r="3" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
           </svg>
@@ -162,7 +162,7 @@ export function KeelRail({
           </svg>
           已放弃
         </span>
-        <span className="col-span-2 text-ink-3">双击可钻进去 · 拖动平移 · Ctrl+滚轮缩放</span>
+        <span className="col-span-2 text-ink-3">双击查看下级任务 · 拖动平移 · Ctrl+滚轮缩放</span>
       </section>
     </aside>
   );

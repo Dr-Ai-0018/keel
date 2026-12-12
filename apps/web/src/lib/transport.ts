@@ -1,10 +1,4 @@
-/**
- * The wire under `api` and the event stream.
- *
- * With `?loop=mock` in the address, requests and the ledger stream go to an in-page fake
- * kernel (src/loop/mock-kernel.ts) that speaks the §12 core-loop API. Everything above this
- * file is the same code in both modes, so switching to the real kernel changes nothing else.
- */
+
 import type { LedgerEvent } from "@keel/shared";
 
 export const LOOP_MOCK = typeof window !== "undefined" && new URLSearchParams(window.location.search).get("loop") === "mock";

@@ -42,10 +42,7 @@ function hints(item: BoardItem): KeelPayload {
   return {};
 }
 
-/**
- * Only `status = resolved` is done (§1, §5). A submitted card waits for review; so does a legacy
- * card released as "done" without being resolved — nobody approved it.
- */
+
 export function stateOf(item: BoardItem, running: Record<string, AgentRun>): KeelState {
   if (item.status === "archived") return "abandoned";
   if (item.status === "resolved") return "done";
@@ -113,9 +110,9 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
       itemId: item.id,
       caption:
         lane === "experiment"
-          ? `来自分歧「${divergence?.title ?? ""}」· 不汇回即放弃`
+          ? `来自分歧「${divergence?.title ?? ""}」· 不合并即放弃`
           : lane === "side"
-            ? "支线 · 做完汇回主线"
+            ? "支线 · 完成合并主线"
             : undefined,
       children: [],
       branches: [],
@@ -173,7 +170,7 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
     children: ribs,
     branches: [],
   };
-  return { root: rollUp(root), goal: { title: "目标", caption: structure?.size ? "主线清单" : "主线清单尚未入内核" }, sample: false };
+  return { root: rollUp(root), goal: { title: "目标", caption: structure?.size ? "任务列表" : "尚未添加路线图结构" }, sample: false };
 }
 
 /* ───────── Replay: the board as it stood after event #seq ───────── */

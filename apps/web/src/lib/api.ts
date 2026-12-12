@@ -28,18 +28,13 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    /** The kernel's machine-readable reason, e.g. `ROUTE_NOT_FOUND`, `ITEM_NOT_FOUND` (P1 and later). */
+
     readonly code: string | null = null,
   ) {
     super(message);
   }
 
-  /**
-   * The kernel does not have this route (older build): degrade, don't crash.
-   * Since P1 only the router's fallback answers 404, with `code: "ROUTE_NOT_FOUND"`; a missing card,
-   * run or member is a 400 with `*_NOT_FOUND` and is an ordinary error. Builds from before P1 sent no
-   * code, so there the router's message ("Not found: METHOD /path") is the tell.
-   */
+
   get unsupported(): boolean {
     if (this.status === 405 || this.status === 501) return true;
     if (this.status !== 404) return false;
@@ -51,24 +46,24 @@ export const UNSUPPORTED_HINT = "暂不可用";
 
 /** Kernel reasons whose English message a person should not have to read. */
 const CODE_TEXT: Record<string, string> = {
-  ITEM_NOT_FOUND: "这张卡在内核里找不到了，可能已被替代或删除，刷新一下看看",
-  RUN_NOT_FOUND: "这次运行在内核里找不到了",
-  AGENT_NOT_FOUND: "内核里没有这名成员，检查 keel.agents.json",
+  ITEM_NOT_FOUND: "任务不存在或已被替代，请刷新后重试",
+  RUN_NOT_FOUND: "运行记录不存在",
+  AGENT_NOT_FOUND: "成员未配置，请检查成员设置",
   // 409s from review: the page was behind the kernel (another tab, or the card moved on meanwhile).
-  ITEM_NOT_REVIEWING: "这张卡现在不在待复核，可能已经被处理或又跑起来了，看一眼最新状态再说",
-  ITEM_NO_OWNER: "这张卡没有持有人，打回没人接，请重新派活",
-  ITEM_ALREADY_RESOLVED: "这张卡已经完成了",
-  SLICE_ALREADY_OWNED: "这张卡已经被别的成员认领，先让它放下再派",
-  RUN_NOT_CANCELLABLE: "这次运行已经结束，不用再取消",
+  ITEM_NOT_REVIEWING: "任务不在待审核状态，请刷新后查看最新状态",
+  ITEM_NO_OWNER: "任务没有负责人，请重新分配",
+  ITEM_ALREADY_RESOLVED: "任务已完成",
+  SLICE_ALREADY_OWNED: "任务已由其他成员认领，请释放后重新分配",
+  RUN_NOT_CANCELLABLE: "运行已结束，无法取消",
   INVALID_KEEL_NODE: "任务结构字段有误",
   INVALID_KEEL_KIND: "请选择里程碑或任务",
   INVALID_KEEL_LANE: "请选择主线、支线或试验",
-  KEEL_PARENT_NOT_FOUND: "父卡找不到了，刷新后再选",
-  KEEL_PARENT_CYCLE: "这会让卡片的父子关系成环，请换一张父卡",
-  KEEL_MERGE_TARGET_NOT_FOUND: "汇回目标找不到了，刷新后再选",
-  // M6a / M6b
-  BUDGET_EXHAUSTED: "预算已经用完，内核不再派新活。到顶栏「自治与预算」里调高上限或重新计数后再派",
-  WORKTREE_CONFLICT: "工作副本合回主分支时冲突了，卡片已标为受阻；冲突文件和对应的分歧在抽屉的「工作副本」里",
+  KEEL_PARENT_NOT_FOUND: "上级任务不存在，请刷新后重新选择",
+  KEEL_PARENT_CYCLE: "任务层级存在循环，请选择其他上级任务",
+  KEEL_MERGE_TARGET_NOT_FOUND: "合并目标不存在，请刷新后重新选择",
+
+  BUDGET_EXHAUSTED: "预算已耗尽。请在「自治与预算」中调高上限或重新计数后分配任务",
+  WORKTREE_CONFLICT: "工作副本合并到主分支时发生冲突。请在任务详情的「工作副本」中查看冲突文件并处理分歧",
 };
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
@@ -88,7 +83,7 @@ async function request<T>(path: string, init?: RequestInit & { json?: unknown })
       body: json === undefined ? rest.body : JSON.stringify(json),
     });
   } catch {
-    throw new ApiError("连不上内核，请确认 pnpm dev:kernel 或 pnpm dev:demo 正在运行", 0);
+    throw new ApiError("连接失败，请确认项目服务已启动后重试", 0);
   }
   const data = (await response.json().catch(() => ({}))) as T & { error?: string; code?: string };
   if (!response.ok) {
@@ -133,10 +128,7 @@ export const api = {
       method: "POST",
       json: { actor: "human-owner", note },
     }),
-  /**
-   * Today the kernel answers when the run is over (`{ result }`); after P1 it answers at once with
-   * `202 { runId, queued }` (§12). Both shapes are accepted.
-   */
+
   invoke: (agentId: string, prompt: string, sliceId?: string) =>
     request<{ result?: RunResult; runId?: string; queued?: boolean }>(`/api/agents/${id(agentId)}/invoke`, {
       method: "POST",
@@ -150,7 +142,7 @@ export const api = {
       json: { from: "human-owner", to, subject, body, refItemId },
     }).then((r) => r.event),
 
-  /* ───── core loop (§12) ───── */
+
 
   /** Existing route; `keel` goes into `payload.keel`. */
   createItem: (input: CreateItemInput) =>
@@ -182,7 +174,7 @@ export const api = {
   approveSubtask: (itemId: string) =>
     request<{ item: BoardItem }>(`/api/items/${id(itemId)}/approve-subtask`, { method: "POST", json: {} }).then((r) => r.item),
 
-  /* ───── M6a autonomy / M6b worktree (docs/plans/keel-m6-autonomy-exp.md §8) ───── */
+
 
   autonomyConfig: () => request<{ autonomy: AutonomyConfig; worktree?: WorktreeConfig }>("/api/config/autonomy"),
   patchAutonomyConfig: (patch: { autonomy?: Partial<AutonomyConfig>; worktree?: Partial<WorktreeConfig> }) =>

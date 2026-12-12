@@ -1,6 +1,6 @@
+import { PRODUCT_LABEL, ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
 import { useMemo } from "react";
 import type { BoardItem } from "@keel/shared";
-import { ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { cardStatus } from "../loop/status";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
@@ -87,7 +87,7 @@ export function ListView() {
                       <span className="text-left">
                         <span className="block leading-tight">{actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}</span>
                         <span className="block text-[11.5px] leading-tight text-ink-3">
-                          {running[agent.id] ? "运行中" : owned ? `持有「${owned.title}」` : "休息中"}
+                          {running[agent.id] ? "运行中" : owned ? `持有「${owned.title}」` : "空闲"}
                           {(queues.get(agent.id) ?? 0) > 0 && ` · 排队 ${queues.get(agent.id)}`}
                         </span>
                       </span>
@@ -128,7 +128,7 @@ export function ListView() {
                           </span>
                           {zone === "tasks" && <SelfClaimMark item={item} compact />}
                           <span className={`shrink-0 text-[12px] ${action || status?.needsYou ? "font-medium text-attention" : "text-ink-3"}`}>
-                            {action ? "等你拍板" : (status?.text ?? "")}
+                            {action ? PRODUCT_LABEL.pendingDecision : (status?.text ?? "")}
                           </span>
                         </button>
                       </li>

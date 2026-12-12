@@ -1,8 +1,8 @@
+import { LEDGER_KINDS, setKnownAgents } from "../lib/labels";
 import { useSyncExternalStore } from "react";
 import type { AgentDescriptor, AutonomyConfig, BoardItem, BudgetSnapshot, LedgerEvent, SecretaryBriefing, WorktreeConfig } from "@keel/shared";
 import { ApiError, api } from "../lib/api";
 import { EMPTY_AUTONOMY, foldAutonomy, type AutonomyLedger } from "../lib/autonomy";
-import { LEDGER_KINDS, setKnownAgents } from "../lib/labels";
 import { LOOP_EVENT_KINDS } from "../lib/loop-types";
 import { openStream, type StreamLike } from "../lib/transport";
 import { applyKeelEvents, type KeelBoard } from "../keel/source";
@@ -10,7 +10,7 @@ import { foldRuns, type LedgerRun } from "./loop-runs";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
 
-/** Does the kernel speak the core-loop API (§12)? "unknown" until the first probe answers. */
+
 export type LoopSupport = "unknown" | "yes" | "no";
 
 export interface AgentRun {
@@ -35,13 +35,13 @@ export interface SocietyState {
   /** Every run the ledger has mentioned, by runId (core loop). */
   runs: Record<string, LedgerRun>;
   loopSupport: LoopSupport;
-  /** M6a: self-claims, peer reviews, offers, worktrees, folded from the whole ledger (not the window). */
+
   autonomyLedger: AutonomyLedger;
-  /** M6a project switches; null until read (or when the kernel predates M6a). */
+
   autonomy: AutonomyConfig | null;
   worktreeConfig: WorktreeConfig | null;
   budget: BudgetSnapshot | null;
-  /** Does the kernel speak the M6a routes? */
+
   autonomySupport: LoopSupport;
 }
 
@@ -397,7 +397,7 @@ export class SocietyStore {
     }, 120);
   }
 
-  /** Members carry `queueLength` (§12), which only the agents snapshot knows. */
+
   private scheduleAgents(): void {
     if (this.agentsTimer) return;
     this.agentsTimer = setTimeout(async () => {
@@ -420,7 +420,7 @@ export class SocietyStore {
     }
   }
 
-  /** Read the M6a switches and the budget; a 404 greys out the autonomy controls. */
+
   async refreshAutonomy(): Promise<void> {
     this.lastAutonomyRead = Date.now();
     try {

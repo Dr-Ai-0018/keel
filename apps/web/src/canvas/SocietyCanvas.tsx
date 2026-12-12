@@ -364,10 +364,10 @@ export function SocietyCanvas({
           nodesFocusable
           zoomOnDoubleClick={false}
           elevateNodesOnSelect={false}
-          aria-label="共享背景画布"
+          aria-label="项目画布"
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
-          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label="镜头控制">
+          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label="画布控制">
             <ControlButton title="回到全景" aria-label="回到全景" onClick={() => void flow.fitView({ ...framing(), duration: prefersReducedMotion() ? 0 : 650 })}>
               <Scan strokeWidth={1.75} />
             </ControlButton>

@@ -39,8 +39,8 @@ const node = (itemId: string, fields: Partial<KeelNodeMeta> = {}): KeelNodeMeta 
 test("a proper tree becomes milestones, tasks, steps and a side keel", () => {
   const { root } = deriveFromBoard(
     board(
-      card("m2", { keel: { kind: "milestone", order: 2, tag: "M2" } }),
-      card("m1", { keel: { kind: "milestone", order: 1, tag: "M1" } }),
+      card("m2", { keel: { kind: "milestone", order: 2, tag: "阶段 2" } }),
+      card("m1", { keel: { kind: "milestone", order: 1, tag: "阶段 1" } }),
       card("t1", { keel: { parent: "m1" }, ownerState: "done", status: "resolved" }),
       card("t2", { keel: { parent: "m2", order: 2 }, owner: "codex-member", ownerState: "editing" }),
       card("t3", { keel: { parent: "m2", order: 1 } }),
@@ -52,7 +52,7 @@ test("a proper tree becomes milestones, tasks, steps and a side keel", () => {
   );
   expect(ids(root.children)).toEqual(["m1", "m2"]);
   const [m1, m2] = root.children as [KeelNode, KeelNode];
-  expect(m1.tag).toBe("M1");
+  expect(m1.tag).toBe("阶段 1");
   expect(m1.state).toBe("done");
   expect(ids(m2.children)).toEqual(["t3", "t2"]);
   const t2 = m2.children[1]!;
@@ -134,7 +134,7 @@ test("a malformed hint (misspelt lane, bad order, non-object) is ignored and the
       card("m1", { keel: { kind: "milestone" } }),
       card("typo", { keel: { parent: "m1", lane: "sidee" } }),
       card("badorder", { keel: { parent: "m1", order: "3" } }),
-      card("weird", { keel: "M5" }),
+      card("weird", { keel: "阶段 5" }),
       card("ok", { keel: { parent: "m1" } }),
     ),
     {},
@@ -234,5 +234,5 @@ test("replay restores the parent, order and lane at the selected event, includin
 test("a legacy route 404 still draws the mock board from compatibility hints", async ({ page }) => {
   await page.goto("/?keel=live&loop=mock&legacy=1");
   await expect(page.getByRole("status")).toHaveText(/实时/);
-  await expect(page.getByRole("button", { name: /钻进 P2 网页闭环/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /查看下级任务 网页闭环/ })).toBeVisible();
 });
