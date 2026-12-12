@@ -3,6 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
 import type { RunTokenContext } from "../runtime.ts";
 import { submissionRef } from "../blackboard.ts";
+import { repeatWindowMs } from "../availability.ts";
 import type { AutonomyContext } from "./context.ts";
 import { escalateTask } from "./cascade.ts";
 
@@ -22,7 +23,7 @@ export class ReviewService {
     exclude: ReadonlySet<string> = new Set(),
     keyReview = false,
   ): AgentDescriptor | null {
-    const pool = keyReview ? this.context.runtime.taskMembers() : this.context.runtime.listAgents();
+    const pool = this.context.runtime.taskMembers();
     const members = pool.filter((agent) => agent.role === "member" && agent.id !== authorId && !exclude.has(agent.id));
     if (members.length === 0) {
       return null;
@@ -46,11 +47,13 @@ export class ReviewService {
       return agent.costTier ?? 2;
     };
     const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
-    return members.sort((left, right) =>
+    const ranked = members.sort((left, right) =>
       Number(left.adapter === author?.adapter) - Number(right.adapter === author?.adapter) ||
       costRank(left) - costRank(right) ||
       busy(left) - busy(right),
-    )[0]!;
+    );
+    const tier = ranked[0]!.costTier;
+    return ranked.filter(member => member.costTier === tier).sort((left, right) => busy(left) - busy(right))[0]!;
   }
 
   submitRun(ctx: RunTokenContext, summary: string) {
@@ -275,7 +278,7 @@ export class ReviewService {
     authorId: string,
     submitSummary: string,
     preferredReviewer?: string,
-    options: { exclude?: ReadonlySet<string>; passedCheck?: string; spotCheck?: boolean } = {},
+    options: { exclude?: ReadonlySet<string>; passedCheck?: string; spotCheck?: boolean; serverRetry?: boolean; waiting?: boolean } = {},
   ): { peerReviewRunId?: string } {
     const itemId = item.id;
     const { passedCheck, spotCheck } = options;
@@ -287,8 +290,12 @@ export class ReviewService {
         if (typeof transfer?.to === "string") exclude.add(transfer.to);
       }
     }
+    if (Array.isArray(item.payload.previousAuthors)) {
+      for (const previous of item.payload.previousAuthors) exclude.add(String(previous));
+    }
     const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude, spotCheck || this.needsKeyReview(item, authorId));
     if (!reviewer) {
+      if (options.waiting) return {};
       this.context.board.flagHighlight(
         itemId,
         "tianqing-secretary",
@@ -316,6 +323,7 @@ export class ReviewService {
     const queued = this.context.runtime.enqueueRun(reviewer.id, prompt, {
       sliceId: item.id,
       purpose: "review",
+      serverRetry: options.serverRetry,
       reviewItemId: item.id,
       reviewDiff: diffSummary,
       useWorktree: false,
@@ -338,7 +346,19 @@ export class ReviewService {
     return { peerReviewRunId: queued.runId };
   }
 
-  handleReviewRunFinished(itemId: string, runId: string, reviewerId: string, reason: string): void {
+  resumeReview(item: BoardItem): boolean {
+    const summary = String((item.payload.lastSubmission as { summary?: string })?.summary ?? "");
+    const first = (item.payload.spotCheck as { by?: string } | undefined)?.by;
+    const exclude = new Set(Array.isArray(item.payload.failedReviewers) ? item.payload.failedReviewers.map(String) : []);
+    if (first) exclude.add(first);
+    const result = this.requestPeerReview(item, this.submissionAuthor(item), summary, this.context.resolveItemAutonomy(item).reviewer,
+      { exclude, spotCheck: Boolean(first), waiting: true });
+    if (!result.peerReviewRunId) return false;
+    this.context.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: { reviewWait: null } });
+    return true;
+  }
+
+  handleReviewRunFinished(itemId: string, runId: string, reviewerId: string, reason: string, failure: Record<string, unknown> = {}): void {
     const requested = this.context.db
       .prepare(
         `SELECT seq, payload FROM ledger_events
@@ -369,6 +389,26 @@ export class ReviewService {
           ? lastSubmission.by
           : (item.owner ?? "");
     const previous = Array.isArray(item.payload.failedReviewers) ? item.payload.failedReviewers.map(String) : [];
+    if (failure.retryServer && !this.context.budget.isExhausted()) {
+      this.requestPeerReview(item, authorId, String(lastSubmission?.summary ?? ""), reviewerId, {
+        exclude: new Set(previous), spotCheck: Boolean(item.payload.spotCheck), serverRetry: true,
+      });
+      return;
+    }
+    if (failure.environmentIssue) {
+      const issue = String(failure.environmentIssue);
+      const history = (item.payload.reviewFailures ?? {}) as Record<string, number>;
+      const now = Date.now();
+      if (now - (history[issue] ?? 0) < repeatWindowMs) {
+        this.stallReview(item, reason);
+        return;
+      }
+      const waiting = this.context.board.amendItem({ itemId, actor: "tianqing-secretary", payloadPatch: {
+        reviewWait: true, reviewFailures: { ...history, [issue]: now },
+      } });
+      if (!this.context.budget.isExhausted()) this.resumeReview(waiting);
+      return;
+    }
     const failedReviewers = [...previous, reviewerId];
     this.context.board.amendItem({
       itemId,

@@ -7,6 +7,7 @@ import {
 } from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import { RunOutputBuffer } from "./run-output.ts";
+import { environmentIssue } from "./availability.ts";
 import type { AgentAdapter, AdapterInvokeResult, EnqueueRunOptions, RunTokenContext } from "./runtime.ts";
 import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
 
@@ -122,7 +123,7 @@ export class RunInvocation {
     try {
       result = await this.attempt(packet, env);
     } catch (error) {
-      if (!autoResume || signal.aborted) throw error;
+      if (!autoResume || signal.aborted || environmentIssue(error)) throw error;
       clearSavedSession();
       this.usedResumeId = undefined;
       return this.attempt(packet, env);

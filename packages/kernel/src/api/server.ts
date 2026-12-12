@@ -102,6 +102,7 @@ const managedFields = new Set([
   "autonomy", "critical", "skipReview", "acceptanceCommand", "allowedPaths", "timeoutMs", "needsApproval",
   "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
   "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
+  "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
 ]);

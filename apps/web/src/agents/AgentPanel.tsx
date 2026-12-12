@@ -36,6 +36,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
 
   if (!agent) return null;
   const run = running[agentId];
+  const pause = agent.unavailable && agent.unavailable.until > Date.now() ? agent.unavailable : null;
   const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
 
   const send = async () => {
@@ -107,7 +108,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
                 {t("agentPanel.include", { task: slice.title })}
               </label>
             )}
-            <button type="submit" className="btn btn-primary ml-auto" disabled={sending}>
+            <button type="submit" className="btn btn-primary ml-auto" disabled={sending || Boolean(pause)}>
               {sending ? t("agentPanel.running") : t("agentPanel.sendInstruction")}
             </button>
           </div>
@@ -117,7 +118,8 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
     >
       <dl>
         <Field label={t("itemDrawer.status")}>
-          {run ? <span className="text-write">{t("agentPanel.runningStarted")}{relativeTime(run.startedAt)}</span> : agent.status === "error" ? <span className="text-danger">{t("agentPanel.lastRunFailed")}</span> : t("listView.idle")}
+          {pause ? <span className="text-danger">{t(`agentPanel.pause.${pause.reason}`)}</span> :
+            run ? <span className="text-write">{t("agentPanel.runningStarted")}{relativeTime(run.startedAt)}</span> : agent.status === "error" ? <span className="text-danger">{t("agentPanel.lastRunFailed")}</span> : t("listView.idle")}
         </Field>
         <Field label={t("itemDrawer.assignee")}>
           {slice ? (

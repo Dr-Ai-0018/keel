@@ -23,6 +23,109 @@ function setup(context: TestContext, options: Parameters<typeof createKernel>[1]
   return { kernel, member, task };
 }
 
+for (const [reason, message] of [
+  ["login", "Not logged in. Please run login"], ["key", "Missing API key: private-example"],
+  ["command", "spawn worker ENOENT"], ["server", "HTTP 500 Internal Server Error"],
+  ["timeout", "Timed out waiting for model response"],
+] as const) {
+  test(`environment failure (${reason}) pauses the member without escalating the task`, async (context) => {
+    const calls: string[] = [];
+    const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
+      calls.push(agent.id);
+      if (agent.id === "first") throw new Error(message);
+      return '```keel-result\n{"submit":"ready"}\n```';
+    } });
+    member("first", 1);
+    member("next", 1);
+    member("high", 2);
+    kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultReview: "human" });
+    const item = task();
+    kernel.runtime.assignItem(item.id, "first");
+    await kernel.runtime.waitIdle();
+    assert.deepEqual(calls, reason === "timeout" ? ["first", "first", "next"] : ["first", "next"]);
+    assert.equal(kernel.runtime.getAgent("first")?.unavailable?.reason, reason);
+    assert.ok(!kernel.runtime.taskMembers().some(agent => agent.id === "first"));
+    const fresh = kernel.board.getItem(item.id)!;
+    assert.equal(fresh.owner, "next");
+    assert.equal(fresh.payload.taskFailures, undefined);
+    assert.equal(fresh.payload.escalationChain, undefined);
+    assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
+    assert.doesNotMatch(JSON.stringify(kernel.board.listEvents()), /private-example/);
+  });
+}
+
+test("a lone reviewer waits for login recovery instead of asking for help immediately", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: agent => {
+    if (agent.id === "peer") throw new Error("Not logged in");
+    return '```keel-result\n{"submit":"ready"}\n```';
+  } });
+  member("author");
+  member("peer");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultReview: "peer" });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.board.latestItemEvent(item.id, "highlight.flagged"), null);
+  assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 0);
+  const now = Date.now();
+  context.mock.method(Date, "now", () => now + 61_000);
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.runtime.listRuns({ agentId: "peer" }).length, 2);
+  assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 1);
+});
+
+test("queued tasks wait out a member pause without running the broken command", async (context) => {
+  let calls = 0;
+  const { kernel, member, task } = setup(context, { mockHandler: () => {
+    if (++calls === 1) throw new Error("command not found");
+    return '```keel-result\n{"submit":"ready"}\n```';
+  } });
+  member("writer");
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", defaultReview: "human", maxOpenCardsPerMember: 2 });
+  const tasks = [task(), task()];
+  for (const item of tasks) kernel.runtime.assignItem(item.id, "writer");
+  await kernel.runtime.waitIdle();
+  assert.equal(calls, 1);
+  const now = Date.now();
+  context.mock.method(Date, "now", () => now + 61_000);
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  kernel.autonomy.triggerSwarmOffers();
+  await kernel.runtime.waitIdle();
+  assert.equal(calls, 3);
+});
+
+test("only repeated login failures on the same task ask for help", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => { throw new Error("Authentication required"); } });
+  member("first", 1);
+  member("second", 2);
+  kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade" });
+  const item = task();
+  kernel.runtime.assignItem(item.id, "first");
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.runtime.listRuns({ itemId: item.id }).length, 2);
+  assert.match(String(kernel.board.latestItemEvent(item.id, "task.blocked")?.payload.reason), /终端.*登录/);
+  assert.equal(kernel.board.getItem(item.id)?.payload.taskFailures, undefined);
+});
+
+test("a ranked busy reviewer yields to an idle teammate in the same tier", async (context) => {
+  let finish!: (output: string) => void;
+  const gate = new Promise<string>(resolve => { finish = resolve; });
+  const { kernel, member } = setup(context, { mockHandler: () => gate });
+  for (const id of ["author", "preferred", "free"]) member(id, 1);
+  kernel.autonomy.updateConfig({ reviewerCostRank: ["preferred", "free"] });
+  kernel.runtime.enqueueRun("preferred", "busy");
+  kernel.runtime.enqueueRun("preferred", "waiting");
+  try {
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author")?.id, "free");
+    assert.equal(kernel.autonomy.reviews.pickPeerReviewer("author", "preferred")?.id, "preferred");
+  } finally {
+    finish("done");
+    await kernel.runtime.waitIdle();
+  }
+});
+
 test("reviews prefer lower cost tiers unless the project specifies a reviewer order", (context) => {
   const { kernel, member } = setup(context);
   member("author");

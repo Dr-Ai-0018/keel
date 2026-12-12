@@ -607,6 +607,8 @@ export class BlackboardService {
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
+      ...(existing.payload.reviewWait ? { reviewWait: null } : {}),
+      ...(existing.payload.environmentWait ? { environmentWait: null } : {}),
       lastSubmission: {
         ...ref,
         by: actor,
@@ -959,7 +961,7 @@ export class BlackboardService {
     }
     this.db
       .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
-        payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`)
+        payload = json_remove(payload, '$.pendingEscalation', '$.environmentWait', '$.reviewWait') WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }

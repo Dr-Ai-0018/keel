@@ -93,6 +93,7 @@ export class AutonomyService {
       get config() { return service.config; },
       get disposed() { return service.disposed; },
       random: () => service.random(),
+      resumeReview: (item) => service.reviews.resumeReview(item),
       requestTransferDecision: (item, reason, hasSubmission) => service.reviews.requestTransferDecision(item, reason, hasSubmission),
       resolveItemAutonomy: (item) => service.resolveItemAutonomy(item),
     };
@@ -234,7 +235,7 @@ export class AutonomyService {
           event.payload.ok === false
             ? `审核运行失败：${typeof event.payload.error === "string" ? event.payload.error.slice(0, 200) : "unknown"}`
             : "审核运行结束了，但没有用 keel review 给出结论";
-        this.reviews.handleReviewRunFinished(event.refId, runId, event.actor, reason);
+        this.reviews.handleReviewRunFinished(event.refId, runId, event.actor, reason, event.payload);
       }),
       this.bus.subscribe("task.blocked", (event) => {
         if (!this.config.enabled || this.disposed || !event.refId) return;

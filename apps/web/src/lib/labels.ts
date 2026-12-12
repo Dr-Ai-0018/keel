@@ -58,6 +58,7 @@ export const LEDGER_KINDS = [
   "run.started",
   "run.output",
   "run.finished",
+  "review.stale",
 ] as const satisfies readonly LedgerEventKind[];
 
 const INITIALS: Record<string, string> = localized(() => ({

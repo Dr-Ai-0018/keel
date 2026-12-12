@@ -38,7 +38,7 @@ export function useLoopInbox(): InboxEntry[] {
       if (awaitingReview(item)) out.push({ itemId: item.id, kind: "review", title: item.title, agentId: item.owner ?? run?.agentId ?? null });
       else if (needsApproval(item)) out.push({ itemId: item.id, kind: "approve", title: item.title, agentId: item.author });
       else if (item.owner && item.ownerState !== "waiting" && run?.state === "unsubmitted") out.push({ itemId: item.id, kind: "unsubmitted", title: item.title, agentId: run.agentId });
-      else if (item.owner && run?.state === "failed") out.push({ itemId: item.id, kind: "failed", title: item.title, agentId: run.agentId });
+      else if (item.owner && !item.payload.environmentWait && run?.state === "failed") out.push({ itemId: item.id, kind: "failed", title: item.title, agentId: run.agentId });
     }
     return out.sort((a, b) => INBOX_ORDER[a.kind] - INBOX_ORDER[b.kind]);
   }, [items, latest]);

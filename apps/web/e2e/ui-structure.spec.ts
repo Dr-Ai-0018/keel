@@ -12,6 +12,23 @@ test("shared activity and assistant stay available across views", async ({ page 
   await expect(page.getByRole("button", { name: "适配全部", exact: true })).toHaveCount(1);
 });
 
+test("the member panel explains a login pause in both languages", async ({ page }) => {
+  await page.route("**/api/agents", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    for (const agent of data.agents) agent.unavailable = { reason: "login", until: Date.now() + 60_000 };
+    await route.fulfill({ response, json: data });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.getByRole("button", { name: /Codex/ }).first().click();
+  await expect(page.getByRole("dialog")).toContainText("暂时不可用：请在终端登录");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "切换到英文" }).click();
+  await page.getByRole("button", { name: /Codex/ }).first().click();
+  await expect(page.getByRole("dialog")).toContainText("Temporarily unavailable: sign in");
+});
+
 test("member activity stays filtered across views", async ({ page }) => {
   await page.goto("/?loop=mock");
   await page.getByRole("button", { name: "列表", exact: true }).click();

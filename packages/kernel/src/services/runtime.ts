@@ -18,6 +18,7 @@ import { submissionRef, type BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
+import { cooldownMs, environmentIssue, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
@@ -62,6 +63,7 @@ export interface RunTokenContext {
 }
 
 export interface EnqueueRunOptions {
+  serverRetry?: boolean;
   reviewVersion?: number;
   sliceId?: string;
   purpose?: RunPurpose;
@@ -178,6 +180,7 @@ export class RuntimeService {
 
   private readonly activeSessions = new Set<string>();
   private readonly activeTokens = new Map<string, RunTokenContext>();
+  private readonly unavailable = new Map<string, NonNullable<AgentDescriptor["unavailable"]>>();
   private readonly runIdToToken = new Map<string, string>();
   private readonly abortControllers = new Map<string, AbortController>();
   private readonly agentQueues = new Map<string, QueuedRunEntry[]>();
@@ -229,6 +232,7 @@ export class RuntimeService {
     timeoutMs: number,
     itemId?: string,
   ): Promise<string> {
+    if (agent.unavailable) throw new KernelError(recoveryStep(agent, agent.unavailable.reason), 409, "AGENT_UNAVAILABLE");
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) {
       throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
@@ -320,7 +324,9 @@ export class RuntimeService {
       return res.output;
     } catch (err) {
       const durationMs = Date.now() - startMs;
-      const error = err instanceof Error ? err.message : String(err);
+      const issue = environmentIssue(err);
+      if (issue) this.unavailable.set(agent.id, { reason: issue, until: Date.now() + cooldownMs });
+      const error = issue ? recoveryStep(agent, issue) : err instanceof Error ? err.message : String(err);
       this.db
         .prepare(
           `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
@@ -343,6 +349,7 @@ export class RuntimeService {
         },
         itemId ?? null,
       );
+      if (issue) throw new KernelError(error, 409, "AGENT_UNAVAILABLE");
       throw err;
     } finally {
       if (!settled) {
@@ -389,7 +396,7 @@ export class RuntimeService {
 
   taskMembers(): AgentDescriptor[] {
     return this.listAgents()
-      .filter((agent) => agent.role === "member" && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .filter((agent) => agent.role === "member" && !agent.unavailable && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
       .map((agent) => this.runningAgents.has(agent.id) ? { ...agent, status: "running" as const } : agent)
       .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
@@ -399,8 +406,11 @@ export class RuntimeService {
     return rows.map((row) => {
       const id = String(row.id);
       const queue = this.agentQueues.get(id);
+      const pause = this.unavailable.get(id);
+      if (pause && pause.until <= Date.now()) this.unavailable.delete(id);
       return {
         id,
+        unavailable: this.unavailable.get(id),
         name: String(row.name),
         costTier: Number(row.cost_tier) as AgentDescriptor["costTier"],
         adapter: String(row.adapter) as AgentDescriptor["adapter"],
@@ -827,6 +837,7 @@ export class RuntimeService {
       throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
     }
 
+    if (agent.unavailable) throw new KernelError(recoveryStep(agent, agent.unavailable.reason), 409, "AGENT_UNAVAILABLE");
     const sessionLockKey = options.resumeSessionId ? `${agent.adapter}:${options.resumeSessionId}` : null;
     if (sessionLockKey && this.activeSessions.has(sessionLockKey)) {
       throw new KernelError(`Session ${sessionLockKey} already has an active run.`, 409);
@@ -1063,6 +1074,7 @@ export class RuntimeService {
       agent, options, tokenCtx, controller, invocation, startMs: Date.now(), resumeId: effectiveResumeSessionId,
     };
     try {
+      if (agent.unavailable) throw new Error(recoveryStep(agent, agent.unavailable.reason));
       const packet = this.buildContextPacket(agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff);
       await invocation.prepareWorkspace(packet);
       this.recordRunStarted(active, packet);
@@ -1254,7 +1266,11 @@ export class RuntimeService {
     const { observedSessionId, observedUsage } = invocation;
     const durationMs = Date.now() - startMs;
     const wasCancelled = controller.signal.aborted;
-    const error = wasCancelled
+    const issue = wasCancelled ? undefined : agent.unavailable?.reason ?? environmentIssue(err);
+    const retryServer = issue === "timeout" && !agent.unavailable && !options.serverRetry &&
+      Boolean(options.sliceId) && !tokenCtx.submitted && (purpose === "task" || purpose === "review");
+    if (issue && !retryServer && !agent.unavailable) this.unavailable.set(agentId, { reason: issue, until: Date.now() + cooldownMs });
+    const error = issue ? recoveryStep(agent, issue) : wasCancelled
       ? "Cancelled by user"
       : err instanceof Error
         ? err.message
@@ -1293,6 +1309,7 @@ export class RuntimeService {
         durationMs,
         summary: error.slice(0, 400),
         submitted: tokenCtx.submitted,
+        ...(issue ? { environmentIssue: issue, retryServer } : {}),
         ...(failedUsage ? { usage: failedUsage } : {}),
       },
       options.sliceId ?? null,

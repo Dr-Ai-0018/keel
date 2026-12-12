@@ -3,7 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { extractJsonFromText } from "./model-response.ts";
 import type { RecommendationService } from "./recommendations.ts";
 import type { AutonomyContext } from "./context.ts";
-import { availableMembers, resumeEscalations } from "./cascade.ts";
+import { availableMembers, resumeEscalations, resumeUnavailableTasks } from "./cascade.ts";
 
 interface AllocationEntry {
   itemId: string;
@@ -138,7 +138,9 @@ export class ClaimService {
 
   triggerSwarmOffers(): number {
     if (!this.context.config.enabled || this.context.disposed) return 0;
-    const nextTransfer = this.context.config.claimMode === "cascade" ? resumeEscalations(this.context) : undefined;
+    const escalation = this.context.config.claimMode === "cascade" ? resumeEscalations(this.context) : undefined;
+    const replacement = resumeUnavailableTasks(this.context);
+    const nextTransfer = escalation === undefined ? replacement : Math.min(escalation, replacement ?? Infinity);
     if (nextTransfer !== undefined) this.scheduleNextSwarmRecheck(nextTransfer);
     if (this.context.budget.isExhausted()) return 0;
     const claimable = this.listSelfClaimableItems();
@@ -168,7 +170,7 @@ export class ClaimService {
 
     const bidMode = this.context.config.claimMode === "bid";
     const idleMembers = this.context.runtime
-      .listAgents()
+      .taskMembers()
       .filter((a) => a.role === "member" && a.status === "idle" && (a.queueLength ?? 0) === 0)
       .filter((a) => !bidMode || this.remainingCapacity(a.id) > 0);
 
@@ -300,7 +302,7 @@ export class ClaimService {
         this.bids.clear();
         return 0;
       }
-      const members = this.context.runtime.listAgents().filter((a) => a.role === "member");
+      const members = this.context.runtime.taskMembers();
       const capacity = new Map(members.map((m) => [m.id, this.remainingCapacity(m.id)]));
       const bids = open.flatMap((item) => (this.bids.get(item.id) ?? []).map((bid) => ({ itemId: item.id, ...bid })));
 
