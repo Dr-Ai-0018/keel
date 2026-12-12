@@ -794,12 +794,10 @@ export class RuntimeService {
     } catch (err) {
       // Roll back ownership if enqueueing fails after claim.
       if (prevOwner !== agentId) {
-        if (prevOwner === null) {
-          this.board.releaseOwner(item.id, agentId, prevOwnerState);
-        } else {
-          this.board.releaseOwner(item.id, agentId, prevOwnerState);
-          this.board.claimOwner(item.id, prevOwner, prevOwnerState, { reason: "assignment-failed" });
-        }
+        this.board.releaseOwner(item.id, agentId, prevOwnerState);
+      }
+      if (prevOwner !== null) {
+        this.board.claimOwner(item.id, prevOwner, prevOwnerState, { reason: "assignment-failed" });
       }
       throw err;
     }
@@ -1150,6 +1148,7 @@ export class RuntimeService {
     };
 
     const outputBuffer = new RunOutputBuffer(this.board, agentId, runId, options.sliceId ?? null);
+    controller.signal.addEventListener("abort", () => outputBuffer.flush(), { once: true });
 
     const invokeWithSession = async (resumeId?: string): Promise<AdapterInvokeResult> =>
       adapter.invoke(agent, packet, {
@@ -1162,7 +1161,9 @@ export class RuntimeService {
         onUsage: (usage) => {
           observedUsage = usage;
         },
-        onStreamEvent: (streamEvent) => outputBuffer.push(streamEvent),
+        onStreamEvent: (streamEvent) => {
+          if (!controller.signal.aborted) outputBuffer.push(streamEvent);
+        },
       });
 
     try {

@@ -35,6 +35,17 @@ test("failed assignment restores ownership through an activity record", (t) => {
   assert.equal(released?.payload.nextState, "idle");
 });
 
+test("failed reassignment restores the same owner's previous state", (t) => {
+  const { kernel, item } = setup(t);
+  kernel.board.claimOwner(item.id, "author", "waiting");
+  kernel.runtime.enqueueRun = () => { throw new Error("queue unavailable"); };
+  assert.throws(() => kernel.runtime.assignItem(item.id, "author"), /queue unavailable/);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+  const restored = kernel.board.latestItemEvent(item.id, "owner.claimed");
+  assert.equal(restored?.payload.state, "waiting");
+  assert.equal(restored?.payload.reason, "assignment-failed");
+});
+
 test("cancel restores an owned card through an activity record", async (t) => {
   const { kernel, item } = setup(t);
   kernel.board.claimOwner(item.id, "author", "waiting");
@@ -114,6 +125,21 @@ test("HTTP repeated claim from an offer succeeds without starting work again", a
   assert.equal(kernel.board.listEvents(0, 1000).filter((e) => e.kind === "owner.claimed").length, 1);
 });
 
+test("manual claim can still change the current owner's state", async (t) => {
+  const { kernel, item } = setup(t);
+  kernel.board.claimOwner(item.id, "author", "editing");
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => server.close(() => resolve())));
+  const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const response = await fetch(`${url}/api/items/${item.id}/claim`, {
+    method: "POST", body: JSON.stringify({ agentId: "author", state: "waiting" }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+  assert.equal(kernel.runtime.listRuns().length, 0);
+});
+
 test("output buffering preserves kind order and flushes by size and time", async (t) => {
   const { kernel, item } = setup(t);
   const buffer = new RunOutputBuffer(kernel.board, "author", "stream", item.id, 5, 4);
@@ -157,7 +183,10 @@ for (const outcome of ["success", "failure", "cancel"] as const) {
       options.onStreamEvent?.({ kind: "pi.event" });
       options.onStreamEvent?.({ kind: "pi.event", text: "" });
       for (const text of ["hello", " ", "world"]) options.onStreamEvent?.({ kind: "pi.event", text });
-      if (outcome === "cancel") kernel.runtime.cancelRun(packet.runId!);
+      if (outcome === "cancel") {
+        kernel.runtime.cancelRun(packet.runId!);
+        options.onStreamEvent?.({ kind: "pi.event", text: "too late" });
+      }
       if (outcome !== "success") throw new Error("stopped");
       return { output: "hello world" };
     } });
@@ -166,6 +195,9 @@ for (const outcome of ["success", "failure", "cancel"] as const) {
     assert.deepEqual(output.map((e) => e.payload.text), ["hello world"]);
     const finished = kernel.board.latestItemEvent(item.id, "run.finished");
     assert.ok(!finished || output[0]!.seq < finished.seq);
+    if (outcome === "cancel") {
+      assert.ok(output[0]!.seq < kernel.board.latestItemEvent(item.id, "run.cancelled")!.seq);
+    }
   });
 }
 

@@ -425,7 +425,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             : String(body.agentId ?? body.owner ?? "member");
           const reason = typeof body.reason === "string" ? body.reason : undefined;
           const isSelfClaim = Boolean(tokenCtx) || body.self === true;
-          const existing = kernel.board.getItem(itemId);
+          const existing = isSelfClaim ? kernel.board.getItem(itemId) : null;
           if (existing?.owner === agentId) {
             sendJson(req, res, 200, { item: existing });
             return;
