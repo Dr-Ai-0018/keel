@@ -19,6 +19,9 @@ async function createCard(page: Page, title: string, parent?: string): Promise<L
   await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
+  if (!new URL(page.url()).searchParams.has("legacy")) {
+    await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
+  }
   return drawer;
 }
 
@@ -53,6 +56,7 @@ test("assign → run → submit → send back → re-run → approve → ticked 
 
   // The secretary points at it once the drawer is out of the way, and leads straight back.
   await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
   const dock = page.getByRole("complementary", { name: "调度助手" });
   await expect(dock).toContainText("待你审核");
   await dock.getByRole("button", { name: "查看审核" }).click();
@@ -65,9 +69,9 @@ test("assign → run → submit → send back → re-run → approve → ticked 
   await review.getByRole("button", { name: "退回" }).click();
 
   // The same member picks it up again with the comment.
+  await expect(review).toContainText("补一条边界测试", { timeout: 10_000 });
+  await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
   await expect(runRows(drawer)).toHaveCount(2);
-  await expect(review).toBeVisible({ timeout: 10_000 });
-  await expect(review).toContainText("补一条边界测试");
 
   // The newest run's full output, result block and artifacts are one click away.
   await runRows(drawer).first().getByRole("button").click();
@@ -165,6 +169,7 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
   await page.getByRole("button", { name: "列表", exact: true }).click();
   await page.getByRole("button", { name: new RegExp(first) }).click();
   drawer = page.getByRole("dialog", { name: first });
+  await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
   await drawer.getByRole("button", { name: "取消运行" }).click();
   await expect(runRows(drawer).first()).toContainText("已取消");
   await expect(drawer.getByRole("status")).toHaveCount(0);

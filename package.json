@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @keel/kernel test",
+    "test": "pnpm --filter @keel/web check:i18n && pnpm --filter @keel/kernel test",
     "dev:kernel": "pnpm --filter @keel/kernel start",
     "dev:demo": "pnpm --filter @keel/kernel demo"
   },

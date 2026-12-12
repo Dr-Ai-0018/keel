@@ -1,3 +1,4 @@
+import { t } from "../../lib/i18n";
 import { useId, useMemo, type KeyboardEvent } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import type { KeelTree } from "../model";
@@ -218,7 +219,7 @@ function MilestoneNode({
     <motion.g
       role="button"
       tabIndex={0}
-      aria-label={`${milestone.tag} ${milestone.title}，${milestone.meta}`}
+      aria-label={`${milestone.tag} ${milestone.title}${t("common.comma")}${milestone.meta}`}
       onClick={handleActivate}
       onKeyDown={handleKeyDown}
       className="cursor-pointer group"
@@ -360,7 +361,7 @@ export function DragonAtlas({ tree, onSelect, className }: DragonAtlasProps) {
         viewBox={`0 0 ${geom.viewBox.width} ${geom.viewBox.height}`}
         preserveAspectRatio="xMidYMid meet"
         role="img"
-        aria-label={`路线图图鉴：${tree.root.title}，目标 ${tree.goal.title}`}
+        aria-label={t("atlas.description", { project: tree.root.title, goal: tree.goal.title })}
         className="block w-full h-full select-none"
       >
         <defs>

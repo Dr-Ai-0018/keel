@@ -1,48 +1,48 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { t, useLanguage } from "../lib/i18n";
+import { ZONE_META } from "../lib/labels";
+import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
 import {
   Background,
   BackgroundVariant,
-  ControlButton,
   Controls,
   MarkerType,
   MiniMap,
   ReactFlow,
-  useNodesState,
   useNodesInitialized,
+  useNodesState,
   useReactFlow,
   type Edge,
+  type EdgeTypes,
+  type FitViewOptions,
   type Node,
   type NodeTypes,
-  type EdgeTypes,
   type Viewport,
-  type FitViewOptions,
 } from "@xyflow/react";
-import { Scan } from "lucide-react";
-import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
-import { useSociety } from "../store/society";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { prefersReducedMotion, useUi } from "../app/ui";
-import { AgentLayer } from "./layers/AgentLayer";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
+import { useSociety } from "../store/society";
+import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
+import { AgentLayer } from "./layers/AgentLayer";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
+  REST_Y,
   TERRITORIES,
   TERRITORY_PAD,
-  REST_Y,
   computeLayout,
   loadManualPositions,
   nodeSize,
   saveManualPositions,
   type Positions,
 } from "./layout";
-import { SceneContext, zoomLevelOf, type NodeData, type ZoomLevel } from "./scene";
-import { ItemNode } from "./nodes/ItemNode";
-import { IntentNode } from "./nodes/IntentNode";
 import { DivergenceNode } from "./nodes/DivergenceNode";
-import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
-import { RestNode, type RestNodeType } from "./nodes/RestNode";
-import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
+import { IntentNode } from "./nodes/IntentNode";
+import { ItemNode } from "./nodes/ItemNode";
 import type { Side } from "./nodes/parts";
+import { RestNode, type RestNodeType } from "./nodes/RestNode";
+import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
+import { SceneContext, zoomLevelOf, type NodeData, type ZoomLevel } from "./scene";
 
 const nodeTypes: NodeTypes = {
   item: ItemNode,
@@ -90,6 +90,7 @@ export function SocietyCanvas({
   const agents = useSociety((s) => s.agents);
   const briefings = useSociety((s) => s.briefings);
   const running = useSociety((s) => s.running);
+  const language = useLanguage();
   const flow = useReactFlow();
 
   const [hovered, setHovered] = useState<string | null>(null);
@@ -125,14 +126,14 @@ export function SocietyCanvas({
         id: `territory:${t.zone}`,
         type: "territory" as const,
         position: { x, y },
-        data: { zone: t.zone, label: t.label, w, h, count },
+        data: { zone: t.zone, label: ZONE_META[t.zone].label, w, h, count },
         draggable: false,
         selectable: false,
         focusable: false,
         zIndex: -1,
       };
     });
-  }, [itemList, layout, manual]);
+  }, [itemList, layout, manual, language]);
 
   const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary").length, [agents]);
   const restNode = useMemo<RestNodeType>(() => {
@@ -163,7 +164,7 @@ export function SocietyCanvas({
             type: nodeTypeOf(item),
             position: prev?.dragging ? prev.position : layout[item.id]!,
             data: { item },
-            ariaLabel: `${item.title}，按回车查看详情`,
+            ariaLabel: t("societyCanvas.pressEnterForDetails", { value1: item.title }),
             zIndex: item.zone === "intent" ? 2 : 1,
           } as ItemFlowNode;
         });
@@ -204,7 +205,7 @@ export function SocietyCanvas({
           type: MarkerType.ArrowClosed,
           width: 14,
           height: 14,
-          color: relation === "contests" ? "#f0b766" : relation === "supersedes" ? "#7c7870" : "#c9c5bb",
+          color: relation === "contests" ? "var(--color-attention-line)" : relation === "supersedes" ? "var(--color-ink-3)" : "var(--color-bone-shade)",
         },
         selectable: false,
         focusable: false,
@@ -286,7 +287,7 @@ export function SocietyCanvas({
   const queues = useQueueLengths();
   const scene = useMemo(
     () => ({ level, attention, agentsById, running, items, latestRuns, queues }),
-    [level, attention, agentsById, running, items, latestRuns, queues],
+    [level, attention, agentsById, running, items, latestRuns, queues, language],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {
@@ -324,7 +325,7 @@ export function SocietyCanvas({
       rectOf,
     });
     return () => onReady(null);
-  }, [flow, onReady, rectOf]);
+  }, [flow, onReady, rectOf, framing]);
 
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
@@ -346,9 +347,6 @@ export function SocietyCanvas({
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onMove={onMove}
-          onInit={(instance) => {
-            setLevel(zoomLevelOf(instance.getZoom()));
-          }}
           onNodeDragStop={onNodeDragStop}
           onNodeMouseEnter={(_, node) => node.type !== "territory" && node.type !== "rest" && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
@@ -356,30 +354,32 @@ export function SocietyCanvas({
           onNodeDoubleClick={(event, node) => {
             if (node.type !== "territory" && node.type !== "rest") onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
-          fitView
-          fitViewOptions={{ padding: 0.12, maxZoom: 0.9 }}
           minZoom={0.2}
           maxZoom={2}
           nodesConnectable={false}
           nodesFocusable
           zoomOnDoubleClick={false}
           elevateNodesOnSelect={false}
-          aria-label="项目画布"
+          aria-label={t("societyCanvas.projectCanvas")}
+          ariaLabelConfig={{
+            "controls.zoomIn.ariaLabel": t("societyCanvas.zoomIn"),
+            "controls.zoomOut.ariaLabel": t("societyCanvas.zoomOut"),
+            "node.a11yDescription.default": t("societyCanvas.nodeHelp"),
+            "edge.a11yDescription.default": t("societyCanvas.edgeHelp"),
+          }}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
-          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label="画布控制">
-            <ControlButton title="回到全景" aria-label="回到全景" onClick={() => void flow.fitView({ ...framing(), duration: prefersReducedMotion() ? 0 : 650 })}>
-              <Scan strokeWidth={1.75} />
-            </ControlButton>
+          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
+
           </Controls>
           <MiniMap
             position="bottom-right"
             pannable
             zoomable
-            ariaLabel="全局小地图"
-            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "#4338ca" : node.type === "divergence" ? "#f0b766" : "#c9c5bb")}
-            nodeStrokeColor={(node) => (node.type === "territory" ? "#d9d6ce" : "transparent")}
-            maskColor="rgb(243 242 238 / 0.7)"
+            ariaLabel={t("societyCanvas.minimap")}
+            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
+            nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
+            maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={{ width: 168, height: 112 }}
           />
           <AgentLayer members={members} spots={spots} />

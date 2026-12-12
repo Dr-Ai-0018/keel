@@ -1,3 +1,4 @@
+import { t } from "../lib/i18n";
 import { actorName } from "../lib/labels";
 import { readKeelPayload, type AutonomyConfig, type BoardItem } from "@keel/shared";
 import type { ChipTone } from "../canvas/nodes/parts";
@@ -22,31 +23,30 @@ export interface CardStatus {
   needsYou: boolean;
 }
 
-
 export function cardStatus(item: BoardItem, latestRun?: LedgerRun, opts: { withOwner?: boolean } = {}): CardStatus | null {
   const who = opts.withOwner && item.owner ? `${actorName(item.owner)} · ` : "";
-  if (item.status === "superseded") return { tone: "muted", text: "已被替代", needsYou: false };
-  if (item.status === "archived") return { tone: "muted", text: "已归档", needsYou: false };
-  if (item.status === "resolved") return { tone: "decision", text: item.zone === "tasks" ? "已完成" : "已解决", needsYou: false };
-  if (needsApproval(item)) return { tone: "attention", text: "待你确认", needsYou: true };
+  if (item.status === "superseded") return { tone: "muted", text: t("status.superseded"), needsYou: false };
+  if (item.status === "archived") return { tone: "muted", text: t("status.archived"), needsYou: false };
+  if (item.status === "resolved") return { tone: "decision", text: item.zone === "tasks" ? t("status.completed") : t("divergenceNode.resolved"), needsYou: false };
+  if (needsApproval(item)) return { tone: "attention", text: t("taskActions.approvalRequired"), needsYou: true };
   if (awaitingReview(item)) {
     if (latestRun?.purpose === "self_check" && (latestRun.state === "queued" || latestRun.state === "running")) {
-      return { tone: "write", text: `${who}${latestRun.state === "queued" ? "等待自查" : "自查中"}`, needsYou: false };
+      return { tone: "write", text: `${who}${latestRun.state === "queued" ? t("status.awaitingSelfCheck") : t("status.selfCheckInProgress")}`, needsYou: false };
     }
 
     const peer = peerReviewing(latestRun);
-    if (peer) return { tone: "write", text: `${opts.withOwner ? `${actorName(peer.agentId)} · ` : ""}交叉审核中`, needsYou: false };
-    return { tone: "attention", text: `${who}待审核`, needsYou: true };
+    if (peer) return { tone: "write", text: t("status.peerReviewInProgress", { value1: opts.withOwner ? `${actorName(peer.agentId)} · ` : "" }), needsYou: false };
+    return { tone: "attention", text: t("status.pendingReview", { value1: who }), needsYou: true };
   }
   const live = latestRun && (latestRun.state === "queued" || latestRun.state === "running") ? latestRun : undefined;
-  if (live) return { tone: "write", text: `${opts.withOwner ? `${actorName(live.agentId)} · ` : ""}${live.state === "queued" ? "排队中" : "运行中"}`, needsYou: false };
-  if (item.owner && item.ownerState === "waiting") return { tone: "danger", text: `${who}受阻`, needsYou: true };
-  if (item.owner && latestRun?.state === "unsubmitted") return { tone: "attention", text: `${who}运行未提交`, needsYou: true };
-  if (item.owner && latestRun?.state === "failed") return { tone: "danger", text: `${who}运行失败`, needsYou: true };
+  if (live) return { tone: "write", text: `${opts.withOwner ? `${actorName(live.agentId)} · ` : ""}${live.state === "queued" ? t("status.queued") : t("listView.running")}`, needsYou: false };
+  if (item.owner && item.ownerState === "waiting") return { tone: "danger", text: t("status.blocked", { value1: who }), needsYou: true };
+  if (item.owner && latestRun?.state === "unsubmitted") return { tone: "attention", text: t("status.runEndedWithoutSubmission", { value1: who }), needsYou: true };
+  if (item.owner && latestRun?.state === "failed") return { tone: "danger", text: t("status.runFailed", { value1: who }), needsYou: true };
   // What is left with an owner is "idle" or "editing": held, nothing running.
-  if (item.owner) return { tone: "write", text: `${who}已认领`, needsYou: false };
+  if (item.owner) return { tone: "write", text: t("status.assigned", { value1: who }), needsYou: false };
   // A milestone is never claimed; its progress is on the keel, not in a chip.
   if (readKeelPayload(item).keel.kind === "milestone") return null;
-  if (item.zone === "tasks") return { tone: "neutral", text: "待认领", needsYou: false };
+  if (item.zone === "tasks") return { tone: "neutral", text: t("status.unassigned"), needsYou: false };
   return null;
 }

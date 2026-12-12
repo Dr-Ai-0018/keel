@@ -1,3 +1,4 @@
+import { t } from "../../lib/i18n";
 import { countDone, currentIndex, isFinished, type KeelNode, type KeelTree } from "../model";
 
 export interface CurvePoint {
@@ -680,15 +681,15 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
     const meta =
       item.status === "done"
         ? total > 0
-          ? `已完成 · ${done} / ${total}`
-          : "已完成"
+          ? `${t("status.completed")} · ${done} / ${total}`
+          : t("status.completed")
         : item.status === "current"
           ? total > 0
-            ? `进行中 · ${done} / ${total}`
-            : "进行中"
+            ? `${t("keelRail.inProgress")} · ${done} / ${total}`
+            : t("keelRail.inProgress")
           : total > 0
-            ? `未开始 · ${done} / ${total}`
-            : "未开始";
+            ? `${t("atlas.future")} · ${done} / ${total}`
+            : t("atlas.future");
 
     const w = Math.ceil(Math.max(estimateTextWidth(titleLine, LABEL_TYPE.title), estimateTextWidth(meta, LABEL_TYPE.meta)) + 22);
     const h = LABEL_TYPE.height;
@@ -746,15 +747,15 @@ export function buildSerpentGeometry(tree: KeelTree): SerpentGeometry {
     const meta =
       item.status === "done"
         ? total > 0
-          ? `已完成 · ${done} / ${total}`
-          : "已完成"
+          ? `${t("status.completed")} · ${done} / ${total}`
+          : t("status.completed")
         : item.status === "current"
           ? total > 0
-            ? `进行中 · ${done} / ${total}`
-            : "进行中"
+            ? `${t("keelRail.inProgress")} · ${done} / ${total}`
+            : t("keelRail.inProgress")
           : total > 0
-            ? `未开始 · ${done} / ${total}`
-            : "未开始";
+            ? `${t("atlas.future")} · ${done} / ${total}`
+            : t("atlas.future");
 
     const attachX = clamp(item.x, box.x + 14, box.x + box.width - 14);
     const attachY = box.side === -1 ? box.y + box.height : box.y;

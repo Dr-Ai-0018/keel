@@ -1,7 +1,8 @@
-import { describeEvent } from "../lib/labels";
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Pause, Play, Radio } from "lucide-react";
+import { formatNumber, t } from "../lib/i18n";
 import type { LedgerEvent } from "@keel/shared";
+import { Pause, Play, Radio } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { describeEvent } from "../lib/labels";
 import { useSociety } from "../store/society";
 
 const BUCKETS = 64;
@@ -75,28 +76,28 @@ export function ReplayBar({
 
   if (disabled) {
     return (
-      <footer className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 text-[12.5px] text-ink-3">
+      <footer className="col-span-full flex min-h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-1 text-body text-ink-3">
         <span className="grid size-[26px] place-items-center rounded-full bg-ink/10 text-ink-3" aria-hidden="true">
           <Play size={11} strokeWidth={2.4} />
         </span>
-        <b className="font-medium text-ink-2">回放</b>
-        示例数据没有活动记录，回放只在真实项目看板上可用。
+        <b className="font-medium text-ink-2">{t("roadmapNodes.replay")}</b>
+        {t("replayBar.sampleDataHasNoActivityHistoryReplayIs")}
       </footer>
     );
   }
 
   return (
     <footer
-      className="flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4"
+      className="col-span-full flex h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4"
       onPointerEnter={onActivate}
       onFocusCapture={onActivate}
-      aria-label="回放"
+      aria-label={t("roadmapNodes.replay")}
     >
       <button
         type="button"
         className="grid size-[26px] shrink-0 place-items-center rounded-full bg-ink text-white disabled:opacity-40"
         disabled={!history}
-        aria-label={playing ? "暂停回放" : "从头回放"}
+        aria-label={playing ? t("replayBar.pauseReplay") : t("replayBar.replayFromStart")}
         onClick={() => {
           if (!playing && value === null) onSeek(first);
           setPlaying((p) => !p);
@@ -104,7 +105,7 @@ export function ReplayBar({
       >
         {playing ? <Pause size={11} strokeWidth={2.4} /> : <Play size={11} strokeWidth={2.4} />}
       </button>
-      <b className="shrink-0 text-[12.5px] font-medium">回放</b>
+      <b className="shrink-0 text-body font-medium">{t("roadmapNodes.replay")}</b>
 
       <div className="relative h-6 min-w-0 flex-1">
         <div className="absolute inset-0 flex items-end gap-[2px]" aria-hidden="true">
@@ -116,7 +117,7 @@ export function ReplayBar({
                   className="flex-1 rounded-[1.5px]"
                   style={{
                     height: `${Math.max(3, b * 24)}px`,
-                    background: i / BUCKETS <= position ? "#b9c2da" : "#e3e0d8",
+                    background: i / BUCKETS <= position ? "var(--color-replay-marker)" : "var(--color-line)",
                   }}
                 />
               ))}
@@ -134,8 +135,8 @@ export function ReplayBar({
           step={1}
           value={value ?? last}
           disabled={!history}
-          aria-label="拖动查看历史状态"
-          aria-valuetext={value === null ? "现在" : `第 ${value} 号事件`}
+          aria-label={t("replayBar.dragToExploreHistory")}
+          aria-valuetext={value === null ? t("roadmapNodes.now") : t("replayBar.event", { value1: value })}
           onPointerDown={onActivate}
           onChange={(e) => {
             setPlaying(false);
@@ -145,14 +146,14 @@ export function ReplayBar({
         />
       </div>
 
-      <p className="w-[340px] shrink-0 truncate text-[12px] text-ink-3" aria-live="polite">
+      <p className="max-md:sr-only w-[min(340px,30vw)] shrink-0 truncate text-label text-ink-3" aria-live="polite">
         {loading
-          ? "正在加载活动记录…"
+          ? t("replayBar.loadingActivity")
           : value === null
-            ? "拖动时间条，查看任务和成员的历史状态"
+            ? t("replayBar.dragTheTimelineToExplorePastTaskAnd")
             : at
-              ? `#${at.seq} · ${describeEvent(at, items, agents)}`
-              : `#${value}`}
+              ? `#${formatNumber(at.seq)} · ${describeEvent(at, items, agents)}`
+              : `#${formatNumber(value)}`}
       </p>
       <button
         type="button"
@@ -164,7 +165,7 @@ export function ReplayBar({
         }}
       >
         <Radio size={13} strokeWidth={1.75} aria-hidden="true" />
-        回到现在
+        {t("replayBar.returnToLive")}
       </button>
     </footer>
   );
