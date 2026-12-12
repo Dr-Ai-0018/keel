@@ -101,6 +101,7 @@ function requireRunOwner(tokenCtx: RunTokenContext | null, runId: string): RunTo
 const managedFields = new Set([
   "autonomy", "skipReview", "acceptanceCommand", "timeoutMs", "needsApproval",
   "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
+  "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
 ]);

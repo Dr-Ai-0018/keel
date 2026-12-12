@@ -14,6 +14,7 @@ import type {
   LedgerEventKind,
   OwnerState,
   ReviewVerdict,
+  TaskEscalation,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KernelEventBus } from "./event-bus.ts";
@@ -135,6 +136,7 @@ export class BlackboardService {
 
   /** Commit cards, structure and their ledger records before broadcasting any of them. */
   private transaction<T>(write: () => T): T {
+    if (this.transactionEvents) return write();
     const events: LedgerEvent[] = [];
     this.db.exec("BEGIN IMMEDIATE");
     this.transactionEvents = events;
@@ -517,6 +519,33 @@ export class BlackboardService {
       }
       return this.getItem(item.id)!;
     });
+  }
+
+  transferTask(itemId: string, transfer: TaskEscalation): BoardItem {
+    return this.transaction(() => {
+      const item = this.getItem(itemId);
+      if (!item || item.owner !== transfer.from) throw new KernelError("Task owner changed.", 409);
+      this.assertClaimableLeaf(item);
+      const chain = Array.isArray(item.payload.escalationChain) ? item.payload.escalationChain : [];
+      const actor = "tianqing-secretary";
+      this.updateItem({
+        itemId, actor, reason: "task:transfer",
+        payloadPatch: {
+          escalationChain: [...chain, transfer], pendingEscalation: null, rejectionCount: 0,
+          rejectionAuthor: null, taskFailures: null, selfCheck: null, spotCheck: null, failedReviewers: [],
+        },
+      });
+      const assigned = this.writeOwnership(item, actor, transfer.to, "editing", { reason: transfer.reason });
+      this.appendEvent(actor, "task.escalated", { ...transfer }, itemId);
+      return assigned;
+    });
+  }
+
+  rejectionReasons(itemId: string): string[] {
+    const rows = this.db.prepare(`SELECT json_extract(payload, '$.comment') AS comment FROM ledger_events
+      WHERE ref_id = ? AND kind = 'item.reviewed' AND json_extract(payload, '$.verdict') = 'changes'
+      ORDER BY seq`).all(itemId);
+    return rows.map((row) => String(row.comment || "No comment"));
   }
 
   releaseOwner(itemId: string, actor: string, nextState: OwnerState = "done"): BoardItem {

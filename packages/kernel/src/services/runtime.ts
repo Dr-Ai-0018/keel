@@ -387,6 +387,7 @@ export class RuntimeService {
   taskMembers(): AgentDescriptor[] {
     return this.listAgents()
       .filter((agent) => agent.role === "member" && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .map((agent) => this.runningAgents.has(agent.id) ? { ...agent, status: "running" as const } : agent)
       .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
 

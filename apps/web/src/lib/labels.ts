@@ -188,6 +188,10 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       const how = p.source === "llm" ? t("labels.schedulingAssistant") : t("runHistory.ruleBasedRanking");
       return top?.agentId ? t("labels.suggestedFor", { value1: title, value2: actorName(top.agentId, agents), value3: how }) : t("labels.noSuitableAssigneeFoundFor", { value1: title });
     }
+    case "task.escalated":
+      return t("labels.taskTransferred", {
+        title, from: actorName(String(p.from), agents), to: actorName(String(p.to), agents), reason: String(p.reason),
+      });
     case "review.requested":
       return t("labels.assistantAskedToReview", { value1: actorName(String(p.reviewerId ?? ""), agents), value2: p.authorId ? t("labels.sSubmissionOf", { value1: actorName(String(p.authorId), agents) }) : "", value3: title });
     case "swarm.offered": {

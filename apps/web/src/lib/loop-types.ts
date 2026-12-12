@@ -86,6 +86,7 @@ export const LOOP_EVENT_KINDS = [
   "item.reviewed",
   "secretary.recommended",
   "review.requested",
+  "task.escalated",
   "swarm.offered",
   "claim.contested",
   "budget.exhausted",

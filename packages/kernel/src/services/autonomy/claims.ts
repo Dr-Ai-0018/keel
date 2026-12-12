@@ -3,7 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { extractJsonFromText } from "./model-response.ts";
 import type { RecommendationService } from "./recommendations.ts";
 import type { AutonomyContext } from "./context.ts";
-import { availableMembers } from "./cascade.ts";
+import { availableMembers, resumeEscalations } from "./cascade.ts";
 
 interface AllocationEntry {
   itemId: string;
@@ -139,9 +139,9 @@ export class ClaimService {
   }
 
   triggerSwarmOffers(): number {
-    if (!this.context.config.enabled || this.context.disposed || this.context.budget.isExhausted()) {
-      return 0;
-    }
+    if (!this.context.config.enabled || this.context.disposed) return 0;
+    if (this.context.config.claimMode === "cascade") resumeEscalations(this.context);
+    if (this.context.budget.isExhausted()) return 0;
     const claimable = this.listSelfClaimableItems();
     if (claimable.length === 0) {
       if (this.swarmRecheckTimer) {

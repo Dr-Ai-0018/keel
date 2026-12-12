@@ -14,13 +14,14 @@ const FILTERS = localized(() => ([
   {
     key: "autonomy",
     label: t("keelTimeline.automation"),
-    kinds: ["secretary.recommended", "review.requested", "item.reviewed", "swarm.offered", "owner.claimed", "claim.contested", "budget.exhausted", "worktree.created", "worktree.merged", "worktree.conflict", "worktree.removed"],
+    kinds: ["secretary.recommended", "review.requested", "item.reviewed", "task.escalated", "swarm.offered", "owner.claimed", "claim.contested", "budget.exhausted", "worktree.created", "worktree.merged", "worktree.conflict", "worktree.removed"],
   },
 ] as const));
 
 const DOT: Partial<Record<string, string>> = {
   "secretary.recommended": "bg-intent",
   "review.requested": "bg-attention",
+  "task.escalated": "bg-attention",
   "swarm.offered": "bg-mail",
   "claim.contested": "bg-attention",
   "budget.exhausted": "bg-danger",

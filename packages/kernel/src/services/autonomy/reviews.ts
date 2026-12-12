@@ -3,6 +3,7 @@ import { KernelError } from "../../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
 import type { RunTokenContext } from "../runtime.ts";
 import type { AutonomyContext } from "./context.ts";
+import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
@@ -345,6 +346,7 @@ export class ReviewService {
   }
 
   stallReview(item: BoardItem, reason: string): void {
+    if (this.context.config.enabled && escalateTask(this.context, item, reason)) return;
     if (this.context.config.conflictEscalation.includes("human")) {
       this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
       return;
@@ -429,14 +431,19 @@ export class ReviewService {
     }
 
     // verdict === "changes"
-    const prevRejections = Number(existing.payload.rejectionCount ?? 0);
+    const cascade = this.context.config.claimMode === "cascade";
+    const prevRejections = cascade && existing.payload.rejectionAuthor !== existing.owner
+      ? 0 : Number(existing.payload.rejectionCount ?? 0);
     const nextRejections = prevRejections + 1;
-    if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate) {
+    if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate || (cascade && this.context.budget.isExhausted())) {
       this.recordEscalatedReview(existing, reviewerId, "changes", comment, nextRejections);
+      const fresh = this.context.board.getItem(itemId)!;
+      const transfer = escalateTask(this.context, fresh, `${existing.owner} 被退回 ${nextRejections} 次：${comment || "无补充说明"}`);
+      if (transfer) return transfer;
       return this.escalateReviewToHuman(
-        this.context.board.getItem(itemId)!,
+        fresh,
         reviewerId,
-        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类决策。`,
+        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），请决定如何继续。`,
         nextRejections,
       );
     }
@@ -444,7 +451,7 @@ export class ReviewService {
     this.context.board.amendItem({
       itemId,
       actor: reviewerId,
-      payloadPatch: { rejectionCount: nextRejections },
+      payloadPatch: { rejectionCount: nextRejections, ...(cascade ? { rejectionAuthor: existing.owner } : {}) },
       reason: "peer-review:changes",
     });
     const reviewed = this.context.board.reviewItem(itemId, "changes", comment, reviewerId, {
@@ -653,6 +660,8 @@ export class ReviewService {
     return this.context.runtime.enqueueRun(previousOwner, prompt, {
       sliceId: item.id,
       purpose: "task",
+      timeoutMs: this.context.config.claimMode === "cascade" && typeof item.payload.timeoutMs === "number"
+        ? item.payload.timeoutMs : undefined,
       skipReview: this.context.resolveItemAutonomy(item).review === "none",
       requireSubmission: true,
     }).runId;

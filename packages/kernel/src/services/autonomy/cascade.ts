@@ -1,4 +1,4 @@
-import type { AgentDescriptor } from "@keel/shared";
+import type { AgentDescriptor, BoardItem, LedgerEvent } from "@keel/shared";
 import type { AutonomyContext } from "./context.ts";
 
 export function availableMembers(context: AutonomyContext, members: AgentDescriptor[]): AgentDescriptor[] {
@@ -11,4 +11,81 @@ export function availableMembers(context: AutonomyContext, members: AgentDescrip
   return members
     .filter((member) => member.status === "idle" && !member.queueLength && (limit <= 0 || count(member) < limit))
     .sort((left, right) => (left.costTier ?? 2) - (right.costTier ?? 2) || count(left) - count(right));
+}
+
+const secretary = "tianqing-secretary";
+
+function continueTask(context: AutonomyContext, item: BoardItem, reason: string): string {
+  const submission = item.payload.lastSubmission as { by: string; summary: string } | undefined;
+  const feedback = context.board.rejectionReasons(item.id);
+  const prompt = [
+    `Continue task [${item.id}] "${item.title}" in the existing working copy. ${item.summary}`,
+    reason,
+    ...(submission ? [`Last submission by ${submission.by}: ${submission.summary}`] : []),
+    ...feedback.map((comment, index) => `Change request ${index + 1}: ${comment}`),
+    'Inspect the current files, address the feedback and run `keel submit "<summary>"` when ready.',
+  ].join("\n\n");
+  return context.runtime.enqueueRun(item.owner!, prompt, {
+    sliceId: item.id, purpose: "task", requireSubmission: true,
+    skipReview: context.resolveItemAutonomy(item).review === "none",
+    timeoutMs: typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : undefined,
+  }).runId;
+}
+
+export function escalateTask(context: AutonomyContext, item: BoardItem, reason: string):
+  { item: BoardItem; rerunId?: string } | undefined {
+  const { board, runtime } = context;
+  if (context.config.claimMode !== "cascade" || !item.owner || context.budget.isExhausted()) return;
+  const author = runtime.getAgent(item.owner);
+  if (!author) return;
+  const higher = runtime.taskMembers().filter((member) => (member.costTier ?? 2) > (author.costTier ?? 2));
+  if (!higher.length) return;
+  const next = availableMembers(context, higher)[0];
+  const writing = runtime.listRuns({ itemId: item.id, agentId: item.owner }).some((run) =>
+    run.purpose === "task" && (run.state === "running" || run.state === "queued"));
+  if (!next || writing || !board.isLeafTaskClaimable(item)) {
+    if (item.payload.pendingEscalation) return { item };
+    board.amendItem({
+      itemId: item.id, actor: secretary, reason: "task:wait-for-member",
+      payloadPatch: { pendingEscalation: { from: item.owner, reason } },
+    });
+    return { item: board.restoreOwnership(item.id, item.owner, item.owner, "waiting", reason)! };
+  }
+  const assigned = board.transferTask(item.id, { from: item.owner, to: next.id, reason, at: new Date().toISOString() });
+  try {
+    return { item: assigned, rerunId: continueTask(context, assigned, reason) };
+  } catch (error) {
+    board.flagBlocked(item.id, secretary, `无法启动接手任务的成员，请检查运行设置：${String(error)}`);
+    return { item: board.getItem(item.id)! };
+  }
+}
+
+export function resumeEscalations(context: AutonomyContext): void {
+  for (const item of context.board.listItems({ zone: "tasks", status: "active" })) {
+    const pending = item.payload.pendingEscalation as { from: string; reason: string } | undefined;
+    if (!pending || item.owner !== pending.from || item.ownerState !== "waiting") continue;
+    if (escalateTask(context, item, pending.reason)) continue;
+    context.board.amendItem({ itemId: item.id, actor: secretary, payloadPatch: { pendingEscalation: null } });
+    context.board.flagBlocked(item.id, secretary, `预算不足或没有更高档的成员，请处理：${pending.reason}`);
+  }
+}
+
+export function handleTaskFailure(context: AutonomyContext, event: LedgerEvent): void {
+  if (context.config.claimMode !== "cascade" || !event.refId || event.payload.purpose !== "task" ||
+      event.payload.state !== "failed" || event.payload.submitted || event.payload.interrupted) return;
+  const item = context.board.getItem(event.refId);
+  if (!item || item.zone !== "tasks" || item.status !== "active" || item.owner !== event.actor ||
+      item.ownerState !== "editing" || item.payload.activeConflictRunId === event.payload.runId) return;
+  const previous = item.payload.taskFailures as { by: string; count: number } | undefined;
+  const count = (previous?.by === event.actor ? previous.count : 0) + 1;
+  const reason = `${event.actor} 运行失败 ${count} 次：${String(event.payload.error ?? "未提供原因").slice(0, 400)}`;
+  const updated = context.board.amendItem({
+    itemId: item.id, actor: secretary, reason: "task:run-failed",
+    payloadPatch: { taskFailures: { by: event.actor, count } },
+  });
+  if (!context.budget.isExhausted() && count < context.config.maxRejectionsBeforeEscalate) {
+    continueTask(context, updated, reason);
+  } else if (!escalateTask(context, updated, reason)) {
+    context.board.flagBlocked(item.id, secretary, `${reason}。请检查任务并决定如何继续。`);
+  }
 }

@@ -47,6 +47,7 @@ export type LedgerEventKind =
   | "review.run_failed"
   | "review.stalled"
   | "swarm.offered"
+  | "task.escalated"
   | "swarm.bid"
   | "secretary.allocated"
   | "claim.contested"
@@ -74,6 +75,13 @@ export type ReviewPolicy = "human" | "peer" | "none";
 export type ConflictEscalationOption = "human" | "peer_arbiter" | "all_vote";
 
 export type ConflictResolutionPath = "member_self" | ConflictEscalationOption | "none";
+
+export interface TaskEscalation {
+  from: string;
+  to: string;
+  reason: string;
+  at: string;
+}
 
 export interface ItemAutonomy {
   selfClaim?: boolean;
