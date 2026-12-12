@@ -7,7 +7,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { createKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
-import { parseMergeBlockedFiles } from "../src/services/worktree.ts";
+import { parseMergeBlockedFiles, WorktreeService } from "../src/services/worktree.ts";
 
 function runGit(cwd: string, args: string[]): string {
   const res = spawnSync("git", args, { cwd, encoding: "utf8", shell: false, windowsHide: true });
@@ -182,7 +182,55 @@ test("a task run on a divergence card uses a throwaway checkout and leaves no wo
   }
 });
 
-test("a merge blocked by local changes in the main checkout is stashed and retried, not reported as a conflict", () => {
+test("a branch mismatch blocks the merge without switching the main checkout", () => {
+  const repoDir = createTempGitRepo();
+  const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, { autoWake: false });
+  try {
+    const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Add file", summary: "", author: "human-owner" });
+    const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+    fs.writeFileSync(path.join(wt.path, "new.txt"), "task\n");
+    runGit(repoDir, ["switch", "-c", "personal"]);
+    const head = runGit(repoDir, ["rev-parse", "main"]);
+    const merge = kernel.worktree.mergeWorktree(item, repoDir);
+    assert.equal(merge.blocked, true);
+    assert.equal(runGit(repoDir, ["branch", "--show-current"]), "personal");
+    assert.equal(runGit(repoDir, ["rev-parse", "main"]), head);
+    assert.ok(kernel.board.listEvents().some((e) => e.kind === "worktree.merge_blocked" && e.refId === item.id));
+    assert.ok(kernel.secretary.listBriefings("open").some((b) => b.summary.includes("personal") && b.summary.includes("main")));
+    const restarted = new WorktreeService(kernel.board, kernel.worktree.getConfig());
+    assert.equal(restarted.mergeWorktree(item, repoDir).blocked, true);
+    assert.equal(runGit(repoDir, ["rev-parse", "personal"]), head);
+  } finally {
+    kernel.close();
+    cleanupRepo(repoDir);
+  }
+});
+
+test("a successful merge restores local edits and leaves older stashes alone", () => {
+  const repoDir = createTempGitRepo();
+  const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, { autoWake: false });
+  try {
+    const file = path.join(repoDir, "README.md");
+    fs.appendFileSync(file, "earlier\n");
+    runGit(repoDir, ["stash", "push", "-m", "earlier"]);
+    const prior = runGit(repoDir, ["rev-parse", "refs/stash"]);
+    const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Edit heading", summary: "", author: "human-owner" });
+    const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+    fs.writeFileSync(path.join(wt.path, "README.md"), "# Updated\nline1\n");
+    fs.appendFileSync(file, "local\n");
+    fs.writeFileSync(path.join(repoDir, "staged.txt"), "keep staged\n");
+    runGit(repoDir, ["add", "staged.txt"]);
+    assert.equal(kernel.worktree.mergeWorktree(item, repoDir).ok, true);
+    assert.equal(fs.readFileSync(file, "utf8").replaceAll("\r", ""), "# Updated\nline1\nlocal\n");
+    assert.equal(runGit(repoDir, ["diff", "--cached", "--name-only"]), "staged.txt");
+    assert.equal(runGit(repoDir, ["rev-parse", "refs/stash"]), prior);
+  } finally {
+    kernel.close();
+    cleanupRepo(repoDir);
+  }
+});
+
+test("a failed stash pop keeps the local files in the stash and reports its location", () => {
   const blockedMessage = [
     "error: The following untracked working tree files would be overwritten by merge:",
     "\tnew.txt",
@@ -209,8 +257,10 @@ test("a merge blocked by local changes in the main checkout is stashed and retri
     assert.equal(merge.ok, true);
     assert.equal(merge.conflict, undefined);
     assert.equal(fs.readFileSync(path.join(repoDir, "new.txt"), "utf8").trim(), "from card");
-    assert.equal(runGit(repoDir, ["status", "--porcelain"]), "");
     assert.match(runGit(repoDir, ["stash", "list"]), /keel: 合并/);
+    assert.equal(runGit(repoDir, ["show", "stash@{0}^3:new.txt"]), "stray in main");
+    assert.ok(kernel.secretary.listBriefings("open").some((b) =>
+      b.refItemId === item.id && b.summary.includes("stash@{0}")));
 
     const events = kernel.board.listEvents(0, 200);
     const stashed = events.find((e) => e.kind === "worktree.main_dirty_stashed");

@@ -98,6 +98,19 @@ function requireRunOwner(tokenCtx: RunTokenContext | null, runId: string): RunTo
   return tokenCtx;
 }
 
+const managedFields = new Set([
+  "autonomy", "skipReview", "acceptanceCommand", "timeoutMs", "needsApproval",
+  "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
+  "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
+  "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
+]);
+
+function checkTaskFields(kernel: KeelKernel, auth: RunTokenContext | null, payload: Record<string, unknown>): void {
+  if (!auth || kernel.runtime.getAgent(auth.agentId)?.role === "secretary") return;
+  const field = Object.keys(payload).find((key) => managedFields.has(key));
+  if (field) throw new KernelError(`Only a human or secretary can set ${field}.`, 403);
+}
+
 export function createHttpServer(kernel: KeelKernel): http.Server {
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
@@ -116,6 +129,12 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
 
     try {
       const tokenCtx = resolveAuth(req, kernel);
+      if (tokenCtx?.purpose === "review" || tokenCtx?.purpose === "self_check") {
+        const action = method === "POST" && pathname.match(/^\/api\/runs\/[^/]+\/(progress|review)$/)?.[1];
+        if (action !== "progress" && !(action === "review" && tokenCtx.purpose === "review")) {
+          throw new KernelError("This run cannot perform that action.", 403);
+        }
+      }
 
       if (method === "GET" && pathname === "/api/health") {
         sendJson(req, res, 200, { ok: true, service: "keel-kernel", version: "0.1.0", demo: kernel.config.demo });
@@ -193,6 +212,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)
             ? { ...(body.payload as Record<string, unknown>) }
             : {};
+        checkTaskFields(kernel, tokenCtx, rawPayload);
         if (Object.hasOwn(body, "keel") && !Object.hasOwn(rawPayload, "keel")) {
           rawPayload.keel = body.keel;
         }
@@ -219,6 +239,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         let payloadPatch: Record<string, unknown> | undefined;
         if (body.payload && typeof body.payload === "object" && !Array.isArray(body.payload)) {
           payloadPatch = { ...(body.payload as Record<string, unknown>) };
+          checkTaskFields(kernel, tokenCtx, payloadPatch);
         }
         const item = kernel.board.amendItem({
           itemId,
@@ -412,9 +433,6 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const op = claimMatch[2];
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         if (op === "claim") {
-          if (tokenCtx && tokenCtx.purpose === "review") {
-            throw new KernelError("Review run token cannot claim tasks.", 403);
-          }
           if (tokenCtx && tokenCtx.itemId && tokenCtx.itemId !== itemId) {
             throw new KernelError(`Agent run token cannot claim another slice (${itemId}).`, 403);
           }
@@ -585,31 +603,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           if (!summary) {
             throw new KernelError("summary is required", 400);
           }
-          let effectiveSkipReview = auth.skipReview;
-          let alreadyMerged = false;
-          let mergeConflict = false;
-          if (effectiveSkipReview) {
-            const mergeCheck = kernel.autonomy.mergeBeforeAutoApprove(auth.itemId);
-            alreadyMerged = true;
-            if (mergeCheck.conflict) {
-              mergeConflict = true;
-              effectiveSkipReview = false;
-            }
-          }
-          kernel.runtime.markRunSubmitted(runId, summary);
-          const submitted = kernel.board.submitItem(auth.itemId, auth.agentId, summary, {
-            skipReview: effectiveSkipReview,
-            runId,
-          });
-          const postSubmit = kernel.autonomy.handleSubmission(auth.itemId, auth.agentId, summary, {
-            alreadyMerged,
-          });
-          sendJson(req, res, 200, {
-            ok: true,
-            ...submitted,
-            ...postSubmit,
-            ...(mergeConflict ? { mergeConflict: true } : {}),
-          });
+          const submitted = kernel.autonomy.submitRun(auth, summary);
+          sendJson(req, res, 200, { ok: true, ...submitted });
           return;
         }
       }

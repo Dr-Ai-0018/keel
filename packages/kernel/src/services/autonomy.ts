@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process";
 import type { DatabaseSync } from "node:sqlite";
 import type {
   AgentDescriptor,
@@ -15,41 +14,17 @@ import type {
 } from "@keel/shared";
 import { DEFAULT_AUTONOMY_CONFIG, DEFAULT_REVIEWER_ADAPTER_COST } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
+import { runAcceptanceCommand } from "../infrastructure/process-runner.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import type { KernelEventBus } from "./event-bus.ts";
-import type { RuntimeService } from "./runtime.ts";
+import type { RunTokenContext, RuntimeService } from "./runtime.ts";
 import type { WorktreeService } from "./worktree.ts";
 
 /** Review runs that fail or end without a verdict before the card is escalated / recorded as stalled. */
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
 
-/** Run a card's acceptance command (set by whoever created the card) in a throwaway checkout. */
-function runAcceptanceCommand(
-  command: string,
-  cwd: string,
-  timeoutMs: number,
-): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
-  return new Promise((resolve) => {
-    const child = spawn(command, { cwd, shell: true, windowsHide: true });
-    let output = "";
-    const append = (chunk: unknown): void => {
-      output = (output + String(chunk)).slice(-20_000);
-    };
-    child.stdout?.on("data", append);
-    child.stderr?.on("data", append);
-    const timer = setTimeout(() => child.kill(), timeoutMs);
-    child.on("error", (err) => {
-      clearTimeout(timer);
-      resolve({ passed: false, exitCode: null, output: `${output}${err.message}` });
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      resolve({ passed: code === 0, exitCode: code, output });
-    });
-  });
-}
 
 const VALID_CONFLICT_ESCALATIONS = new Set<ConflictEscalationOption>(["human", "peer_arbiter", "all_vote"]);
 
@@ -284,8 +259,20 @@ export class AutonomyService {
         }
       }),
       this.bus.subscribe("run.finished", (event) => {
-        if (!this.config.enabled || this.disposed || !event.refId) return;
-        if (event.payload.purpose !== "review" || event.payload.state === "cancelled") return;
+        if (this.disposed || !event.refId || event.payload.state === "cancelled") return;
+        if (!this.config.enabled && !event.payload.interrupted) return;
+        if (event.payload.purpose === "self_check" && event.payload.interrupted) {
+          const item = this.board.getItem(event.refId);
+          if (item?.status !== "active" || item.ownerState !== "reviewing") return;
+          if (!this.config.enabled || this.budget.isExhausted()) {
+            this.stallReview(item, "自查因重启中断，请人工复核。");
+            return;
+          }
+          const submission = item.payload.lastSubmission as { summary?: string } | undefined;
+          this.continueToReview(item, event.actor, submission?.summary ?? "", this.resolveItemAutonomy(item).reviewer);
+          return;
+        }
+        if (event.payload.purpose !== "review") return;
         const runId = typeof event.payload.runId === "string" ? event.payload.runId : null;
         if (!runId) return;
         const reason =
@@ -382,6 +369,7 @@ export class AutonomyService {
         sliceId: item.id,
         purpose: "task",
         useWorktree: true,
+        skipReview: this.resolveItemAutonomy(item).review === "none",
         requireSubmission: true,
       });
       queuedRunId = queued.runId;
@@ -797,38 +785,32 @@ export class AutonomyService {
     return sortByAvailability(members)[0]!;
   }
 
-  mergeBeforeAutoApprove(itemId: string): { conflict: boolean; conflictFiles?: string[] } {
+  submitRun(ctx: RunTokenContext, summary: string) {
+    const { itemId, agentId, runId } = ctx;
+    if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
     const item = this.board.getItem(itemId);
-    if (!item) {
-      return { conflict: false };
+    if (!item) throw new KernelError("Task not found.", 404);
+    const merge = ctx.skipReview ? this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir()) : null;
+    const mergeFailed = merge?.ok === false;
+    if (mergeFailed && !merge.conflict) {
+      this.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
     }
-    const merge = this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
-    return {
-      // A merge blocked by the main checkout must not auto-approve either; route it to review.
-      conflict: Boolean(merge.conflict || merge.blocked),
-      conflictFiles: merge.conflictFiles,
-    };
+    const submission = this.board.submitItem(itemId, agentId, summary, {
+      runId, skipReview: ctx.skipReview, mergeFailed,
+    });
+    this.runtime.markRunSubmitted(runId, summary);
+    if (mergeFailed) return { ...submission, mergeConflict: true };
+    if (ctx.skipReview) return submission;
+    return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
   }
 
-  handleSubmission(
-    itemId: string,
+  private handleSubmission(
+    item: BoardItem,
     authorId: string,
     submitSummary: string,
-    options: { alreadyMerged?: boolean } = {},
   ): { peerReviewRunId?: string } {
-    const item = this.board.getItem(itemId);
-    if (!item) {
-      return {};
-    }
+    const itemId = item.id;
     const policy = this.resolveItemAutonomy(item);
-
-    if (policy.review === "none") {
-      // Auto-approved (skipReview) -> merge worktree if not already merged before resolve
-      if (!options.alreadyMerged && item.status === "resolved") {
-        this.worktree.mergeWorktree(item, this.runtime.getWorkspaceDir());
-      }
-      return {};
-    }
 
     if (policy.review !== "peer") {
       return {};
@@ -857,10 +839,6 @@ export class AutonomyService {
     return this.continueToReview(item, authorId, submitSummary, policy.reviewer);
   }
 
-  /**
-   * One fresh session of the author re-reads the card and checks its own submission before review
-   * (H5, 2026-12-11). Runs once per card, only for the configured adapters; review continues after it.
-   */
   private startSelfCheck(item: BoardItem, authorId: string, submitSummary: string): boolean {
     const author = this.runtime.getAgent(authorId);
     if (!author || !this.config.selfCheckAdapters.includes(author.adapter)) return false;
@@ -878,10 +856,9 @@ export class AutonomyService {
     ].join("\n");
     const queued = this.runtime.enqueueRun(authorId, prompt, {
       sliceId: item.id,
-      purpose: "task",
+      purpose: "self_check",
       freshSession: true,
       requireSubmission: false,
-      skipReview: true,
     });
     this.board.amendItem({
       itemId: item.id,
@@ -1072,6 +1049,10 @@ export class AutonomyService {
     );
 
     const fresh = this.board.getItem(itemId)!;
+    if (!this.config.enabled) {
+      this.stallReview(fresh, "复核因重启中断，请人工复核。");
+      return;
+    }
     if (failedReviewers.length >= MAX_REVIEW_RUN_FAILURES) {
       this.stallReview(fresh, `复核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
       return;

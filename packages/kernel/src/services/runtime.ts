@@ -107,7 +107,7 @@ function mapLegacyStatus(raw: string): RunState {
 }
 
 function mapPurpose(raw: unknown): RunPurpose {
-  if (raw === "review" || raw === "swarm_offer" || raw === "swarm_bid" || raw === "recommend") {
+  if (raw === "self_check" || raw === "review" || raw === "swarm_offer" || raw === "swarm_bid" || raw === "recommend") {
     return raw;
   }
   return "task";
@@ -164,8 +164,7 @@ export class RuntimeService {
   private keelUrl: string;
   private budget?: BudgetService;
   private worktree?: WorktreeService;
-  private onBeforeAutoApprove?: (itemId: string) => { conflict: boolean; conflictFiles?: string[] };
-  private onItemSubmitted?: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void;
+  private onSubmit?: (ctx: RunTokenContext, summary: string) => void;
   private shouldAutoApproveSubtasks?: () => boolean;
 
   private readonly activeSessions = new Set<string>();
@@ -207,14 +206,8 @@ export class RuntimeService {
     this.worktree = worktree;
   }
 
-  setOnBeforeAutoApprove(handler: (itemId: string) => { conflict: boolean; conflictFiles?: string[] }): void {
-    this.onBeforeAutoApprove = handler;
-  }
-
-  setOnItemSubmitted(
-    handler: (itemId: string, actor: string, summary: string, options?: { alreadyMerged?: boolean }) => void,
-  ): void {
-    this.onItemSubmitted = handler;
+  setOnSubmit(handler: (ctx: RunTokenContext, summary: string) => void): void {
+    this.onSubmit = handler;
   }
 
   setAutoApproveSubtasksProvider(provider: () => boolean): void {
@@ -413,26 +406,31 @@ export class RuntimeService {
   recoverInterruptedRuns(): number {
     const now = new Date().toISOString();
     const staleRuns = this.db
-      .prepare(`SELECT id, agent_id, slice_id, purpose FROM runs WHERE status IN ('queued', 'running')`)
-      .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string | null }>;
+      .prepare(`SELECT id, agent_id, slice_id, purpose, submitted FROM runs WHERE status IN ('queued', 'running')`)
+      .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string; submitted: number }>;
 
+    // Listeners may start replacement runs immediately.
+    const error = "Interrupted by kernel restart";
+    this.db.prepare(`UPDATE runs SET status = 'failed', error = ?, finished_at = ?
+      WHERE status IN ('queued', 'running')`).run(error, now);
+    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE status = 'running'`).run();
     for (const row of staleRuns) {
-      this.db
-        .prepare(
-          `UPDATE runs SET status = 'failed', error = ?, finished_at = ? WHERE id = ?`,
-        )
-        .run("Interrupted by kernel restart", now, row.id);
-      if (row.slice_id && (!row.purpose || row.purpose === "task")) {
-        const item = this.board.getItem(row.slice_id);
-        if (item && item.status !== "resolved" && item.owner === row.agent_id) {
-          this.db
-            .prepare(`UPDATE board_items SET owner_state = 'editing', updated_at = ? WHERE id = ?`)
-            .run(now, row.slice_id);
+      const item = row.slice_id ? this.board.getItem(row.slice_id) : null;
+      const check = item?.payload.selfCheck as { runId?: string } | undefined;
+      const purpose = check?.runId === row.id ? "self_check" : mapPurpose(row.purpose);
+      if (purpose === "task" && !row.submitted && item?.status === "active" &&
+          item.owner === row.agent_id && item.ownerState === "editing") {
+        if (item.payload.activeConflictRunId === row.id) {
+          this.board.flagBlocked(item.id, "tianqing-secretary", "处理合并冲突时运行中断，请检查工作副本。");
+        } else {
+          this.board.releaseOwner(item.id, row.agent_id, "idle");
         }
       }
+      this.board.appendEvent(row.agent_id, "run.finished", {
+        runId: row.id, purpose, state: "failed", ok: false, error, summary: error,
+        submitted: Boolean(row.submitted), interrupted: true,
+      }, row.slice_id);
     }
-
-    this.db.prepare(`UPDATE agents SET status = 'idle' WHERE status = 'running'`).run();
     return staleRuns.length;
   }
 
@@ -667,7 +665,9 @@ export class RuntimeService {
         : null;
 
     let writebackInstructions: string | undefined;
-    if (purpose === "review") {
+    if (purpose === "self_check") {
+      writebackInstructions = 'You may report progress with keel progress "<update>". Review starts automatically when you finish.';
+    } else if (purpose === "review") {
       writebackInstructions = [
         "Keel Peer Review Commands (KEEL_URL, KEEL_AGENT_ID, KEEL_RUN_ID, KEEL_RUN_TOKEN are pre-injected):",
         '- Approve submission: keel review approve "<concise approval note>"',
@@ -1068,7 +1068,7 @@ export class RuntimeService {
     // A divergence card is never merged back, so a task worktree for it would be left behind;
     // runs that act on a decision get a throwaway checkout instead (see below).
     const onDivergence = packet.slice?.kind === "divergence";
-    if (purpose === "task" && packet.slice && !onDivergence && options.useWorktree !== false && this.worktree) {
+    if ((purpose === "task" || purpose === "self_check") && packet.slice && !onDivergence && options.useWorktree !== false && this.worktree) {
       try {
         const wt = await this.worktree.ensureWorktreeAsync(packet.slice, baseCwd);
         if (wt) {
@@ -1343,7 +1343,7 @@ export class RuntimeService {
           `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
         )
         .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
-      this.db.prepare(`UPDATE agents SET status = ? WHERE id = ?`).run(wasCancelled ? "idle" : "error", agentId);
+      this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
       this.board.appendEvent(
         agentId,
         "run.finished",
@@ -1397,6 +1397,7 @@ export class RuntimeService {
         ctx.itemId,
       );
     }
+    if (ctx.purpose === "review" || ctx.purpose === "self_check") return;
     if (ctx.itemId && block.artifacts) {
       for (const art of block.artifacts) {
         this.board.addArtifact({
@@ -1433,22 +1434,7 @@ export class RuntimeService {
       this.board.flagBlocked(ctx.itemId, ctx.agentId, block.block);
     }
     if (ctx.itemId && block.submit && !ctx.submitted) {
-      ctx.submitted = true;
-      ctx.submitSummary = block.submit;
-      let effectiveSkipReview = ctx.skipReview;
-      let alreadyMerged = false;
-      if (effectiveSkipReview && this.onBeforeAutoApprove) {
-        const mergeCheck = this.onBeforeAutoApprove(ctx.itemId);
-        alreadyMerged = true;
-        if (mergeCheck.conflict) {
-          effectiveSkipReview = false;
-        }
-      }
-      this.board.submitItem(ctx.itemId, ctx.agentId, block.submit, {
-        skipReview: effectiveSkipReview,
-        runId: ctx.runId,
-      });
-      this.onItemSubmitted?.(ctx.itemId, ctx.agentId, block.submit, { alreadyMerged });
+      this.onSubmit?.(ctx, block.submit);
     }
   }
 }

@@ -33,6 +33,9 @@ export function cardStatus(item: BoardItem, latestRun?: LedgerRun, opts: { withO
   if (item.status === "resolved") return { tone: "decision", text: item.zone === "tasks" ? "已完成" : "已了结", needsYou: false };
   if (needsApproval(item)) return { tone: "attention", text: "待你确认", needsYou: true };
   if (awaitingReview(item)) {
+    if (latestRun?.purpose === "self_check" && (latestRun.state === "queued" || latestRun.state === "running")) {
+      return { tone: "write", text: `${who}${latestRun.state === "queued" ? "等待自查" : "自查中"}`, needsYou: false };
+    }
     // M6a: a member is reviewing it; only when nobody is (it could not start, or ended without a verdict) is it yours.
     const peer = peerReviewing(latestRun);
     if (peer) return { tone: "write", text: `${opts.withOwner ? `${actorName(peer.agentId)} · ` : ""}互审中`, needsYou: false };
