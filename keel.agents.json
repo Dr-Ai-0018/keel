@@ -12,7 +12,7 @@
     "secretaryBrainAgentId": "pi-secretary",
     "secretaryBrainTimeoutMs": 60000,
     "conflictEscalation": ["human"],
-    "reviewerCostRank": ["pi-member", "dsh-member", "codex-member", "agy-member", "claude-member", "grok-member"],
+    "reviewerCostRank": ["codex-member", "agy-member", "dsh-member", "pi-member", "claude-member", "grok-member"],
     "selfCheckAdapters": ["pi-cli"]
   },
   "budget": {
