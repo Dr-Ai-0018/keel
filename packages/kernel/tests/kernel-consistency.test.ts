@@ -11,7 +11,11 @@ import { RunOutputBuffer } from "../src/services/run-output.ts";
 import { PiCliAdapter } from "../src/adapters/extra-harnesses.ts";
 
 function setup(t: TestContext) {
-  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false });
+  const kernel = createKernel(
+    // Keep the repository's own keel.agents.json out of these tests.
+    { dbPath: ":memory:", agentsConfigPath: path.join(os.tmpdir(), "keel-tests-no-agents-config.json") },
+    { autoWake: false },
+  );
   t.after(() => kernel.close());
   kernel.worktree.updateConfig({ enabled: false });
   kernel.db.exec("DELETE FROM agents");

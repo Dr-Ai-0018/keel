@@ -11,7 +11,9 @@
     "swarmOfferTimeoutMs": 60000,
     "secretaryBrainAgentId": "pi-secretary",
     "secretaryBrainTimeoutMs": 60000,
-    "conflictEscalation": ["human"]
+    "conflictEscalation": ["human"],
+    "reviewerCostRank": ["pi-member", "dsh-member", "codex-member", "agy-member", "claude-member", "grok-member"],
+    "selfCheckAdapters": ["pi-cli"]
   },
   "budget": {
     "maxTokens": null,
