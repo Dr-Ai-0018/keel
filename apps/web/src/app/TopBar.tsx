@@ -97,7 +97,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           {status.text}
         </span>
         <BudgetPill />
-        {!empty && !sample && (
+        {connection === "live" && !empty && !sample && (
           <>
             <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
               {intent ? "修改项目目标" : "设置项目目标"}

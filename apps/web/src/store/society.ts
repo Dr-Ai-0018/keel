@@ -227,7 +227,9 @@ export class SocietyStore {
       });
     }
     source.onerror = () => {
-      if (this.stopped) return;
+      if (this.stopped || this.source !== source) return;
+      // Native retries reopen the same EventSource, possibly against a different kernel.
+      started = false;
       this.set({ connection: this.state.loaded ? "reconnecting" : "connecting" });
       if (source.readyState === 2 /* EventSource.CLOSED */) {
         this.retryTimer = setTimeout(() => this.connect(), this.retryDelay);

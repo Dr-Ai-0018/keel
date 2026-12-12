@@ -46,6 +46,17 @@ test("after a dropped stream the ground catches up on what it missed", async ({ 
   await page.goto("/");
   await waitLive(page);
 
+  // A native retry emits open on the original stream, without constructing a new one.
+  const health = page.waitForResponse("**/api/health");
+  await page.evaluate(() => {
+    const streams = (window as unknown as { __keelStreams: EventSource[] }).__keelStreams;
+    const stream = streams.find((es) => es.readyState === EventSource.OPEN)!;
+    stream.dispatchEvent(new Event("error"));
+    stream.dispatchEvent(new Event("open"));
+  });
+  expect(await (await health).json()).toMatchObject({ demo: true });
+  await waitLive(page);
+
   // Refuse new streams, then drop the open one the way a network blip would.
   await page.route("**/api/events/stream**", (route) => route.abort());
   await page.evaluate(() => {
