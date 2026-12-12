@@ -1,0 +1,86 @@
+[
+  {
+    "title": "web-ux",
+    "summary": "评估网页上手体验与界面。沿连接真实内核的页面，从首次打开空项目、设置目标、建任务、分配、查看运行、处理审核到确认结果逐步检查；关注离线、失败、键盘和窄屏。只评真实数据路径，按真实接口字段和状态核对，不评演示、样例或模拟数据。只做静态检查，区分可从代码确认的现象和待实测的推断，不声称亲自使用过。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/web-ux.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/web-ux.md",
+    "allowedPaths": [
+      "review/web-ux.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "kernel-flow",
+    "summary": "评估派活、审核、转手、合并的正确性。追踪从可认领到合入的状态变化，重点检查按价格分配、失败重试、连续退回、高档成员全忙、抽查、关键审核、验收失败和合并冲突。说明哪些条件会导致卡住、重复处理或漏掉必要审核，区分正常等待与无法自动恢复。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/kernel-flow.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/kernel-flow.md",
+    "allowedPaths": [
+      "review/kernel-flow.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "kernel-data",
+    "summary": "评估数据可靠性。对照持久化和恢复代码，检查活动记录与当前状态能否对应、意外退出后运行和审核能否恢复、并发更新顺序、工作副本与分支的创建、复用、合并和清理。每条写明发生条件、受影响的数据和恢复后果。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/kernel-data.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/kernel-data.md",
+    "allowedPaths": [
+      "review/kernel-data.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "security",
+    "summary": "从防护角度评估成员权限与安全。静态核对普通任务、审核、自查各角色应有的最小权限与配置授予的能力，区分命令行程序权限、工作目录与接口授权；检查凭据管理、输出脱敏、本机路径隐私和安全默认值的文档与测试覆盖。给出收紧权限和避免泄露的建议。只做防御性审查，不寻找或验证攻击路径，不尝试越权，不访问真实配置、密钥、日志或外部系统，不提供利用步骤、敏感值或本机路径。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/security.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/security.md",
+    "allowedPaths": [
+      "review/security.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "generality",
+    "summary": "评估通用性。分别推演换一组不同的 AI 成员和接入已有外部 Git 项目，按文档追踪最少要改哪些配置、哪些必须改代码。检查适配器注册、命令定位、模型和用量映射、工作目录、跨平台、权限前提、验收与错误提示。区分项目特例与通用内核的限制，指出可降低的接入门槛。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/generality.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/generality.md",
+    "allowedPaths": [
+      "review/generality.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "docs-claims",
+    "summary": "核对 README.md 和 ARCHITECTURE.md 的承诺与真实代码是否一致。检查默认配置、使用步骤、数据与恢复、派活、审核、合并和预算；再读仓库内可见的实验说明、统计实现和测试，判断结论是否超出样本、用量覆盖或实验条件。区分事实错误和证据缺口，不把缺少本地运行档案当作反证。每条用一个最直接的文件行号，正文说明与之对照的证据。 用中文写三个二级标题：## 结论（三句话以内）、## 问题清单（至少 5 个具体且互不重复的问题，按高、中、低排序）、## 做得好的地方（写出依据）。每个问题独占一行，严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/docs-claims.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/docs-claims.md",
+    "allowedPaths": [
+      "review/docs-claims.md"
+    ],
+    "critical": false,
+    "dependsOn": [],
+    "timeoutMs": 2400000
+  },
+  {
+    "title": "summary",
+    "summary": "读取 review/ 下 web-ux.md、kernel-flow.md、kernel-data.md、security.md、generality.md、docs-claims.md 六份报告。按根因去重合并，回到原代码核对证据，按严重程度再按影响范围列出前 10 个最该修的问题。用中文写 ## 结论（总评，三句话以内）、## 问题清单（10 条，每行一条）、## 做得好的地方、## 各报告之间的矛盾（标出来源、分歧和判断依据，没有就明确写无）。问题行严格为：高 | 文件:行号 | 现象 | 为什么是问题 | 建议改法 | 来源报告。来源只写主题名，如 kernel-flow、kernel-data，多个来源用顿号。 严重程度只用高、中、低。不要表头和分隔行；字段内不要竖线。每条只填一个仓库相对路径和一个真实行号（从 1 起），例如 README.md:3。只读本工作副本中的仓库文件，只创建或修改 review/summary.md，不改源码、不装依赖、不启动服务、不提交 Git、不创建子任务。不得记录隐私和凭据。运行下列验收命令，通过后用 keel submit 提交。",
+    "acceptanceCommand": "node experiments/trials/check-review.mjs review/summary.md",
+    "allowedPaths": [
+      "review/summary.md"
+    ],
+    "critical": true,
+    "dependsOn": [
+      "web-ux",
+      "kernel-flow",
+      "kernel-data",
+      "security",
+      "generality",
+      "docs-claims"
+    ],
+    "timeoutMs": 2400000
+  }
+]
