@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { randomUUID } from "node:crypto";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Isolated ports so the smoke run never shares a ledger with a running dev:demo.
@@ -7,7 +8,8 @@ const KERNEL_PORT = 4319;
 const WEB_PORT = 5174;
 const PROJECT_PORT = 4320;
 const PROJECT_WEB_PORT = 5175;
-const projectDir = path.resolve(import.meta.dirname, "../../temp", `web-project-${randomUUID()}`);
+// Git must not discover the source repository above the test workspace.
+const projectDir = path.join(tmpdir(), `keel-web-project-${randomUUID()}`);
 
 function webServer(port: number, kernelPort: number) {
   return {
