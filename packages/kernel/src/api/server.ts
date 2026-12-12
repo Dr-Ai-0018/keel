@@ -337,25 +337,9 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           String(body.actor ?? "human-owner"),
         );
 
-        let runId: string | undefined;
-        if (verdict === "changes" && reviewed.previousOwner) {
-          const ownerAgent = kernel.runtime.getAgent(reviewed.previousOwner);
-          if (ownerAgent) {
-            const prompt = [
-              `Your submission for [${reviewed.item.id}] "${reviewed.item.title}" received change requests from review:`,
-              comment || "(No detailed comment provided; please inspect the slice and revise.)",
-              `Please address the feedback and call \`keel submit "<summary>"\` when ready.`,
-            ].join("\n\n");
-            const queued = kernel.runtime.enqueueRun(reviewed.previousOwner, prompt, {
-              sliceId: reviewed.item.id,
-              purpose: "task",
-              skipReview: kernel.autonomy.resolveItemAutonomy(reviewed.item).review === "none",
-              requireSubmission: true,
-            });
-            runId = queued.runId;
-          }
-        }
-
+        const runId = verdict === "changes"
+          ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human")
+          : undefined;
         sendJson(req, res, 200, {
           item: reviewed.item,
           event: reviewed.event,

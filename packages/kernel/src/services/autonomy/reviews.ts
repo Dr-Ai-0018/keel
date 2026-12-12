@@ -1,0 +1,668 @@
+import type { AgentDescriptor, BoardItem, DivergencePayload, PeerReviewVerdict, SovereignDecisionInput } from "@keel/shared";
+import { KernelError } from "../../infrastructure/errors.ts";
+import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
+import type { RunTokenContext } from "../runtime.ts";
+import type { AutonomyContext } from "./context.ts";
+
+const MAX_REVIEW_RUN_FAILURES = 3;
+const ACCEPTANCE_TIMEOUT_MS = 120_000;
+
+export class ReviewService {
+  private readonly context: AutonomyContext;
+
+  constructor(context: AutonomyContext) {
+    this.context = context;
+  }
+
+  pickPeerReviewer(
+    authorId: string,
+    preferredReviewer?: string,
+    exclude: ReadonlySet<string> = new Set(),
+  ): AgentDescriptor | null {
+    const members = this.context.runtime
+      .listAgents()
+      .filter((a) => a.role === "member" && a.id !== authorId && !exclude.has(a.id));
+    if (members.length === 0) {
+      return null;
+    }
+    if (preferredReviewer && preferredReviewer !== authorId) {
+      const explicit = members.find((m) => m.id === preferredReviewer);
+      if (explicit) return explicit;
+    }
+    const author = this.context.runtime.getAgent(authorId);
+
+    // A member already holding a queued run counts as overloaded and only serves as a fallback.
+    const costRank = (agent: AgentDescriptor): number => {
+      const ranked = this.context.config.reviewerCostRank;
+      if (ranked.length > 0) {
+        const rank = ranked.indexOf(agent.id);
+        return rank < 0 ? ranked.length : rank;
+      }
+      return 0;
+    };
+    const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
+    const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
+      [...list].sort((a, b) => {
+        const overA = busy(a) > 1 ? 1 : 0;
+        const overB = busy(b) > 1 ? 1 : 0;
+        return overA - overB || costRank(a) - costRank(b) || busy(a) - busy(b);
+      });
+
+    if (author) {
+      const diffHarness = members.filter((m) => m.adapter !== author.adapter);
+      if (diffHarness.length > 0) {
+        return sortByAvailability(diffHarness)[0]!;
+      }
+    }
+    return sortByAvailability(members)[0]!;
+  }
+
+  submitRun(ctx: RunTokenContext, summary: string) {
+    const { itemId, agentId, runId } = ctx;
+    if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
+    const item = this.context.board.getItem(itemId);
+    if (!item) throw new KernelError("Task not found.", 404);
+    const merge = ctx.skipReview ? this.context.worktree.mergeWorktree(item, this.context.runtime.getWorkspaceDir()) : null;
+    const mergeFailed = merge?.ok === false;
+    if (mergeFailed && !merge.conflict) {
+      this.context.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
+    }
+    const submission = this.context.board.submitItem(itemId, agentId, summary, {
+      runId, skipReview: ctx.skipReview, mergeFailed,
+    });
+    this.context.runtime.markRunSubmitted(runId, summary);
+    if (mergeFailed) return { ...submission, mergeConflict: true };
+    if (ctx.skipReview) return submission;
+    return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
+  }
+
+  private handleSubmission(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+  ): { peerReviewRunId?: string } {
+    const itemId = item.id;
+    const policy = this.context.resolveItemAutonomy(item);
+
+    if (policy.review !== "peer") {
+      return {};
+    }
+
+    if (this.context.budget.isExhausted()) {
+      this.context.board.flagHighlight(
+        itemId,
+        "tianqing-secretary",
+        `预算已耗尽，无法发起交叉审核，请人工审核「${item.title}」。`,
+      );
+      return {};
+    }
+
+    if ((Array.isArray(item.payload.failedReviewers) && item.payload.failedReviewers.length > 0) || item.payload.spotCheck) {
+      this.context.board.amendItem({
+        itemId,
+        actor: "tianqing-secretary",
+        payloadPatch: { failedReviewers: [], spotCheck: null },
+        reason: "peer-review:new-submission",
+      });
+    }
+    if (this.startSelfCheck(item, authorId, submitSummary)) {
+      return {};
+    }
+    return this.continueToReview(item, authorId, submitSummary, policy.reviewer);
+  }
+
+  private startSelfCheck(item: BoardItem, authorId: string, submitSummary: string): boolean {
+    const author = this.context.runtime.getAgent(authorId);
+    if (!author || !this.context.config.selfCheckAdapters.includes(author.adapter)) return false;
+    if (item.payload.selfCheck) return false;
+    const prompt = [
+      `You submitted task [${item.id}] "${item.title}". Before a teammate reviews it, check it once more with fresh eyes.`,
+      `Card: ${item.summary ?? ""}`,
+      `Your submission summary: ${submitSummary}`,
+      "",
+      "Re-read the card and check every requirement against the code in this working directory, especially edge cases and invalid input.",
+      "Write throwaway tests or scripts to verify instead of trusting the existing checks; delete them afterwards.",
+      "If something is wrong, fix it here. If everything is right, change nothing.",
+      "Keep all existing features, exports and tests; do not touch files unrelated to this card.",
+      "Do not run keel submit or keel review. End with one or two sentences: what you found and what you changed.",
+    ].join("\n");
+    const queued = this.context.runtime.enqueueRun(authorId, prompt, {
+      sliceId: item.id,
+      purpose: "self_check",
+      freshSession: true,
+      requireSubmission: false,
+    });
+    this.context.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: { selfCheck: { by: authorId, runId: queued.runId } },
+      reason: "self-check:requested",
+    });
+    this.context.board.appendEvent("tianqing-secretary", "review.self_check", { itemId: item.id, authorId, runId: queued.runId }, item.id);
+    void queued.done
+      .catch(() => null)
+      .then(() => {
+        if (this.context.disposed) return;
+        const fresh = this.context.board.getItem(item.id);
+        if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing") return;
+        this.continueToReview(fresh, authorId, submitSummary, this.context.resolveItemAutonomy(fresh).reviewer);
+      });
+    return true;
+  }
+
+  continueToReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    preferredReviewer?: string,
+  ): { peerReviewRunId?: string } {
+    const itemId = item.id;
+    const acceptanceCommand =
+      typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
+    if (this.context.config.preReviewCheck && acceptanceCommand) {
+      // Free machine check first; only a passing submission costs a model review.
+      void this.checkThenReview(item, authorId, submitSummary, acceptanceCommand, preferredReviewer).catch((err) => {
+        this.context.board.flagHighlight(
+          itemId,
+          "tianqing-secretary",
+          `自动验收出错，改为直接交叉审核：${err instanceof Error ? err.message : String(err)}`,
+        );
+        const fresh = this.context.board.getItem(itemId);
+        if (fresh && fresh.ownerState === "reviewing") {
+          this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer);
+        }
+      });
+      return {};
+    }
+    return this.requestPeerReview(item, authorId, submitSummary, preferredReviewer);
+  }
+
+  private async checkThenReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    command: string,
+    preferredReviewer?: string,
+  ): Promise<void> {
+    const scratch = await this.context.worktree.createScratchWorktree(this.context.runtime.getWorkspaceDir(), `check-${item.id}`, item);
+    if (!scratch) {
+      this.requestPeerReview(item, authorId, submitSummary, preferredReviewer);
+      return;
+    }
+    let result: { passed: boolean; exitCode: number | null; output: string };
+    try {
+      result = await runAcceptanceCommand(command, scratch.path, ACCEPTANCE_TIMEOUT_MS);
+    } finally {
+      await this.context.worktree.removeScratchWorktree(scratch);
+    }
+    const tail = result.output.slice(-1500);
+    this.context.board.appendEvent(
+      "tianqing-secretary",
+      "review.check",
+      { itemId: item.id, command, passed: result.passed, exitCode: result.exitCode, outputTail: tail.slice(-500) },
+      item.id,
+    );
+    const fresh = this.context.board.getItem(item.id);
+    if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing" || this.context.disposed) return;
+    if (result.passed) {
+      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, new Set(), command);
+      return;
+    }
+    this.submitPeerReview(
+      item.id,
+      "tianqing-secretary",
+      "changes",
+      `自动验收没通过（${command}，退出码 ${result.exitCode ?? "超时"}）。请修好后重新提交。输出末尾：\n${tail}`,
+    );
+  }
+
+  private requestPeerReview(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    preferredReviewer?: string,
+    exclude: ReadonlySet<string> = new Set(),
+    passedCheck?: string,
+  ): { peerReviewRunId?: string } {
+    const itemId = item.id;
+    const reviewer = this.pickPeerReviewer(authorId, preferredReviewer, exclude);
+    if (!reviewer) {
+      this.context.board.flagHighlight(
+        itemId,
+        "tianqing-secretary",
+        `没有其他可用成员进行交叉审核，请人工审核「${item.title}」。`,
+      );
+      return {};
+    }
+
+    const diffSummary = this.context.worktree.getDiffSummary(itemId, this.context.runtime.getWorkspaceDir());
+    const prompt = [
+      `You are reviewing a teammate's submission for task [${item.id}] "${item.title}".`,
+      `Author: ${authorId}`,
+      `Submission summary: ${submitSummary}`,
+      "",
+      ...(passedCheck ? [`The card's acceptance check already passed automatically: ${passedCheck}`] : []),
+      "Your working directory is a read-only snapshot of this submission.",
+      "By default focus on the diff: does it do what the card asks, and does it delete or break anything that already existed on the main branch, or touch files outside the card's scope?",
+      "You may read other files when you need context to judge, but never modify code here.",
+      "Then record your review decision using ONE of:",
+      '- Approve: keel review approve "<concise approval note>"',
+      '- Request changes: keel review changes "<specific actionable issues to fix>"',
+      '- Escalate to human (if ambiguous or disputed): keel review escalate "<reason for human decision>"',
+    ].join("\n");
+
+    const queued = this.context.runtime.enqueueRun(reviewer.id, prompt, {
+      sliceId: item.id,
+      purpose: "review",
+      reviewItemId: item.id,
+      reviewDiff: diffSummary,
+      useWorktree: false,
+      requireSubmission: false,
+    });
+
+    this.context.board.appendEvent(
+      "tianqing-secretary",
+      "review.requested",
+      {
+        itemId: item.id,
+        reviewerId: reviewer.id,
+        authorId,
+        runId: queued.runId,
+      },
+      item.id,
+    );
+
+    return { peerReviewRunId: queued.runId };
+  }
+
+  handleReviewRunFinished(itemId: string, runId: string, reviewerId: string, reason: string): void {
+    const requested = this.context.db
+      .prepare(
+        `SELECT seq, payload FROM ledger_events
+         WHERE kind = 'review.requested' AND ref_id = ? AND json_extract(payload, '$.runId') = ?
+         ORDER BY seq DESC LIMIT 1`,
+      )
+      .get(itemId, runId) as { seq: number; payload: string } | undefined;
+    if (!requested) return;
+    const later = this.context.db
+      .prepare(
+        `SELECT 1 FROM ledger_events
+         WHERE ref_id = ? AND seq > ?
+           AND ((kind = 'review.verdict' AND actor = ?) OR kind = 'review.requested')
+         LIMIT 1`,
+      )
+      .get(itemId, requested.seq, reviewerId);
+    if (later) return;
+    const item = this.context.board.getItem(itemId);
+    if (!item || item.status !== "active" || item.ownerState !== "reviewing") return;
+
+    const requestPayload = JSON.parse(requested.payload) as { authorId?: unknown };
+    const lastSubmission = item.payload.lastSubmission as { by?: unknown; summary?: unknown } | undefined;
+    const authorId =
+      typeof requestPayload.authorId === "string"
+        ? requestPayload.authorId
+        : typeof lastSubmission?.by === "string"
+          ? lastSubmission.by
+          : (item.owner ?? "");
+    const previous = Array.isArray(item.payload.failedReviewers) ? item.payload.failedReviewers.map(String) : [];
+    const failedReviewers = [...previous, reviewerId];
+    this.context.board.amendItem({
+      itemId,
+      actor: "tianqing-secretary",
+      payloadPatch: { failedReviewers },
+      reason: "peer-review:run-failed",
+    });
+    this.context.board.appendEvent(
+      "tianqing-secretary",
+      "review.run_failed",
+      { itemId, reviewerId, runId, reason, attempt: failedReviewers.length },
+      itemId,
+    );
+
+    const fresh = this.context.board.getItem(itemId)!;
+    if (!this.context.config.enabled) {
+      this.stallReview(fresh, "审核因重启中断，请人工审核。");
+      return;
+    }
+    if (failedReviewers.length >= MAX_REVIEW_RUN_FAILURES) {
+      this.stallReview(fresh, `审核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
+      return;
+    }
+    if (this.context.budget.isExhausted()) {
+      this.context.board.flagHighlight(itemId, "tianqing-secretary", `预算已耗尽，无法换人审核，请人工审核「${item.title}」。`);
+      return;
+    }
+    const summary = typeof lastSubmission?.summary === "string" ? lastSubmission.summary : "";
+    const retried = this.requestPeerReview(fresh, authorId, summary, undefined, new Set(failedReviewers));
+    if (!retried.peerReviewRunId) {
+      this.stallReview(fresh, `找不到其他成员接手审核（${reason}）。`);
+    }
+  }
+
+  private shouldSpotCheck(item: BoardItem, reviewerId: string): boolean {
+    if (reviewerId === "human-owner" || reviewerId === "tianqing-secretary") return false;
+    if (this.context.resolveItemAutonomy(item).review !== "peer") return false;
+    if (item.payload.spotCheck) return false;
+    if (this.context.budget.isExhausted()) return false;
+    return this.context.random() < this.context.config.reviewSpotCheckRate;
+  }
+
+  private submissionAuthor(item: BoardItem): string {
+    const by = (item.payload.lastSubmission as { by?: unknown } | undefined)?.by;
+    return typeof by === "string" ? by : (item.owner ?? "");
+  }
+
+  stallReview(item: BoardItem, reason: string): void {
+    if (this.context.config.conflictEscalation.includes("human")) {
+      this.escalateReviewToHuman(item, "tianqing-secretary", reason, Number(item.payload.rejectionCount ?? 0));
+      return;
+    }
+    this.context.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: { reviewStalled: true },
+      reason: "peer-review:stalled",
+    });
+    this.context.board.appendEvent("tianqing-secretary", "review.stalled", { itemId: item.id, reason }, item.id);
+  }
+
+  submitPeerReview(
+    itemId: string,
+    reviewerId: string,
+    verdict: PeerReviewVerdict,
+    comment: string,
+  ): {
+    item: BoardItem;
+    escalated?: boolean;
+    divergence?: BoardItem;
+    rerunId?: string;
+    mergeConflict?: boolean;
+    mergeBlocked?: boolean;
+  } {
+    if (verdict !== "approve" && verdict !== "changes" && verdict !== "escalate") {
+      throw new KernelError(`Invalid peer review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
+    }
+    const existing = this.context.board.getItem(itemId);
+    if (!existing) {
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
+    }
+    if (existing.ownerState !== "reviewing") {
+      throw new KernelError(
+        `Slice ${itemId} is not awaiting review (current ownerState=${existing.ownerState}).`,
+        409,
+        "ITEM_NOT_REVIEWING",
+      );
+    }
+
+    this.context.board.appendEvent(reviewerId, "review.verdict", { itemId, reviewerId, verdict }, itemId);
+
+    if (verdict === "escalate") {
+      const rejectionCount = Number(existing.payload.rejectionCount ?? 0);
+      const escalateComment = comment || "审核成员判断存在分歧，请人类决策。";
+      this.recordEscalatedReview(existing, reviewerId, "escalate", escalateComment, rejectionCount);
+      return this.escalateReviewToHuman(this.context.board.getItem(itemId)!, reviewerId, escalateComment, rejectionCount);
+    }
+
+    if (verdict === "approve" && this.shouldSpotCheck(existing, reviewerId)) {
+      const author = this.submissionAuthor(existing);
+      const summary = String((existing.payload.lastSubmission as { summary?: unknown } | undefined)?.summary ?? "");
+      const second = this.requestPeerReview(existing, author, summary, undefined, new Set([reviewerId]));
+      if (second.peerReviewRunId) {
+        this.context.board.amendItem({
+          itemId,
+          actor: "tianqing-secretary",
+          payloadPatch: { spotCheck: { by: reviewerId, comment, runId: second.peerReviewRunId } },
+          reason: "peer-review:spot-check",
+        });
+        this.context.board.appendEvent(
+          "tianqing-secretary",
+          "review.spot_check",
+          { itemId, firstReviewerId: reviewerId, runId: second.peerReviewRunId },
+          itemId,
+        );
+        return { item: this.context.board.getItem(itemId)! };
+      }
+    }
+
+    if (verdict === "approve") {
+      const merge = this.context.worktree.mergeWorktree(existing, this.context.runtime.getWorkspaceDir());
+      if (merge.conflict) {
+        return { item: this.context.board.getItem(itemId)!, mergeConflict: true };
+      }
+      if (merge.blocked) {
+        return { item: this.context.board.getItem(itemId)!, mergeBlocked: true };
+      }
+      const reviewed = this.context.board.reviewItem(itemId, "approve", comment, reviewerId);
+      return { item: reviewed.item };
+    }
+
+    // verdict === "changes"
+    const prevRejections = Number(existing.payload.rejectionCount ?? 0);
+    const nextRejections = prevRejections + 1;
+    if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate) {
+      this.recordEscalatedReview(existing, reviewerId, "changes", comment, nextRejections);
+      return this.escalateReviewToHuman(
+        this.context.board.getItem(itemId)!,
+        reviewerId,
+        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类决策。`,
+        nextRejections,
+      );
+    }
+
+    this.context.board.amendItem({
+      itemId,
+      actor: reviewerId,
+      payloadPatch: { rejectionCount: nextRejections },
+      reason: "peer-review:changes",
+    });
+    const reviewed = this.context.board.reviewItem(itemId, "changes", comment, reviewerId, {
+      rejectionCount: nextRejections,
+    });
+
+    const rerunId = this.rerunAfterChanges(
+      reviewed.item,
+      reviewed.previousOwner,
+      comment,
+      { reviewerId },
+    );
+
+    return { item: reviewed.item, rerunId };
+  }
+
+  private recordEscalatedReview(
+    item: BoardItem,
+    reviewerId: string,
+    verdict: "changes" | "escalate",
+    comment: string,
+    rejectionCount: number,
+  ): void {
+    this.context.board.amendItem({
+      itemId: item.id,
+      actor: reviewerId,
+      payloadPatch: {
+        rejectionCount,
+        lastReview: {
+          verdict,
+          comment,
+          by: reviewerId,
+          at: new Date().toISOString(),
+          escalated: true,
+        },
+      },
+      reason: verdict === "escalate" ? "peer-review:escalate" : "peer-review:rejection-threshold",
+    });
+    this.context.board.appendEvent(
+      reviewerId,
+      "item.reviewed",
+      {
+        verdict,
+        comment,
+        previousOwner: item.owner,
+        by: reviewerId,
+        rejectionCount,
+        escalated: true,
+      },
+      item.id,
+    );
+  }
+
+  private escalateReviewToHuman(
+    item: BoardItem,
+    reviewerId: string,
+    reason: string,
+    rejectionCount: number,
+  ): { item: BoardItem; escalated: true; divergence: BoardItem } {
+    const authorId = item.owner ?? "member";
+    const lastSubmission = item.payload.lastSubmission as { summary?: string } | undefined;
+    const divergence = this.context.board.openDivergence(
+      reviewerId,
+      `审核升级：${item.title}`,
+      reason,
+      [
+        {
+          id: "opt-accept",
+          proposedBy: authorId,
+          label: `采纳 ${authorId} 当前提交`,
+          rationale: lastSubmission?.summary ?? "按原提交方案通过",
+        },
+        {
+          id: "opt-revise",
+          proposedBy: reviewerId,
+          label: `按 ${reviewerId} 审核意见修改`,
+          rationale: reason,
+        },
+      ],
+      {
+        refItemId: item.id,
+        reason: "peer_review_escalated",
+        rejectionCount,
+        reviewerId,
+        links: { derivedFrom: [item.id] },
+      },
+    );
+    return { item, escalated: true, divergence };
+  }
+
+  applyEscalatedDivergenceDecision(
+    divergence: BoardItem<DivergencePayload>,
+    input: SovereignDecisionInput,
+  ): {
+    refItem?: BoardItem | null;
+    rerunId?: string;
+    dispatchedAgentId?: string;
+    mergeConflict?: boolean;
+    mergeBlocked?: boolean;
+  } {
+    if (input.action !== "adopt") {
+      return {};
+    }
+    if (divergence.payload.reason !== "peer_review_escalated") {
+      return {};
+    }
+    const refItemId =
+      typeof divergence.payload.refItemId === "string" && divergence.payload.refItemId.trim().length > 0
+        ? divergence.payload.refItemId.trim()
+        : null;
+    if (!refItemId) {
+      return {};
+    }
+    const refItem = this.context.board.getItem(refItemId);
+    if (!refItem || refItem.status === "resolved" || refItem.ownerState !== "reviewing") {
+      return { refItem };
+    }
+
+    const actor = input.actor ?? "human-owner";
+    const chosenOption = divergence.payload.options.find((opt) => opt.id === input.chosenOptionId);
+    const note = input.note?.trim() || chosenOption?.rationale || "";
+
+    // Option 1: Adopt current submission -> merge worktree first, then mark reviewed/approved & resolved.
+    if (input.chosenOptionId === "opt-accept") {
+      const merge = this.context.worktree.mergeWorktree(refItem, this.context.runtime.getWorkspaceDir());
+      if (merge.conflict) {
+        return { refItem: this.context.board.getItem(refItemId), mergeConflict: true };
+      }
+      if (merge.blocked) {
+        return { refItem: this.context.board.getItem(refItemId), mergeBlocked: true };
+      }
+      const reviewed = this.context.board.reviewItem(
+        refItemId,
+        "approve",
+        note || `人类在决策面板采纳当前提交（分歧 ${divergence.id}）`,
+        actor,
+      );
+      return { refItem: reviewed.item };
+    }
+
+    // Option 2: Request changes (opt-revise) or reassign if a different valid member proposed the chosen option.
+    const proposedBy = chosenOption?.proposedBy;
+    const isReassignToOtherMember =
+      input.chosenOptionId !== "opt-revise" &&
+      typeof proposedBy === "string" &&
+      proposedBy.length > 0 &&
+      proposedBy !== refItem.owner &&
+      Boolean(this.context.runtime.getAgent(proposedBy)) &&
+      this.context.runtime.getAgent(proposedBy)?.role === "member";
+
+    // Reset rejection counter so the next cycle starts fresh after human intervention.
+    this.context.board.amendItem({
+      itemId: refItemId,
+      actor,
+      payloadPatch: { rejectionCount: 0 },
+      reason: "sovereign:reset-rejection-count",
+    });
+
+    const feedback = note || `请按已选方案（${chosenOption?.label ?? input.chosenOptionId ?? "修订"}）修改并重新提交。`;
+
+    if (isReassignToOtherMember && proposedBy) {
+      this.context.board.reviewItem(refItemId, "changes", feedback, actor);
+      this.context.board.releaseOwner(refItemId, actor, "idle");
+      if (!this.context.budget.isExhausted()) {
+        const prompt = [
+          `Human sovereign resolved divergence [${divergence.id}] for task [${refItem.id}] "${refItem.title}" and assigned revision to you:`,
+          feedback,
+          `Please implement the chosen direction and submit via \`keel submit "<summary>"\`.`,
+        ].join("\n\n");
+        const assigned = this.context.runtime.assignItem(refItemId, proposedBy, { prompt });
+        return { refItem: assigned.item, rerunId: assigned.runId, dispatchedAgentId: proposedBy };
+      }
+      return { refItem: this.context.board.getItem(refItemId) };
+    }
+
+    const reviewed = this.context.board.reviewItem(refItemId, "changes", feedback, actor);
+    const rerunId = this.rerunAfterChanges(
+      reviewed.item,
+      reviewed.previousOwner,
+      feedback,
+      { divergenceId: divergence.id },
+    );
+    const dispatchedAgentId = rerunId ? reviewed.previousOwner ?? undefined : undefined;
+    return { refItem: reviewed.item, rerunId, dispatchedAgentId };
+  }
+
+  rerunAfterChanges(
+    item: BoardItem,
+    previousOwner: string | null,
+    feedback: string,
+    source: "human" | { reviewerId: string } | { divergenceId: string },
+  ): string | undefined {
+    if (!previousOwner || (source !== "human" && this.context.budget.isExhausted())) return undefined;
+    if (!this.context.runtime.getAgent(previousOwner)) return undefined;
+    const task = `[${item.id}] "${item.title}"`;
+    const heading = source === "human"
+      ? `Your submission for ${task} received change requests from review:`
+      : "reviewerId" in source
+        ? `Your submission for ${task} received change requests from peer reviewer ${source.reviewerId}:`
+        : `Human sovereign resolved divergence [${source.divergenceId}] for ${task} with change requests:`;
+    const prompt = [
+      heading,
+      feedback || "(No detailed comment provided; please inspect the slice and revise.)",
+      'Please address the feedback and call `keel submit "<summary>"` when ready.',
+    ].join("\n\n");
+    return this.context.runtime.enqueueRun(previousOwner, prompt, {
+      sliceId: item.id,
+      purpose: "task",
+      skipReview: this.context.resolveItemAutonomy(item).review === "none",
+      requireSubmission: true,
+    }).runId;
+  }
+}

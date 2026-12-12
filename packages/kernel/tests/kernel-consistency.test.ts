@@ -4,7 +4,6 @@ import type { AddressInfo } from "node:net";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { BoardItem } from "@keel/shared";
 import { createKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
 import { KernelError } from "../src/infrastructure/errors.ts";
@@ -63,7 +62,7 @@ test("conflict resolution records each handled briefing once", (t) => {
     { id: "a", label: "重试", rationale: "", proposedBy: "author" },
     { id: "b", label: "等待", rationale: "", proposedBy: "reviewer" },
   ], { reason: "worktree_merge_conflict", refItemId: item.id });
-  const service = kernel.autonomy as unknown as { resolveMergeConflictsOnMerged(id: string): void };
+  const service = kernel.autonomy.conflicts;
   const briefings = kernel.secretary.listBriefings().filter((b) => b.refItemId === div.id);
   assert.ok(briefings.length > 0);
   service.resolveMergeConflictsOnMerged(item.id);
@@ -77,7 +76,7 @@ test("conflict owner lookup finds the newest claim beyond a hundred events", (t)
   for (let i = 0; i < 110; i++) kernel.board.appendEvent("human-owner", "highlight.flagged", { note: "history" }, item.id);
   kernel.board.claimOwner(item.id, "author");
   kernel.board.releaseOwner(item.id, "author", "idle");
-  const service = kernel.autonomy as unknown as { findLatestOwnerForConflict(item: BoardItem): string | null };
+  const service = kernel.autonomy.conflicts;
   assert.equal(service.findLatestOwnerForConflict(kernel.board.getItem(item.id)!), "author");
 });
 
@@ -198,10 +197,10 @@ test("default reviews use availability and require explicit self-check configura
   assert.deepEqual(kernel.autonomy.getConfig().selfCheckAdapters, []);
   kernel.runtime.registerAgent({ id: "author", name: "author", role: "member", adapter: "codex-cli", capabilities: [], status: "idle" });
   kernel.runtime.registerAgent({ id: "local", name: "local", role: "member", adapter: "pi-cli", capabilities: [], status: "running" });
-  const service = kernel.autonomy as unknown as { pickPeerReviewer(id: string): { id: string } };
-  assert.equal(service.pickPeerReviewer("author").id, "reviewer");
+  const service = kernel.autonomy.reviews;
+  assert.equal(service.pickPeerReviewer("author")?.id, "reviewer");
   kernel.autonomy.updateConfig({ reviewerCostRank: ["local", "reviewer"], selfCheckAdapters: ["mock"] });
-  assert.equal(service.pickPeerReviewer("author").id, "local");
+  assert.equal(service.pickPeerReviewer("author")?.id, "local");
   assert.deepEqual(kernel.autonomy.getConfig().selfCheckAdapters, ["mock"]);
 });
 
@@ -212,7 +211,7 @@ test("allocation profiles describe the actual run and rejection windows", async 
     prompt = text;
     return '{"assignments":[]}';
   };
-  const service = kernel.autonomy as unknown as {
+  const service = kernel.autonomy.claims as unknown as {
     allocateWithSecretary(...args: unknown[]): Promise<unknown>;
   };
   await service.allocateWithSecretary(kernel.runtime.getAgent("author"), [item], [],
