@@ -1150,11 +1150,11 @@ test("conflict escalation fallback: human escalates and records human path; empt
         .find((d) => d.payload.reason === "worktree_merge_conflict" && d.payload.refItemId === item.id)!;
       assert.ok(div);
 
+      const escalationHighlights = kernel.board.listEvents(0, 500).filter((event) =>
+        event.kind === "highlight.flagged" && event.refId === item.id &&
+        String(event.payload.note ?? "").startsWith("合并冲突需要人工处理："));
       if (mode === "human") {
         assert.equal(div.payload.escalationPath, "human");
-        const escalationHighlights = kernel.board
-          .listEvents(0, 500)
-          .filter((e) => e.kind === "highlight.flagged" && e.refId === item.id && String(e.payload.note ?? "").includes("冲突退路"));
         assert.equal(escalationHighlights.length, 1, "Expected conflict escalation highlight to human");
 
         // Human decides -> divergence.resolved records human path
@@ -1173,9 +1173,6 @@ test("conflict escalation fallback: human escalates and records human path; empt
       } else {
         assert.equal(div.payload.escalationPath, "none");
         assert.equal(kernel.board.getItem(item.id)?.payload.conflictExhausted, true);
-        const escalationHighlights = kernel.board
-          .listEvents(0, 500)
-          .filter((e) => e.kind === "highlight.flagged" && e.refId === item.id && String(e.payload.note ?? "").includes("冲突退路"));
         assert.equal(escalationHighlights.length, 0, "Empty conflictEscalation must not escalate to human");
         const openDivBriefings = kernel.secretary.listBriefings("open").filter((b) => b.refItemId === div.id);
         assert.equal(openDivBriefings.length, 0, "Empty conflictEscalation should not leave an open escalation briefing");

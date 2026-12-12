@@ -337,25 +337,9 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           String(body.actor ?? "human-owner"),
         );
 
-        let runId: string | undefined;
-        if (verdict === "changes" && reviewed.previousOwner) {
-          const ownerAgent = kernel.runtime.getAgent(reviewed.previousOwner);
-          if (ownerAgent) {
-            const prompt = [
-              `Your submission for [${reviewed.item.id}] "${reviewed.item.title}" received change requests from review:`,
-              comment || "(No detailed comment provided; please inspect the slice and revise.)",
-              `Please address the feedback and call \`keel submit "<summary>"\` when ready.`,
-            ].join("\n\n");
-            const queued = kernel.runtime.enqueueRun(reviewed.previousOwner, prompt, {
-              sliceId: reviewed.item.id,
-              purpose: "task",
-              skipReview: kernel.autonomy.resolveItemAutonomy(reviewed.item).review === "none",
-              requireSubmission: true,
-            });
-            runId = queued.runId;
-          }
-        }
-
+        const runId = verdict === "changes"
+          ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human")
+          : undefined;
         sendJson(req, res, 200, {
           item: reviewed.item,
           event: reviewed.event,
@@ -441,6 +425,11 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             : String(body.agentId ?? body.owner ?? "member");
           const reason = typeof body.reason === "string" ? body.reason : undefined;
           const isSelfClaim = Boolean(tokenCtx) || body.self === true;
+          const existing = isSelfClaim ? kernel.board.getItem(itemId) : null;
+          if (existing?.owner === agentId) {
+            sendJson(req, res, 200, { item: existing });
+            return;
+          }
           if (tokenCtx && kernel.autonomy.getConfig().claimMode === "bid") {
             throw new KernelError(
               'Cards are allocated by the secretary in this mode; bid with keel bid <itemId> "<reason>" instead.',
@@ -694,7 +683,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
 
       sendJson(req, res, 404, { error: `Not found: ${method} ${pathname}`, code: "ROUTE_NOT_FOUND" });
     } catch (err) {
-      const statusCode = err instanceof KernelError ? err.statusCode : 400;
+      const statusCode = err instanceof KernelError ? err.statusCode : 500;
       const code = err instanceof KernelError ? err.code : "KERNEL_ERROR";
       const message = err instanceof Error ? err.message : String(err);
       sendJson(req, res, statusCode, { error: message, code });

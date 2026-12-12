@@ -98,7 +98,7 @@ export interface AutonomyConfig {
   preReviewCheck: boolean;
   /**
    * Member ids from cheapest to most expensive. Reviewers are picked cheapest-first among members
-   * that are not overloaded; empty = rank by adapter (local pi first, see DEFAULT_REVIEWER_ADAPTER_COST).
+   * that are not overloaded; empty = choose by availability without a cost preference.
    */
   reviewerCostRank: string[];
   /** Share (0..1) of peer approvals that get a second, independent review before merging. */

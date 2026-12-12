@@ -260,7 +260,7 @@ export class BlackboardService {
     extraPayload?: Record<string, unknown>,
   ): BoardItem<DivergencePayload> {
     if (options.length < 2) {
-      throw new Error("A divergence requires at least two competing options.");
+      throw new KernelError("A divergence requires at least two competing options.", 400, "INVALID_DIVERGENCE");
     }
     const refItemId =
       typeof extraPayload?.refItemId === "string" && extraPayload.refItemId.trim().length > 0
@@ -486,22 +486,37 @@ export class BlackboardService {
         "SLICE_ALREADY_OWNED",
       );
     }
-    this.db
-      .prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
-      .run(owner, state, nowIso(), itemId);
+    return this.writeOwnership(existing, owner, owner, state, meta);
+  }
 
-    this.appendEvent(
-      owner,
-      "owner.claimed",
-      {
-        owner,
-        state,
-        ...(meta.self ? { self: true } : {}),
-        ...(meta.reason ? { reason: meta.reason } : {}),
-      },
-      itemId,
-    );
-    return this.getItem(itemId)!;
+  restoreOwnership(itemId: string, agentId: string, owner: string | null, state: OwnerState, reason: string): BoardItem | null {
+    const item = this.getItem(itemId);
+    if (!item || item.owner !== agentId || item.status !== "active") return item;
+    if (item.owner === owner && item.ownerState === state) return item;
+    return this.writeOwnership(item, agentId, owner, state, { reason });
+  }
+
+  private writeOwnership(
+    item: BoardItem,
+    actor: string,
+    owner: string | null,
+    state: OwnerState,
+    meta: { self?: boolean; reason?: string } = {},
+  ): BoardItem {
+    return this.transaction(() => {
+      this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ? WHERE id = ?`)
+        .run(owner, state, nowIso(), item.id);
+      if (owner === null) {
+        this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
+      } else {
+        this.appendEvent(actor, "owner.claimed", {
+          owner, state,
+          ...(meta.self ? { self: true } : {}),
+          ...(meta.reason ? { reason: meta.reason } : {}),
+        }, item.id);
+      }
+      return this.getItem(item.id)!;
+    });
   }
 
   releaseOwner(itemId: string, actor: string, nextState: OwnerState = "done"): BoardItem {
@@ -516,12 +531,7 @@ export class BlackboardService {
         403,
       );
     }
-    this.db
-      .prepare(`UPDATE board_items SET owner = NULL, owner_state = ?, updated_at = ? WHERE id = ?`)
-      .run(nextState, nowIso(), itemId);
-
-    this.appendEvent(actor, "owner.released", { previousOwner: existing.owner, nextState }, itemId);
-    return this.getItem(itemId)!;
+    return this.writeOwnership(existing, actor, null, nextState);
   }
 
   submitItem(
@@ -899,7 +909,7 @@ export class BlackboardService {
   flagHighlight(itemId: string, actor: string, note: string): LedgerEvent {
     const existing = this.getItem(itemId);
     if (!existing) {
-      throw new Error(`Board item not found: ${itemId}`);
+      throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
     return this.appendEvent(actor, "highlight.flagged", { title: existing.title, note }, itemId);
   }
@@ -964,6 +974,17 @@ export class BlackboardService {
       "SELECT * FROM ledger_events WHERE ref_id = ? AND kind = ? ORDER BY seq DESC LIMIT 1",
     ).get(itemId, kind) as Record<string, unknown> | undefined;
     return row ? rowToEvent(row) : null;
+  }
+
+  handleBriefings(itemId: string, actor: string, note: string, briefingId?: string): void {
+    this.transaction(() => {
+      const rows = this.db.prepare(`UPDATE briefings SET status = 'handled'
+        WHERE ref_item_id = ? AND status = 'open' AND (? IS NULL OR id = ?) RETURNING id`)
+        .all(itemId, briefingId ?? null, briefingId ?? null) as Array<{ id: string }>;
+      for (const row of rows) {
+        this.appendEvent(actor, "briefing.handled", { briefingId: row.id, note }, itemId);
+      }
+    });
   }
 
   listEvents(afterSeq = 0, limit = 100): LedgerEvent[] {
