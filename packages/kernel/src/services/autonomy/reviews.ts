@@ -38,23 +38,15 @@ export class ReviewService {
         const rank = ranked.indexOf(agent.id);
         return rank < 0 ? ranked.length : rank;
       }
-      return 0;
+      return agent.costTier ?? 2;
     };
     const busy = (a: AgentDescriptor): number => (a.status === "running" ? 1 : 0) + (a.queueLength ?? 0);
-    const sortByAvailability = (list: AgentDescriptor[]): AgentDescriptor[] =>
-      [...list].sort((a, b) => {
-        const overA = busy(a) > 1 ? 1 : 0;
-        const overB = busy(b) > 1 ? 1 : 0;
-        return overA - overB || costRank(a) - costRank(b) || busy(a) - busy(b);
-      });
-
-    if (author) {
-      const diffHarness = members.filter((m) => m.adapter !== author.adapter);
-      if (diffHarness.length > 0) {
-        return sortByAvailability(diffHarness)[0]!;
-      }
-    }
-    return sortByAvailability(members)[0]!;
+    return members.sort((left, right) =>
+      Number(busy(left) > 1) - Number(busy(right) > 1) ||
+      costRank(left) - costRank(right) ||
+      Number(left.adapter === author?.adapter) - Number(right.adapter === author?.adapter) ||
+      busy(left) - busy(right),
+    )[0]!;
   }
 
   submitRun(ctx: RunTokenContext, summary: string) {

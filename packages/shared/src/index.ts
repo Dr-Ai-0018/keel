@@ -98,7 +98,7 @@ export interface AutonomyConfig {
   preReviewCheck: boolean;
   /**
    * Member ids from cheapest to most expensive. Reviewers are picked cheapest-first among members
-   * that are not overloaded; empty = choose by availability without a cost preference.
+   * that are not overloaded; empty = use each member's cost tier.
    */
   reviewerCostRank: string[];
   /** Share (0..1) of peer approvals that get a second, independent review before merging. */
@@ -534,6 +534,7 @@ export interface SecretaryBriefing {
 
 export interface AgentDescriptor {
   id: string;
+  costTier?: 0 | 1 | 2 | 3;
   name: string;
   adapter: "mock" | "codex-cli" | "claude-cli" | "agy-cli" | "grok-cli" | "dsh-cli" | "pi-cli" | "http-worker";
   role: "secretary" | "member" | "verifier";

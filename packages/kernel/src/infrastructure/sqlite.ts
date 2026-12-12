@@ -126,6 +126,7 @@ export function openDatabase(dbPath: string): DatabaseSync {
   `);
 
   ensureColumns(db, "agents", [
+    ["cost_tier", "INTEGER NOT NULL DEFAULT 2"],
     ["extra_args", "TEXT"],
     ["default_timeout_ms", "INTEGER"],
     ["env_json", "TEXT"],

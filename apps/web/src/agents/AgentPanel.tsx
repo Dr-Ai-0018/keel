@@ -128,6 +128,9 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
             <span className="text-ink-3">{t("agentPanel.noAssignedTask")}</span>
           )}
         </Field>
+        <Field label={t("agentPanel.costTier")}>
+          {[t("agentPanel.free"), t("agentPanel.low"), t("agentPanel.medium"), t("agentPanel.high")][agent.costTier ?? 2]}
+        </Field>
         <Field label={t("agentPanel.capabilities")}>
           <span className="flex flex-wrap gap-1">
             {agent.capabilities.map((cap) => (

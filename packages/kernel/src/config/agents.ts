@@ -138,6 +138,7 @@ export function loadProjectConfig(
     return {
       agents: DEFAULT_AGENTS.map((a) => ({
         ...a,
+        costTier: a.costTier ?? 2,
         defaultTimeoutMs: a.defaultTimeoutMs ?? fallbackTimeoutMs,
       })),
       autonomy: { ...DEFAULT_AUTONOMY_CONFIG },
@@ -152,6 +153,7 @@ export function loadProjectConfig(
   const baseTimeout = typeof parsed.defaultTimeoutMs === "number" ? parsed.defaultTimeoutMs : fallbackTimeoutMs;
   const agents = list.map((agent) => ({
     ...agent,
+    costTier: agent.costTier ?? 2,
     status: "idle" as const,
     defaultTimeoutMs: agent.defaultTimeoutMs ?? baseTimeout,
   }));

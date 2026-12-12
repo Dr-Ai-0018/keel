@@ -48,6 +48,7 @@
     },
     {
       "id": "codex-member",
+      "costTier": 2,
       "name": "Codex",
       "adapter": "codex-cli",
       "role": "member",
@@ -57,6 +58,7 @@
     },
     {
       "id": "claude-member",
+      "costTier": 3,
       "name": "Claude Code",
       "adapter": "claude-cli",
       "role": "member",
@@ -66,6 +68,7 @@
     },
     {
       "id": "agy-member",
+      "costTier": 1,
       "name": "Antigravity CLI",
       "adapter": "agy-cli",
       "role": "member",
@@ -75,6 +78,7 @@
     },
     {
       "id": "grok-member",
+      "costTier": 2,
       "name": "Grok",
       "adapter": "grok-cli",
       "role": "member",
@@ -84,6 +88,7 @@
     },
     {
       "id": "dsh-member",
+      "costTier": 1,
       "name": "DeepSeek DSH",
       "adapter": "dsh-cli",
       "role": "member",
@@ -93,6 +98,7 @@
     },
     {
       "id": "pi-member",
+      "costTier": 0,
       "name": "Pi",
       "adapter": "pi-cli",
       "role": "member",
