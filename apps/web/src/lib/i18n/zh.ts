@@ -32,6 +32,7 @@ export const zh = {
   "agentPanel.couldNotSendInstruction": "发送指令失败",
   "agentPanel.member": "成员 · ",
   "agentPanel.costTier": "价格档位",
+  "labels.staleReview": "已忽略「{title}」的过期审核结果",
   "agentPanel.free": "0 · 本地或免费",
   "agentPanel.low": "1 · 便宜",
   "agentPanel.medium": "2 · 中等",

@@ -24,6 +24,11 @@ import { KeelNodes, legacyKeelNodes } from "./keel-nodes.ts";
 const VALID_OWNER_STATES = new Set<OwnerState>(["idle", "editing", "waiting", "reviewing", "done"]);
 const VALID_ARTIFACT_KINDS = new Set<ArtifactKind>(["diff", "doc", "test", "note"]);
 
+export function submissionRef(item: BoardItem) {
+  const submission = item.payload.lastSubmission as { version?: number; commitSha?: string } | undefined;
+  return { version: submission?.version ?? 0, commitSha: submission?.commitSha ?? null };
+}
+
 function normalizeArtifactPath(rawPath: string): string {
   return rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
@@ -583,7 +588,7 @@ export class BlackboardService {
     itemId: string,
     actor: string,
     summary: string,
-    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean } = {},
+    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean; commitSha?: string | null } = {},
   ): { item: BoardItem; event: LedgerEvent } {
     const existing = this.getItem(itemId);
     if (!existing) {
@@ -597,11 +602,13 @@ export class BlackboardService {
     }
 
     const skipReview = !options.mergeFailed && (options.skipReview ?? existing.payload.skipReview === true);
+    const ref = { version: submissionRef(existing).version + 1, commitSha: options.commitSha ?? null };
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastSubmission: {
+        ...ref,
         by: actor,
         summary,
         runId: options.runId ?? null,
@@ -615,6 +622,7 @@ export class BlackboardService {
         .run(JSON.stringify(nextPayload), now, itemId);
     } else if (skipReview) {
       nextPayload.lastReview = {
+        ...ref,
         verdict: "approve",
         comment: "skipReview enabled",
         by: "auto",
@@ -640,7 +648,7 @@ export class BlackboardService {
     const event = this.appendEvent(
       actor,
       "item.submitted",
-      { summary, runId: options.runId ?? null, skipReview },
+      { summary, runId: options.runId ?? null, skipReview, ...ref },
       itemId,
     );
 
@@ -654,7 +662,7 @@ export class BlackboardService {
       this.appendEvent(
         "human-owner",
         "item.reviewed",
-        { verdict: "approve", comment: "skipReview enabled", auto: true },
+        { verdict: "approve", comment: "skipReview enabled", auto: true, ...ref },
         itemId,
       );
     }
@@ -700,6 +708,7 @@ export class BlackboardService {
       ...existing.payload,
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastReview: {
+        ...submissionRef(existing),
         verdict,
         comment,
         by: actor,
@@ -736,6 +745,7 @@ export class BlackboardService {
         comment,
         previousOwner,
         by: actor,
+        ...submissionRef(existing),
         ...(extra.rejectionCount !== undefined ? { rejectionCount: extra.rejectionCount } : {}),
       },
       itemId,

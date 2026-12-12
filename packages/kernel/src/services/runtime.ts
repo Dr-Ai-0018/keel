@@ -14,7 +14,7 @@ import type {
   RunUsage,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
-import type { BlackboardService } from "./blackboard.ts";
+import { submissionRef, type BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
@@ -43,6 +43,7 @@ export interface AgentAdapter {
 }
 
 export interface RunTokenContext {
+  reviewVersion?: number;
   runId: string;
   sharedCwd?: string;
   agentId: string;
@@ -61,6 +62,7 @@ export interface RunTokenContext {
 }
 
 export interface EnqueueRunOptions {
+  reviewVersion?: number;
   sliceId?: string;
   purpose?: RunPurpose;
   reviewItemId?: string;
@@ -834,6 +836,10 @@ export class RuntimeService {
     if (purpose !== "recommend") {
       this.budget?.assertWithinBudget();
     }
+    if (purpose === "review" && options.reviewItemId) {
+      const item = this.board.getItem(options.reviewItemId);
+      if (item) options = { ...options, reviewVersion: submissionRef(item).version };
+    }
     if (purpose === "task" && options.sliceId && options.timeoutMs === undefined) {
       const timeoutMs = this.board.getItem(options.sliceId)?.payload.timeoutMs;
       if (typeof timeoutMs === "number") options = { ...options, timeoutMs };
@@ -1082,6 +1088,7 @@ export class RuntimeService {
       itemId: options.sliceId ?? null,
       purpose,
       reviewItemId: options.reviewItemId,
+      reviewVersion: options.reviewVersion,
       hop: options.hop ?? 0,
       skipReview: options.skipReview ?? false,
       submitted: false,

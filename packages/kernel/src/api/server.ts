@@ -321,6 +321,10 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const verdict = body.verdict as ReviewVerdict;
         const comment = typeof body.comment === "string" ? body.comment : "";
         const existingItem = kernel.board.getItem(itemId);
+        if (existingItem) {
+          const version = (existingItem.payload.lastSubmission as { version?: number } | undefined)?.version ?? 0;
+          kernel.autonomy.reviews.checkVersion(existingItem, body.version ?? (version <= 1 ? version : undefined), "human-owner");
+        }
         if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
           const merge = kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());
           if (merge.conflict) {
@@ -530,6 +534,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             auth.agentId,
             verdict,
             comment,
+            auth,
           );
           sendJson(req, res, 200, { ok: true, ...reviewed });
           return;

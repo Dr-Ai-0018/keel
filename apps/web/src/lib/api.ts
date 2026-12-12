@@ -167,8 +167,8 @@ export const api = {
   runs: (filter: { itemId?: string; agentId?: string; limit?: number } = {}) =>
     request<{ runs: RunSummary[] }>(`/api/runs${query(filter)}`).then((r) => r.runs),
   run: (runId: string) => request<{ run: RunDetail }>(`/api/runs/${id(runId)}`).then((r) => r.run),
-  review: (itemId: string, verdict: ReviewVerdict, comment?: string) =>
-    request<ReviewResult>(`/api/items/${id(itemId)}/review`, { method: "POST", json: { verdict, comment } }),
+  review: (itemId: string, verdict: ReviewVerdict, comment?: string, version?: number) =>
+    request<ReviewResult>(`/api/items/${id(itemId)}/review`, { method: "POST", json: { verdict, comment, version } }),
   approveSubtask: (itemId: string) =>
     request<{ item: BoardItem }>(`/api/items/${id(itemId)}/approve-subtask`, { method: "POST", json: {} }).then((r) => r.item),
 

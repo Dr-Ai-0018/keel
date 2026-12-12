@@ -88,7 +88,8 @@ export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }:
     setBusy(verdict);
     setError(null);
     try {
-      const result = await api.review(item.id, verdict, comment.trim() || undefined);
+      const version = (item.payload.lastSubmission as { version?: number } | undefined)?.version ?? 0;
+      const result = await api.review(item.id, verdict, comment.trim() || undefined, version);
       if (verdict === "approve") toast.success(t("taskActions.approvedAndCompleted", { value1: item.title }));
       else toast(t("taskActions.changesRequestedWillReviseAndRerun", { value1: actorName(by) }), { description: result.runId ? t("taskActions.newRun", { value1: result.runId }) : undefined });
       setComment("");

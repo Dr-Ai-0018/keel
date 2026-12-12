@@ -34,6 +34,7 @@ export const en = {
   "agentPanel.couldNotSendInstruction": "Could not send instruction",
   "agentPanel.member": "Member · ",
   "agentPanel.costTier": "Cost tier",
+  "labels.staleReview": "Ignored an outdated review for {title}",
   "agentPanel.free": "0 · Local or free",
   "agentPanel.low": "1 · Low",
   "agentPanel.medium": "2 · Medium",

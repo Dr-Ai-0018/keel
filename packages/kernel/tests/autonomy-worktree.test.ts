@@ -37,6 +37,31 @@ function createTempGitRepo(): string {
   return dir;
 }
 
+test("approval rejects a branch that advanced after submission", async (context) => {
+  const repo = createTempGitRepo();
+  const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repo }, { autoWake: false, mockHandler: async (_, __, options) => {
+    fs.writeFileSync(path.join(options.cwd, "result.txt"), "first");
+    return '```keel-result\n{"submit":"ready"}\n```';
+  } });
+  context.after(() => {
+    kernel.close();
+    for (const folder of [repo, `${repo}-worktrees`]) fs.rmSync(folder, { recursive: true, force: true });
+  });
+  kernel.runtime.registerAgent({ id: "writer", name: "Writer", adapter: "mock", role: "member", capabilities: [], status: "idle" });
+  const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Check", summary: "", author: "human-owner", payload: { autonomy: { review: "human" } } });
+  kernel.runtime.assignItem(item.id, "writer");
+  await kernel.runtime.waitIdle();
+  const copy = kernel.worktree.getActiveWorktree(item.id)!.path;
+  const head = runGit(copy, ["rev-parse", "HEAD"]);
+  fs.writeFileSync(path.join(copy, "result.txt"), "unreviewed");
+  runGit(copy, ["add", "."]);
+  runGit(copy, ["commit", "-m", "unreviewed"]);
+  assert.throws(() => kernel.autonomy.submitPeerReview(item.id, "peer", "approve", "OK"), /版本/);
+  assert.equal(kernel.board.latestItemEvent(item.id, "item.submitted")?.payload.commitSha, head);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+  assert.equal(fs.existsSync(path.join(repo, "result.txt")), false);
+});
+
 for (const problem of ["broken index", "missing directory", "changed base directory"]) {
   test(`merge preserves pending work with a ${problem}`, (context) => {
     const repo = createTempGitRepo();

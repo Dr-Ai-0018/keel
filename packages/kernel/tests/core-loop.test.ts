@@ -187,7 +187,7 @@ test("core loop: assign -> token writeback -> review changes (session resume) ->
     const approveRes = await fetch(`${baseUrl}/api/items/${task.id}/review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ verdict: "approve", comment: "LGTM" }),
+      body: JSON.stringify({ verdict: "approve", comment: "LGTM", version: 2 }),
     });
     assert.equal(approveRes.status, 200);
     const resolvedItem = kernel.board.getItem(task.id)!;

@@ -4,7 +4,7 @@ import { spawn, spawnSync } from "node:child_process";
 import type { BoardItem, ItemAutonomy, WorktreeConfig } from "@keel/shared";
 import { DEFAULT_WORKTREE_CONFIG } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
-import type { BlackboardService } from "./blackboard.ts";
+import { submissionRef, type BlackboardService } from "./blackboard.ts";
 
 export interface WorktreeInfo {
   itemId: string;
@@ -397,6 +397,21 @@ export class WorktreeService {
     return combined.length > maxChars ? `${combined.slice(0, maxChars)}\n... (diff truncated)` : combined;
   }
 
+  snapshotSubmission(item: BoardItem, workspaceDir: string): string | null {
+    const info = this.findOrRecoverWorktree(item.id, workspaceDir);
+    if (!info) {
+      if (this.board.latestItemEvent(item.id, "worktree.created")) {
+        throw new KernelError("请恢复任务工作副本后再提交。", 409, "WORKTREE_MERGE_BLOCKED");
+      }
+      return null;
+    }
+    const error = this.commitPendingWork(item, info);
+    if (error) throw new KernelError(error, 409, "WORKTREE_MERGE_FAILED");
+    const head = runGit(info.path, ["rev-parse", "HEAD"]);
+    if (head.status !== 0 || !head.stdout) throw new KernelError("无法读取工作副本的提交版本。", 409);
+    return head.stdout;
+  }
+
   private commitPendingWork(item: BoardItem, info: WorktreeInfo): string | null {
     const wtStatus = runGit(info.path, ["status", "--porcelain"]);
     if (wtStatus.status !== 0) return `git status 失败：${wtStatus.stderr || "无法读取工作副本，请重试。"}`;
@@ -439,7 +454,10 @@ export class WorktreeService {
     let ref = this.config.targetBranch?.trim() || "HEAD";
     if (item) {
       const info = this.findOrRecoverWorktree(item.id, workspaceDir);
-      if (info) {
+      const commitSha = submissionRef(item).commitSha;
+      if (commitSha) {
+        ref = commitSha;
+      } else if (info) {
         if (this.commitPendingWork(item, info)) return null;
         ref = info.branch;
       } else if (
@@ -560,9 +578,18 @@ export class WorktreeService {
       return this.blockedMerge(info, "主目录还有未完成的合并，请处理后重试。");
     }
 
-    const commitError = this.commitPendingWork(item, info);
-    if (commitError) {
-      return { ok: false, error: commitError };
+    const { version, commitSha: submitted } = submissionRef(item);
+    if (submitted) {
+      const status = runGit(info.path, ["status", "--porcelain"]);
+      if (status.status !== 0) return { ok: false, error: "git status 失败，请检查工作副本后重试。" };
+      const head = runGit(info.path, ["rev-parse", "HEAD"]);
+      if (head.status !== 0 || head.stdout !== submitted || status.stdout) {
+        this.board.appendEvent("tianqing-secretary", "review.stale", { version, commitSha: submitted }, item.id);
+        throw new KernelError("工作副本与待审版本不一致，请退回后重新提交。", 409, "STALE_REVIEW");
+      }
+    } else {
+      const commitError = this.commitPendingWork(item, info);
+      if (commitError) return { ok: false, error: commitError };
     }
 
     const filesRes = runGit(info.repoRoot, ["diff", "--name-only", `${info.targetBranch}...${info.branch}`]);
@@ -570,7 +597,8 @@ export class WorktreeService {
       ? filesRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
       : [];
 
-    let merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+    const mergeArgs = ["merge", "--no-ff", "--no-edit", submitted ?? info.branch];
+    let merge = runGit(info.repoRoot, mergeArgs);
     let conflictFiles: string[] = [];
     if (merge.status !== 0) {
       conflictFiles = this.listUnmergedFiles(info.repoRoot);
@@ -588,7 +616,7 @@ export class WorktreeService {
             { itemId: item.id, branch: info.branch, targetBranch: info.targetBranch, files: stash.files, blockedFiles },
             item.id,
           );
-          merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+          merge = runGit(info.repoRoot, mergeArgs);
           if (merge.status !== 0) {
             conflictFiles = this.listUnmergedFiles(info.repoRoot);
             runGit(info.repoRoot, ["merge", "--abort"]);

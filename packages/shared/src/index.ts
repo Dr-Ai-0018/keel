@@ -44,6 +44,7 @@ export type LedgerEventKind =
   | "review.self_check"
   | "review.spot_check"
   | "review.verdict"
+  | "review.stale"
   | "review.run_failed"
   | "review.stalled"
   | "swarm.offered"

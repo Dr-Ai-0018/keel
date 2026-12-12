@@ -92,6 +92,25 @@ test("members can edit task notes but only a secretary or human can change revie
   assert.deepEqual(updated.payload, { ...item.payload, note: "draft", acceptanceCommand: "check" });
 });
 
+test("a late review and an earlier dispute cannot approve a resubmission", async (context) => {
+  const responses: number[] = [];
+  const { kernel, item } = await setup(context, async (_, send) => {
+    kernel.board.reviewItem(item.id, "changes", "Revise");
+    kernel.board.submitItem(item.id, "author", "Second");
+    responses.push(await send("review", { verdict: "approve" }));
+    return "done";
+  });
+  kernel.board.submitItem(item.id, "author", "First");
+  const dispute = kernel.autonomy.submitPeerReview(item.id, "peer", "escalate", "Check").divergence!;
+  await kernel.runtime.invokeAgent("reviewer", "review", { sliceId: item.id, purpose: "review", reviewItemId: item.id });
+  assert.deepEqual(responses, [409]);
+  assert.throws(() => kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" }), /版本/);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
+  const events = kernel.board.listEvents();
+  assert.deepEqual(events.filter(event => event.kind === "item.submitted").map(event => event.payload.version), [1, 2]);
+  assert.equal(events.filter(event => event.kind === "review.stale").length, 2);
+});
+
 test("review tokens allow progress and review but cannot block or change a task", async (t) => {
   const statuses: number[] = [];
   const { kernel, item } = await setup(t, async (_, send, id) => {
