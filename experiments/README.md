@@ -6,7 +6,7 @@
 
 - `acceptanceCommand` 是公开验收，兼容旧字段 `acceptance`；复核前只跑公开验收。`hiddenCheck` 是最终评分验收，独立记录 `publicPassed`、`hiddenPassed`、`hiddenTimedOut`，`passed` 为二者都过（无隐藏验收时仅看公开）。
 - 模板复制在 `git init/add/commit` **之前**过滤所有 `hidden/` 和符号链接，成员工作区及初始历史均不含隐藏测试、参考实现或答案。H3 的 `plan` 在工作区 `tasks.json`、初始提交、`out/tasks.json` 及卡片正文中均不提供；本次没有打开计划展示的开关。
-- 最终打分在内核停止后进行：公开验收在成员项目运行，随后复制到 `temp/codex-hardpack/grade-*` 独立副本，仅加入可信题库的隐藏测试（不带参考实现、答案），无论通过、失败、超时或复制异常均清除副本。不将隐藏测试写回运行目录或 Git。重算报告需要保留同版本可信题库。
+- 最终打分在内核停止后进行：公开验收在成员项目运行，随后复制到 `temp/codex-hardpack/grade-*` 独立副本，仅加入可信题库的隐藏测试（不带参考实现、答案），无论通过、失败、超时或复制异常均清除副本。不将隐藏测试写回运行目录或 Git。
 - `metrics.json` 和报告逐卡列出公开/隐藏验收，以及 `publicPassedHiddenFailed`。未配置隐藏验收显示“未配置”，不是通过。
 - `allowedPaths` 使用项目相对、正向 glob（支持 `**`）；每个合入的侧分支提交若触及任一范围外文件，计一次越界，不按文件数累加。连同删除、重命名、先改后撤销的提交一起检查，按合入事件的成员/当时持卡人归属，重复事件不重复计数。`outOfScope` 按成员给出越界提交数、已检查提交数和缺证据合入数；没声明范围的卡跳过，缺 Git 证据不冒充零越界。
 - H1 在 `projects/ledgerlite-hard/review-cases/<case>/`：`card.json` 是审查说明，`change.diff` 为独立基于主线的补丁；不进入普通实现卡，也不将五个补丁叠加。答案仅在 `hidden/answers/`，每份配独立隐藏复现。
@@ -26,7 +26,7 @@ node experiments/run.mjs --project ledgerlite --condition C0 --rep 1 --budget-us
 node experiments/metrics.mjs "<运行目录一>" "<运行目录二>"
 ```
 
-每轮结束后自动生成 `out/metrics.json` 和 `out/report.md`，在主工作区检查 20 张种子卡（单条最多 60 秒）。`metrics.mjs` 可重新验收并汇总多轮结果，第一个目录的 `out/` 会生成 `metrics-all.json` 和 `report-all.md`。
+每轮结束后自动生成 `out/metrics.json` 和 `out/report.md`。重算时，`metrics.mjs` 复用该轮 `metrics.json` 的逐题验收结果，按 `out/tasks.json` 核对任务顺序、标识及验收命令。结果缺项或不匹配时停止。只有缺少整个 `metrics.json` 时才执行验收（每条最多 60 秒），此时隐藏测试取自当前题库，需自行保留同版本题库才能复现原判分。命令会覆盖每轮报告，多轮汇总还会在首个目录的 `out/` 写入 `metrics-all.json` 和 `report-all.md`。对只读存档请在副本上运行。
 
 运行目录由脚本在 Keel 同级的 `keel-exp-runs/` 下创建。各轮独立初始化 Git，并在相同模板和 Git 提交身份下生成相同初始提交。可用 `out/run.json` 的 `initialTree` 跨本机身份核对起始内容。临时成员配置和全新的 SQLite 数据库放在只用于本轮的 `.keel-exp/`，内核在本机回环的独立端口启动。结束后导出 `events.json`（按 seq 分页）、`runs.json`（列表触顶时按账本 run ID 补齐）、`board.json`、题目快照、点名记录和运行日志，再等待内核退出。运行产物可能保留成员输出、会话标识和本机路径，应留在本地。
 
@@ -78,9 +78,9 @@ node experiments/smoke.mjs
 | 总耗时 | 从启动实验内核前到导出及进程退出确认。 |
 | 任务并发峰值 | 账本中同时已开始、尚未结束的 `purpose=task` 运行数，含打回续跑。 |
 | Token、费用 | 按 run ID 合并 `runs.usage` 与 `run.finished.usage`，同字段以结束事件为准。Token 为输入、输出、单独计量的缓存读取和缓存写入之和，输入已包含缓存读取时只算一次。报告列出上报及估算小计、已知合计、运行覆盖和无价格运行数。 |
-| 返工 | `item.reviewed` 的 `changes` 次数，加上达到阈值直接升级且仅记录 `peer-review:rejection-threshold` 的打回。 |
+| 打回／返工 | 每条 `item.reviewed` 的 `changes` 计一次打回。其中未标记 `escalated` 的计为要求返工。直接升级等待决定的打回及其附带的修订记录不计返工。 |
 | 未提交／运行失败、转派次数 | 分别统计标记为 `unsubmitted` 的运行、失败且未提交的运行，及因漏交而换成员的成功点名。补派、转派都计入用户出场。 |
-| 最终验收 | 在合回后的运行目录重跑每张种子卡的 `acceptance`，全部退出码为 0 才通过。 |
+| 最终验收 | 首次评分检查每张种子卡的公开验收和已配置的隐藏验收，全部成功才通过。重算沿用该轮保存的评分。 |
 | 用户出场 | 模拟用户点名、人工复核、主权拍板及预算耗尽提醒。一张升级分歧由模拟用户拍板时计一次。种卡、配置和依赖门槛属于实验设置。 |
 | 认领抢锁 | `claim.contested` 次数。没有抢锁、swarm offer 或自领事件时用 `null`，表示本轮没有该路径的数据。 |
 | 合并冲突 | `worktree.conflict` 次数。只有观测到 worktree 路径才可报 0。报告另列模拟用户成功发起的冲突重派，以及确认合回并拍板结案的次数。 |

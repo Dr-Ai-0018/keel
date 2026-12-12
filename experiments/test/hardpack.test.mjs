@@ -132,6 +132,11 @@ test("metrics and generated report distinguish public-pass hidden-fail", async (
   assert.match(await readFile(path.join(member, "out", "report.md"), "utf8"), /\| split \| 通过 \| 失败 \|/);
   assert.match(formatReport([result]), /公开过但隐藏不过：1/);
   assert.ok(!(await readdir(member)).includes("hidden"));
+  await rm(path.join(member, "checks"), { recursive: true });
+  assert.deepEqual((await analyze(member)).acceptance, result.acceptance);
+  await writeFile(path.join(member, "out", "tasks.json"), JSON.stringify([{ ...task, hiddenCheck: "node --test hidden/other.mjs" }]));
+  await assert.rejects(analyze(member), /已保存的验收结果/);
+  assert.deepEqual((await readJson(path.join(member, "out", "metrics.json"))).acceptance, result.acceptance);
 });
 
 for (const task of tasks) {

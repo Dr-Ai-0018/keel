@@ -11,6 +11,21 @@ import { failureReminder, recoverSubmissions, submissionReminder, trackUnsubmitt
 const task = (key, dependsOn = [], keel = { tag: "storage" }) =>
   ({ key, dependsOn, acceptance: "node --test checks/task.check.mjs", payload: { keel } });
 
+test("a second rejection escalated for a decision does not request another revision", () => {
+  const result = calculateMetrics({
+    metadata: { agentIds: ["a"], itemIds: {} }, tasks: [], runs: [], board: [], actions: [], acceptance: [],
+    events: [
+      { kind: "item.amended", refId: "t", payload: { reason: "peer-review:changes" } },
+      { kind: "item.reviewed", refId: "t", payload: { verdict: "changes" } },
+      { kind: "item.amended", refId: "t", payload: { reason: "peer-review:rejection-threshold" } },
+      { kind: "item.reviewed", refId: "t", payload: { verdict: "changes", escalated: true } },
+      { kind: "item.reviewed", refId: "t", payload: { verdict: "approve" } },
+    ],
+  });
+  assert.equal(result.rejectionCount, 2);
+  assert.equal(result.reworkCount, 1);
+});
+
 test("orders tasks by prerequisites and Dragon Spine parents", () => {
   assert.deepEqual(sortTasks([
     task("report", ["storage"]), task("storage", [], { parent: "milestone" }), task("milestone"),

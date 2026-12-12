@@ -148,6 +148,7 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
   const memberMail = events.filter((event) => event.kind === "mail.sent"
     && members.has(event.payload.from ?? event.actor) && members.has(event.payload.to));
   const reviewEvents = events.filter((event) => event.kind === "item.reviewed");
+  const rejections = reviewEvents.filter((event) => event.payload.verdict === "changes");
   const pendingRuns = events.some((event) => event.kind === "swarm.offered" || (event.kind === "owner.claimed" && event.payload.self));
   const contested = events.filter((event) => event.kind === "claim.contested").length;
   const conflictAttempts = actions.filter(({ kind, source }) => kind === "assign" && source === "merge-conflict");
@@ -183,8 +184,8 @@ export function calculateMetrics({ metadata, tasks, events, runs, board, actions
     transferCount: actions.filter(({ kind, source }) => kind === "assign" && source === "transfer").length,
     mergeConflictRetries: conflictAttempts.length,
     mergeConflictRecovered: conflictAttempts.filter(({ divergenceId }) => conflictDecisions.has(divergenceId)).length,
-    reworkCount: reviewEvents.filter((event) => event.payload.verdict === "changes").length
-      + events.filter((event) => event.kind === "item.amended" && event.payload.reason === "peer-review:rejection-threshold").length,
+    rejectionCount: rejections.length,
+    reworkCount: rejections.filter((event) => !event.payload.escalated).length,
     acceptancePassed: acceptance.every((result) => result.passed),
     acceptance,
     publicPassedHiddenFailed: acceptance.filter((entry) => entry.publicPassed && entry.hiddenPassed === false).length,
@@ -212,7 +213,7 @@ export function formatReport(results) {
   const report = [
     "# Keel EXP 实验报告", "",
     ...(warnings.length ? [...warnings, ""] : []),
-    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 返工 | 未提交／运行失败 | 转派次数 | 最终验收 | 用户出场 |",
+    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 打回／返工 | 未提交／运行失败 | 转派次数 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
   const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
@@ -220,7 +221,7 @@ export function formatReport(results) {
   const cost = (metric) => metric ?? "—";
   for (const m of results) {
     const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
-    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${m.reworkCount} | ${m.unsubmittedCount}／${m.failedRunCount ?? 0} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
+    report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${value(m.rejectionCount)}／${m.reworkCount} | ${m.unsubmittedCount}／${m.failedRunCount ?? 0} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
   report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（按类型，实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
@@ -285,6 +286,30 @@ export async function withLegacyTaskTypes(project, tasks) {
   });
 }
 
+async function runAcceptanceResults(dir, project, tasks) {
+  let saved;
+  try {
+    saved = await readJson(path.join(dir, "out", "metrics.json"));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    if (!/^[\w-]+$/.test(project)) throw new Error("无效的实验项目");
+    const acceptance = [];
+    for (const task of tasks) {
+      acceptance.push(await gradeTask(task, dir, path.join(experimentsDir, "projects", project)));
+    }
+    return acceptance;
+  }
+  const results = saved?.acceptance;
+  if (!Array.isArray(results) || results.length !== tasks.length || tasks.some((task, i) => {
+    const result = results[i];
+    return result?.key !== task.key || typeof result.passed !== "boolean"
+      || result.command !== (task.acceptanceCommand ?? task.acceptance)
+      || (result.hiddenCommand ?? null) !== (task.hiddenCheck ?? null)
+      || (task.hiddenCheck && (typeof result.publicPassed !== "boolean" || typeof result.hiddenPassed !== "boolean"));
+  })) throw new Error("已保存的验收结果不完整或与该轮任务不符");
+  return results;
+}
+
 export async function analyze(dir) {
   const out = path.join(dir, "out");
   const [metadata, tasks, events, runs, board, actions] = await Promise.all(
@@ -292,11 +317,7 @@ export async function analyze(dir) {
   );
   metadata.runModelEvidence = await readRunModelEvidence(metadata, { events, runs });
   const prices = metadata.pricingEnabled ? await loadPrices(path.join(out, "prices.json")) : undefined;
-  const acceptance = [];
-  for (const task of tasks) {
-    if (!/^[\w-]+$/.test(metadata.project)) throw new Error("无效的实验项目");
-    acceptance.push(await gradeTask(task, dir, path.join(experimentsDir, "projects", metadata.project)));
-  }
+  const acceptance = await runAcceptanceResults(dir, metadata.project, tasks);
   const typedTasks = await withLegacyTaskTypes(metadata.project, tasks);
   const metrics = calculateMetrics({ metadata, tasks: typedTasks, events: mergedCommitFiles(dir, events), runs, board, actions, acceptance, prices });
   await writeJson(path.join(out, "metrics.json"), metrics);
