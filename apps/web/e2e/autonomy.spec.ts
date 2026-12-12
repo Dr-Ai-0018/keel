@@ -10,17 +10,17 @@ const MOCK = "/?loop=mock&tick=300";
 async function open(page: Page, url = MOCK) {
   await page.goto(url);
   await expect(page.getByRole("status").first()).toHaveText(/实时/, { timeout: 15_000 });
-  await expect(page.getByText("模拟内核", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 async function createCard(page: Page, title: string, opts: { summary?: string; selfClaim?: boolean; review?: "用户复核" | "成员互审" | "免复核" } = {}): Promise<Locator> {
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const sheet = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const sheet = page.getByRole("dialog", { name: "新建任务" });
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill(opts.summary ?? "e2e：自治");
   if (opts.selfClaim) await sheet.getByLabel("允许成员自己领").check();
   if (opts.review) await sheet.getByLabel("复核方式").selectOption({ label: opts.review });
-  await sheet.getByRole("button", { name: "建卡", exact: true }).click();
+  await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
   return drawer;
@@ -278,12 +278,12 @@ test("settings changed elsewhere: the poll keeps the top bar and an open setting
 test("a member we have no short name for shows its registered name everywhere, never its id", async ({ page }) => {
   await open(page, "/?loop=mock&tick=300&reviewer=1");
   const title = `复核清单 ${Date.now()}`;
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const create = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const create = page.getByRole("dialog", { name: "新建任务" });
   await create.getByLabel("标题").fill(title);
   await create.getByLabel("复核方式").selectOption({ label: "成员互审" });
   await create.getByLabel("复核人（可选）").selectOption({ label: "复核员" });
-  await create.getByRole("button", { name: "建卡", exact: true }).click();
+  await create.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
 
   // Recommendation and the autonomy summary.
@@ -330,13 +330,13 @@ test("worktree conflict: approving reports it in Chinese, the drawer lists the f
   await expect(page.getByRole("dialog", { name: `工作副本合并冲突：${title}` })).toBeVisible();
 });
 
-test("a kernel without the M6a routes: budget and recommendation grey out with a hint, assigning still works", async ({ page }) => {
+test("manual assignment works when budget settings and recommendations are unavailable", async ({ page }) => {
   await open(page, `${MOCK}&m6=0`);
   const pill = page.getByRole("banner").getByRole("button", { name: /自治与预算/ });
   await expect(pill).toBeDisabled();
-  await expect(pill).toContainText("内核尚未支持");
-  const drawer = await createCard(page, `旧内核 M6 ${Date.now()}`);
-  await expect(drawer.getByRole("group", { name: "秘书推荐" })).toContainText("内核尚未支持");
+  await expect(pill).toContainText("暂不可用");
+  const drawer = await createCard(page, `手动分配 ${Date.now()}`);
+  await expect(drawer.getByRole("group", { name: "秘书推荐" })).toContainText("暂不可用");
   await drawer.getByRole("button", { name: "派活" }).click();
   await expect(drawer.getByRole("status")).toContainText("运行中");
 });

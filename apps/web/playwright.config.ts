@@ -1,8 +1,23 @@
 import { defineConfig, devices } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 // Isolated ports so the smoke run never shares a ledger with a running dev:demo.
 const KERNEL_PORT = 4319;
 const WEB_PORT = 5174;
+const PROJECT_PORT = 4320;
+const PROJECT_WEB_PORT = 5175;
+const projectDir = path.resolve(import.meta.dirname, "../../temp", `web-project-${randomUUID()}`);
+
+function webServer(port: number, kernelPort: number) {
+  return {
+    command: `npx vite --port ${port} --strictPort --host 127.0.0.1 --bypass-lock`,
+    url: `http://127.0.0.1:${port}`,
+    env: { KEEL_KERNEL_URL: `http://127.0.0.1:${kernelPort}` },
+    reuseExistingServer: false,
+    timeout: 30_000,
+  };
+}
 
 export default defineConfig({
   testDir: "./e2e",
@@ -29,12 +44,21 @@ export default defineConfig({
       reuseExistingServer: false,
       timeout: 30_000,
     },
+    webServer(WEB_PORT, KERNEL_PORT),
     {
-      command: `npx vite --port ${WEB_PORT} --strictPort --host 127.0.0.1 --bypass-lock`,
-      url: `http://127.0.0.1:${WEB_PORT}`,
-      env: { KEEL_KERNEL_URL: `http://127.0.0.1:${KERNEL_PORT}` },
+      command: "node ../../packages/kernel/src/index.ts",
+      url: `http://127.0.0.1:${PROJECT_PORT}/api/health`,
+      env: {
+        KEEL_HOST: "127.0.0.1",
+        KEEL_PORT: String(PROJECT_PORT),
+        KEEL_DB_PATH: path.join(projectDir, "keel.sqlite"),
+        KEEL_WORKSPACE_DIR: path.join(projectDir, "workspace"),
+        KEEL_AGENTS_CONFIG: path.join(import.meta.dirname, "e2e/local-agents.json"),
+        KEEL_AUTO_WAKE: "0",
+      },
       reuseExistingServer: false,
       timeout: 30_000,
     },
+    webServer(PROJECT_WEB_PORT, PROJECT_PORT),
   ],
 });

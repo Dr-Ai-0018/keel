@@ -47,7 +47,7 @@ export class ApiError extends Error {
   }
 }
 
-export const UNSUPPORTED_HINT = "内核尚未支持";
+export const UNSUPPORTED_HINT = "暂不可用";
 
 /** Kernel reasons whose English message a person should not have to read. */
 const CODE_TEXT: Record<string, string> = {
@@ -60,7 +60,7 @@ const CODE_TEXT: Record<string, string> = {
   ITEM_ALREADY_RESOLVED: "这张卡已经完成了",
   SLICE_ALREADY_OWNED: "这张卡已经被别的成员认领，先让它放下再派",
   RUN_NOT_CANCELLABLE: "这次运行已经结束，不用再取消",
-  INVALID_KEEL_NODE: "龙骨结构字段有误",
+  INVALID_KEEL_NODE: "任务结构字段有误",
   INVALID_KEEL_KIND: "请选择里程碑或任务",
   INVALID_KEEL_LANE: "请选择主线、支线或试验",
   KEEL_PARENT_NOT_FOUND: "父卡找不到了，刷新后再选",
@@ -72,8 +72,8 @@ const CODE_TEXT: Record<string, string> = {
 };
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
-export function errorText(err: unknown, fallback: string, unsupported = "这个操作要等内核闭环（P1）上线"): string {
-  if (err instanceof ApiError && err.unsupported) return `${UNSUPPORTED_HINT}：${unsupported}`;
+export function errorText(err: unknown, fallback: string): string {
+  if (err instanceof ApiError && err.unsupported) return "当前连接不支持此操作";
   if (err instanceof ApiError && err.code && CODE_TEXT[err.code]) return CODE_TEXT[err.code]!;
   return err instanceof Error ? err.message : fallback;
 }
@@ -107,6 +107,9 @@ function query(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
+  health: () => request<{ demo?: boolean }>("/api/health"),
+  setIntent: (title: string, summary: string, payload?: Record<string, unknown>) =>
+    request<{ item: BoardItem }>("/api/intent", { method: "POST", json: { title, summary, payload } }),
   agents: () => request<{ agents: AgentDescriptor[] }>("/api/agents").then((r) => r.agents),
   board: () => request<{ items: BoardItem[] }>("/api/board").then((r) => r.items),
   async keel(): Promise<KeelNodeMeta[] | null> {

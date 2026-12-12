@@ -1,0 +1,7 @@
+{
+  "agents": [
+    { "id": "local-member", "name": "本地成员", "role": "member", "adapter": "mock", "capabilities": [] }
+  ],
+  "autonomy": { "enabled": false, "secretaryBrainAgentId": null },
+  "worktree": { "enabled": false }
+}

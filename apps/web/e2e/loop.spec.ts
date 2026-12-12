@@ -9,17 +9,17 @@ const MOCK = "/?loop=mock&tick=200";
 async function open(page: Page, url = MOCK) {
   await page.goto(url);
   await expect(page.getByRole("status").first()).toHaveText(/实时/, { timeout: 15_000 });
-  await expect(page.getByText("模拟内核", { exact: true })).toBeVisible();
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 /** Create a card from the top bar; the new card's drawer opens by itself. */
 async function createCard(page: Page, title: string, parent?: string): Promise<Locator> {
-  await page.getByRole("banner").getByRole("button", { name: "建卡" }).click();
-  const sheet = page.getByRole("dialog", { name: "建一张卡" });
+  await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
+  const sheet = page.getByRole("dialog", { name: "新建任务" });
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill("e2e：闭环冒烟");
-  if (parent) await sheet.getByLabel("挂在哪").selectOption({ label: parent });
-  await sheet.getByRole("button", { name: "建卡", exact: true }).click();
+  if (parent) await sheet.getByLabel("上级任务或里程碑").selectOption({ label: parent });
+  await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
   return drawer;
@@ -92,7 +92,7 @@ test("assign → run → submit → send back → re-run → approve → ticked 
 
   // Done only once approved: the keel ticks it.
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "龙骨", exact: true }).click();
+  await page.getByRole("button", { name: "计划", exact: true }).click();
   const bone = page.locator(`[data-state][aria-label^="${title}："]`).first();
   await expect(bone).toHaveAttribute("data-state", "done", { timeout: 10_000 });
 });
@@ -138,7 +138,7 @@ test("a kernel without the loop routes: controls grey out with a hint, nothing b
   await open(page, "/?loop=mock&legacy=1");
   // Creating still works (existing route); the drawer then says the loop is not there yet.
   const drawer = await createCard(page, `旧内核 ${Date.now()}`);
-  await expect(drawer).toContainText("内核尚未支持");
+  await expect(drawer).toContainText("任务分配、复核和运行记录暂不可用");
   await expect(drawer.getByRole("button", { name: "派活" })).toBeDisabled();
   await expect(drawer.getByRole("list", { name: "运行记录" })).toHaveCount(0);
 });

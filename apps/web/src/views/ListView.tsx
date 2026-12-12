@@ -46,7 +46,7 @@ export function ListView() {
   if (!loaded) {
     return (
       <div className="grid h-full place-items-center px-6 text-center text-[13.5px] text-ink-2">
-        {error ?? "正在读取共享背景…"}
+        {error ?? "正在加载项目…"}
       </div>
     );
   }
@@ -57,7 +57,7 @@ export function ListView() {
         <div className="min-w-0 space-y-6">
           {intent && (
             <section aria-labelledby="list-intent" className="rounded-[14px] border-[1.5px] border-intent bg-surface p-4">
-              <div className="text-[12px] font-medium text-intent">原始构想 · 人类锚点</div>
+              <div className="text-[12px] font-medium text-intent">项目目标</div>
               <h2 id="list-intent" className="mt-1 text-[18px] font-semibold">
                 <button type="button" className="text-left hover:underline" onClick={(e) => ui.openItem(intent.id, { returnFocus: e.currentTarget })}>
                   {intent.title}

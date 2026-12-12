@@ -21,6 +21,7 @@ export interface AgentRun {
 
 export interface SocietyState {
   connection: ConnectionState;
+  demo: boolean;
   loaded: boolean;
   error: string | null;
   items: KeelBoard;
@@ -28,6 +29,7 @@ export interface SocietyState {
   briefings: SecretaryBriefing[];
   /** Most recent ledger events, ascending by seq. */
   events: LedgerEvent[];
+  decisionRounds: ReadonlyMap<string, number>;
   lastSeq: number;
   running: Record<string, AgentRun>;
   /** Every run the ledger has mentioned, by runId (core loop). */
@@ -82,6 +84,17 @@ function boardSnapshot(items: BoardItem[], keelNodes: KeelBoard["keelNodes"]): K
   return Object.assign(new Map(items.map((item) => [item.id, item])), { keelNodes });
 }
 
+// Count all follow-up requests, including those outside the visible history window.
+function decisionRounds(events: LedgerEvent[], previous: ReadonlyMap<string, number> = new Map()) {
+  let rounds: Map<string, number> | undefined;
+  for (const event of events) {
+    if (event.kind !== "sovereign.decided" || event.payload.action !== "debate" || !event.refId) continue;
+    rounds ??= new Map(previous);
+    rounds.set(event.refId, (rounds.get(event.refId) ?? 1) + 1);
+  }
+  return rounds ?? previous;
+}
+
 function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {}): Record<string, AgentRun> {
   const running = { ...base };
   for (const event of events) {
@@ -103,12 +116,14 @@ function deriveRunning(events: LedgerEvent[], base: Record<string, AgentRun> = {
 export class SocietyStore {
   private state: SocietyState = {
     connection: "connecting",
+    demo: false,
     loaded: false,
     error: null,
     items: new Map(),
     agents: [],
     briefings: [],
     events: [],
+    decisionRounds: new Map(),
     lastSeq: 0,
     running: {},
     runs: {},
@@ -212,7 +227,9 @@ export class SocietyStore {
       });
     }
     source.onerror = () => {
-      if (this.stopped) return;
+      if (this.stopped || this.source !== source) return;
+      // Native retries reopen the same EventSource, possibly against a different kernel.
+      started = false;
       this.set({ connection: this.state.loaded ? "reconnecting" : "connecting" });
       if (source.readyState === 2 /* EventSource.CLOSED */) {
         this.retryTimer = setTimeout(() => this.connect(), this.retryDelay);
@@ -224,7 +241,9 @@ export class SocietyStore {
 
   private async bootstrap(): Promise<void> {
     try {
-      const [agents, items, briefings, nodes] = await Promise.all([api.agents(), api.board(), api.briefings(), api.keel()]);
+      const [agents, items, briefings, nodes, health] = await Promise.all([
+        api.agents(), api.board(), api.briefings(), api.keel(), api.health(),
+      ]);
       const history: LedgerEvent[] = [];
       let after = 0;
       for (;;) {
@@ -239,12 +258,14 @@ export class SocietyStore {
       this.bootstrapped = true;
       this.set({
         loaded: true,
+        demo: health.demo === true,
         error: null,
         connection: "live",
         agents,
         items: board,
         briefings,
         events: history.slice(-EVENT_WINDOW),
+        decisionRounds: decisionRounds(history),
         lastSeq,
         running: deriveRunning(history),
         runs: foldRuns(history),
@@ -299,7 +320,7 @@ export class SocietyStore {
           this.catchingUp = false;
           this.bootstrapped = false;
           this.pending = [];
-          this.set({ lastSeq: 0, events: [], running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
+          this.set({ lastSeq: 0, events: [], decisionRounds: new Map(), running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
           await this.bootstrap();
           return;
         }
@@ -310,11 +331,11 @@ export class SocietyStore {
         if (page.length < 500) break;
       }
       if (refreshSnapshots) {
-        const [agents, items, briefings, nodes] = await Promise.all([
-          api.agents(), api.board(), api.briefings(), this.state.items.keelNodes ? undefined : api.keel(),
+        const [agents, items, briefings, nodes, health] = await Promise.all([
+          api.agents(), api.board(), api.briefings(), this.state.items.keelNodes ? undefined : api.keel(), api.health(),
         ]);
         const structure = nodes ? new Map(nodes.map((node) => [node.itemId, node])) : this.state.items.keelNodes;
-        this.set({ agents, items: boardSnapshot(items, structure), briefings });
+        this.set({ agents, items: boardSnapshot(items, structure), briefings, demo: health.demo === true });
         void this.refreshAutonomy();
       }
       this.set({ connection: "live", error: null });
@@ -336,6 +357,7 @@ export class SocietyStore {
       items: structure === board.keelNodes ? board : Object.assign(new Map(board), { keelNodes: structure }),
       events,
       lastSeq: fresh.at(-1)!.seq,
+      decisionRounds: decisionRounds(fresh, this.state.decisionRounds),
       running: deriveRunning(fresh, this.state.running),
       runs: foldRuns(fresh, this.state.runs),
       autonomyLedger: foldAutonomy(fresh, this.state.autonomyLedger),

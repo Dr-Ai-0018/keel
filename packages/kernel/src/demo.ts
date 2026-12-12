@@ -1,6 +1,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { AgentDescriptor, BoardItem, DivergenceOption, KeelPayload } from "@keel/shared";
+import type { BoardItem, DivergenceOption, KeelPayload } from "@keel/shared";
+import { logStoragePaths } from "./config/index.ts";
 import { createKernel, type KeelKernel } from "./kernel.ts";
 import { createHttpServer } from "./api/server.ts";
 
@@ -282,8 +283,8 @@ export function createDemoSociety(kernel: KeelKernel, random: () => number = Mat
 
 export function createDemoKernel(options: { simulateThinking?: boolean } = {}): KeelKernel {
   const simulateThinking = options.simulateThinking ?? true;
-  const kernel = createKernel(
-    { dbPath: ":memory:" },
+  return createKernel(
+    { dbPath: ":memory:", demo: true },
     {
       autoWake: true,
       maxAutoWakeHops: 2,
@@ -296,13 +297,6 @@ export function createDemoKernel(options: { simulateThinking?: boolean } = {}): 
       },
     },
   );
-  for (const agent of kernel.runtime.listAgents()) {
-    if ((MEMBER_IDS as readonly string[]).includes(agent.id)) {
-      const mocked: AgentDescriptor = { ...agent, adapter: "mock" };
-      kernel.runtime.registerAgent(mocked);
-    }
-  }
-  return kernel;
 }
 
 async function main(): Promise<void> {
@@ -315,6 +309,7 @@ async function main(): Promise<void> {
 
   server.listen(kernel.config.port, kernel.config.host, () => {
     console.log(`Keel demo society listening at http://${kernel.config.host}:${kernel.config.port}`);
+    logStoragePaths(kernel.config);
     console.log("All members run on the mock adapter; data lives in memory only.");
   });
 

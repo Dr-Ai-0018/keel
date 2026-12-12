@@ -187,7 +187,7 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
           )}
         </div>
       )}
-      {state.phase === "unsupported" && <p className="mt-1 text-[12px] text-ink-3">{UNSUPPORTED_HINT}：秘书推荐要等内核 M6a，先手动选人。</p>}
+      {state.phase === "unsupported" && <p className="mt-1 text-[12px] text-ink-3">成员推荐{UNSUPPORTED_HINT}，请手动选择负责人。</p>}
       {state.phase === "error" && <p className="mt-1 text-[12px] text-ink-3">推荐没拿到（{state.text}），手动选人照常派活。</p>}
       {state.phase === "done" && (
         <>
@@ -353,7 +353,7 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
       </button>
       {open && (
         <div id={bodyId} className="border-t border-line px-3 py-2.5">
-          {unsupported && <p className="mb-2 text-[12px] text-ink-3">{UNSUPPORTED_HINT}：自治设置要等内核 M6a。</p>}
+          {unsupported && <p className="mb-2 text-[12px] text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
           {locked && !unsupported && <p className="mb-2 text-[12px] text-ink-3">这张卡已经不在进行中，自治设置不再起作用。</p>}
           <AutonomyFields value={own} onChange={(next) => void save(next)} disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
           {config && !config.enabled && !unsupported && <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">自治总开关关着：成员不会来自领。在顶栏「自治与预算」里打开。</p>}

@@ -118,7 +118,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
       const tokenCtx = resolveAuth(req, kernel);
 
       if (method === "GET" && pathname === "/api/health") {
-        sendJson(req, res, 200, { ok: true, service: "keel-kernel", version: "0.1.0" });
+        sendJson(req, res, 200, { ok: true, service: "keel-kernel", version: "0.1.0", demo: kernel.config.demo });
         return;
       }
 

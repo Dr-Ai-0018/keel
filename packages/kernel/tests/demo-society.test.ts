@@ -71,7 +71,9 @@ test("demo society produces claims, artifacts, mail and eventually a divergence 
     for (const kind of ["owner.claimed", "run.started", "item.created", "divergence.opened", "briefing.created"]) {
       assert.ok(kinds.has(kind as never), `expected ${kind} in demo ledger`);
     }
-    assert.ok(kernel.runtime.listAgents().every((agent) => agent.role === "secretary" || agent.adapter === "mock"));
+    assert.equal(kernel.config.demo, true);
+    assert.equal(kernel.config.dbPath, ":memory:");
+    assert.ok(kernel.runtime.listAgents().every((agent) => agent.adapter === "mock"));
   } finally {
     kernel.close();
   }

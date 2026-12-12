@@ -166,7 +166,7 @@ export function deriveFromBoard(items: KeelBoard, running: Record<string, AgentR
   const root: KeelNode = {
     id: "keel:root",
     kind: "root",
-    title: intent?.title ?? "还没有原始构想",
+    title: intent?.title ?? "尚未设置项目目标",
     itemId: intent?.id,
     state: "todo",
     lane: "main",

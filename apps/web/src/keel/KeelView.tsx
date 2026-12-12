@@ -628,7 +628,7 @@ function HeadCard({ focus, isRoot, onOpen }: { focus: KeelNode; isRoot: boolean;
     >
       <span className="flex items-center gap-1 text-[10.5px] font-medium text-intent">
         <Compass size={11} strokeWidth={2} aria-hidden="true" />
-        {isRoot ? "原始构想" : focus.tag ? `${focus.tag} · 从这里钻进来` : "从这里钻进来"}
+        {isRoot ? "项目目标" : focus.tag ? `${focus.tag} · 当前层级` : "当前层级"}
       </span>
       <span className="mt-0.5 line-clamp-2 block text-[12.5px] leading-[1.35] font-semibold">{focus.title}</span>
     </button>

@@ -11,6 +11,7 @@ async function writeArtifact(request: import("@playwright/test").APIRequestConte
 
 async function waitLive(page: Page) {
   await expect(page.getByRole("status")).toHaveText(/实时/, { timeout: 15_000 });
+  await expect(page.getByRole("banner").getByText("演示数据", { exact: true })).toBeVisible();
 }
 
 test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {
@@ -43,6 +44,17 @@ test("after a dropped stream the ground catches up on what it missed", async ({ 
     } as typeof EventSource;
   });
   await page.goto("/");
+  await waitLive(page);
+
+  // A native retry emits open on the original stream, without constructing a new one.
+  const health = page.waitForResponse("**/api/health");
+  await page.evaluate(() => {
+    const streams = (window as unknown as { __keelStreams: EventSource[] }).__keelStreams;
+    const stream = streams.find((es) => es.readyState === EventSource.OPEN)!;
+    stream.dispatchEvent(new Event("error"));
+    stream.dispatchEvent(new Event("open"));
+  });
+  expect(await (await health).json()).toMatchObject({ demo: true });
   await waitLive(page);
 
   // Refuse new streams, then drop the open one the way a network blip would.

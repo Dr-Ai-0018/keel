@@ -24,8 +24,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
       <SideHandles />
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-intent">
         <Compass size={14} strokeWidth={2} aria-hidden="true" />
-        <span>原始构想</span>
-        <span className="font-normal text-intent/70">· 人类锚点</span>
+        <span>项目目标</span>
         <span className="ml-auto font-normal text-ink-3 tabular-nums">v{versions}</span>
       </div>
       <div className="mt-1.5 text-[18px] leading-snug font-semibold text-ink">{item.title}</div>

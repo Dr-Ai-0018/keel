@@ -102,7 +102,7 @@ export function createKernel(
   runtime.registerAdapter(new PiCliAdapter());
 
   for (const agent of projectConfig.agents) {
-    runtime.registerAgent(agent);
+    runtime.registerAgent(config.demo ? { ...agent, adapter: "mock" } : agent);
   }
   board.migrateLegacyDoneTasks();
   runtime.recoverInterruptedRuns();

@@ -16,7 +16,7 @@ const CONNECTION: Record<ConnectionState, { dot: string; text: string }> = {
 
 /**
  * Always on: "已用 / 上限" for the limit closest to running out, and the way into the autonomy settings.
- * Out of budget it turns red and says so; on a kernel without M6a it greys out.
+ * Out of budget it turns red and says so; unavailable controls are disabled.
  */
 function BudgetPill() {
   const ui = useUi();
@@ -25,7 +25,7 @@ function BudgetPill() {
   const autonomy = useSociety((s) => s.autonomy);
   if (support === "no") {
     return (
-      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3" title={`${UNSUPPORTED_HINT}：自治与预算要等内核 M6a`} aria-label={`自治与预算：${UNSUPPORTED_HINT}`}>
+      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-[12px] text-ink-3" title="当前连接不支持自治与预算设置" aria-label={`自治与预算：${UNSUPPORTED_HINT}`}>
         <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
         预算 · {UNSUPPORTED_HINT}
       </button>
@@ -60,45 +60,55 @@ function BudgetPill() {
   );
 }
 
-export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
+export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>; empty: boolean }) {
   const ui = useUi();
   const connection = useSociety((s) => s.connection);
+  const demo = useSociety((s) => s.demo);
+  const sample = ui.view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const items = useSociety((s) => s.items);
   const intent = [...items.values()].find((item) => item.zone === "intent" && item.status === "active");
   const status = CONNECTION[connection];
 
   return (
-    <header className="flex h-12 shrink-0 items-center gap-3 border-b border-line bg-surface/80 px-4 backdrop-blur-sm">
-      <div className="flex min-w-0 items-baseline gap-2.5">
+    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface/80 px-4 py-1.5 backdrop-blur-sm">
+      <div className="flex min-w-48 flex-1 items-center gap-2.5">
         <span className="text-[15px] font-semibold tracking-tight">Keel</span>
+        {(demo || LOOP_MOCK || sample) && (
+          <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-[12px] font-medium leading-5 text-attention"
+            title={LOOP_MOCK ? "刷新页面后重置演示数据" : demo ? "重启演示内核后重置数据" : "当前视图展示示例，操作仍会写入已连接的项目"}>
+            演示数据
+          </span>
+        )}
         {intent && (
           <button
             type="button"
             onClick={(event) => ui.openItem(intent.id, { returnFocus: event.currentTarget })}
             className="min-w-0 truncate text-[13px] text-ink-2 hover:text-ink"
-            title="查看原始构想"
+            title="查看项目目标"
           >
             {intent.title}
           </button>
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-1">
-        {LOOP_MOCK && (
-          <span className="mr-1 rounded-full bg-attention-soft px-2 text-[11.5px] leading-[20px] font-medium text-attention" title="网页内的模拟内核，数据刷新即丢；去掉地址里的 ?loop=mock 回到真实内核">
-            模拟内核
-          </span>
-        )}
+      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
         <span className="mr-2 flex items-center gap-1.5 text-[12px] text-ink-2" role="status" aria-live="polite">
           <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
           {status.text}
         </span>
         <BudgetPill />
-        <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
-          <Plus size={15} strokeWidth={2} aria-hidden="true" />
-          建卡
-        </button>
-        {ui.view === "canvas" && (
+        {connection === "live" && !empty && !sample && (
+          <>
+            <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
+              {intent ? "修改项目目标" : "设置项目目标"}
+            </button>
+            <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
+              <Plus size={15} strokeWidth={2} aria-hidden="true" />
+              新建任务
+            </button>
+          </>
+        )}
+        {!empty && ui.view === "canvas" && (
           <>
             <button type="button" className="icon-btn" aria-label="回到全景" title="回到全景" onClick={() => canvas.current?.overview()}>
               <Maximize size={16} strokeWidth={1.75} />
@@ -118,7 +128,7 @@ export function TopBar({ canvas }: { canvas: RefObject<CanvasApi | null> }) {
           {(
             [
               ["canvas", "画布", MapIcon],
-              ["keel", "龙骨", GitCommitHorizontal],
+              ["keel", "计划", GitCommitHorizontal],
               ["list", "列表", LayoutList],
             ] as const
           ).map(([value, label, Icon]) => (

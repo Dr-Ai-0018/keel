@@ -17,6 +17,7 @@ type Action = SovereignActionType;
 export function DecisionTheater({ divergenceId, onClose }: { divergenceId: string; onClose: () => void }) {
   const item = useSociety((s) => s.items.get(divergenceId)) as BoardItem<DivergencePayload> | undefined;
   const agents = useSociety((s) => s.agents);
+  const round = useSociety((s) => s.decisionRounds.get(divergenceId) ?? 1);
   const reduce = useReducedMotion();
   const headingId = useId();
   const noteId = useId();
@@ -34,7 +35,6 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
   if (!item) return null;
   const options = Array.isArray(item.payload.options) ? item.payload.options : [];
   const resolved = item.status !== "active";
-  const debating = item.payload.resolution?.action === "debate";
 
   const submit = async (action: Action) => {
     if (action === "adopt" && !chosen) {
@@ -62,8 +62,8 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
         action === "adopt"
           ? `已采纳「${label}」，反对理由一并存档`
           : action === "debate"
-            ? "追问已发回双方，再辩一轮"
-            : "已开实验切片，反对意见完整保留",
+            ? "已将追问发送给参与讨论的成员"
+            : "已创建实验任务并保留反对意见",
       );
       onClose();
     } catch (err) {
@@ -92,13 +92,13 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
     >
       <header className="flex items-start gap-3 px-5 pt-4">
         <div className="min-w-0 flex-1">
-          <div className="eyebrow">决策剧场 · 天晴小秘书已整理各方论据{debating ? " · 第 2 轮" : ""}</div>
+          <div className="eyebrow">{resolved ? "已决定" : "待你决定"} · 第 {round} 轮</div>
           <h2 id={headingId} className="mt-0.5 text-[17px] leading-snug font-semibold">
             {item.title}
           </h2>
           {item.summary && <p className="mt-0.5 text-[13px] text-ink-2">{item.summary}</p>}
         </div>
-        <button type="button" className="icon-btn -mr-2" aria-label="稍后再说，关闭剧场" onClick={onClose}>
+        <button type="button" className="icon-btn -mr-2" aria-label="关闭决策面板" onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
         </button>
       </header>

@@ -71,7 +71,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   );
 
   const reviewing = item.status === "active" && item.ownerState === "reviewing";
-  // M6a: a member is reviewing it now; the human review box waits until it answers (or doesn't).
+  // Wait for the assigned reviewer before offering manual review.
   const peerLive = reviewing ? peerReviewing(latest) : null;
   const config = useSociety((s) => s.autonomy);
   const peerCard = resolveAutonomy(item, config).review === "peer";
@@ -96,7 +96,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
     <section ref={sectionRef} aria-label="派活与复核" className="mt-3 space-y-2.5">
       {unsupported && (
         <p className="rounded-[8px] border border-dashed border-line-strong px-3 py-2 text-[12.5px] text-ink-3">
-          {UNSUPPORTED_HINT}：派活、复核和运行记录要等内核闭环（P1）上线。想先试界面，在地址后面加 <code className="font-mono">?loop=mock</code>。
+          任务分配、复核和运行记录{UNSUPPORTED_HINT}。
         </p>
       )}
 
@@ -268,7 +268,7 @@ function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item
       </div>
       {peer && !legacy && <p className="mt-0.5 text-[11.5px] text-ink-2">这张卡是成员互审，但现在没有成员在审（没给出结论、升级给你，或者没能开审），由你来定。</p>}
       {legacy ? (
-        <p className="mt-1 text-[12.5px] text-ink-2">这张卡在旧流程里被"放下为完成"，没有经过复核，所以还不算完成。内核支持复核后可以在这里通过或打回。</p>
+        <p className="mt-1 text-[12.5px] text-ink-2">这项任务已提交，但缺少复核记录，暂时无法确认完成。</p>
       ) : (
         summary && <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-ink">{summary}</p>
       )}

@@ -26,8 +26,17 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
   await page.keyboard.press("Enter");
 
   const theater = page.getByRole("dialog");
-  await expect(theater.getByText("决策剧场", { exact: false })).toBeVisible();
+  await expect(theater.getByText("待你决定 · 第 1 轮")).toBeVisible();
   await expect(theater.getByRole("heading", { name: topic })).toBeVisible();
+
+  for (const round of [2, 3]) {
+    await theater.getByRole("textbox").fill("请补充重连失败时的处理方式");
+    await theater.getByRole("button", { name: "继续辩论一轮" }).click();
+    await expect(theater).toBeHidden();
+    if (round === 3) await page.reload();
+    await decide.click();
+    await expect(theater.getByText(`待你决定 · 第 ${round} 轮`)).toBeVisible();
+  }
 
   // Adopting without a choice is refused inline.
   await theater.getByRole("button", { name: "采纳所选方案" }).click();

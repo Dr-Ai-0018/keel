@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 export interface KernelConfig {
+  demo: boolean;
   host: string;
   port: number;
   dbPath: string;
@@ -46,17 +47,28 @@ function loadDotEnvIfPresent(envFilePath: string): void {
   }
 }
 
+function findWorkspaceRoot(): string {
+  let dir = import.meta.dirname;
+  while (!fs.existsSync(path.join(dir, "pnpm-workspace.yaml"))) {
+    const parent = path.dirname(dir);
+    if (parent === dir) throw new Error("Cannot locate pnpm-workspace.yaml from the kernel directory.");
+    dir = parent;
+  }
+  return dir;
+}
+
 export function loadConfig(overrides: Partial<KernelConfig> = {}): KernelConfig {
-  const rootDir = process.cwd();
+  const rootDir = findWorkspaceRoot();
   loadDotEnvIfPresent(path.join(rootDir, ".env"));
+  const dbPath = overrides.dbPath ?? process.env.KEEL_DB_PATH ?? "data/keel.sqlite";
 
   const config: KernelConfig = {
+    demo: overrides.demo ?? false,
     host: overrides.host ?? process.env.KEEL_HOST ?? "127.0.0.1",
     port: overrides.port ?? Number(process.env.KEEL_PORT ?? 4318),
-    dbPath: overrides.dbPath ?? process.env.KEEL_DB_PATH ?? path.join(rootDir, "data", "keel.sqlite"),
-    workspaceDir: overrides.workspaceDir ?? process.env.KEEL_WORKSPACE_DIR ?? path.join(rootDir, "workspace"),
-    agentsConfigPath:
-      overrides.agentsConfigPath ?? process.env.KEEL_AGENTS_CONFIG ?? path.join(rootDir, "keel.agents.json"),
+    dbPath: dbPath === ":memory:" ? dbPath : path.resolve(rootDir, dbPath),
+    workspaceDir: path.resolve(rootDir, overrides.workspaceDir ?? process.env.KEEL_WORKSPACE_DIR ?? "workspace"),
+    agentsConfigPath: path.resolve(rootDir, overrides.agentsConfigPath ?? process.env.KEEL_AGENTS_CONFIG ?? "keel.agents.json"),
     defaultRunTimeoutMs: overrides.defaultRunTimeoutMs ?? Number(process.env.KEEL_RUN_TIMEOUT_MS ?? 10_800_000),
     maxBodyBytes: overrides.maxBodyBytes ?? Number(process.env.KEEL_MAX_BODY_BYTES ?? 1_048_576),
   };
@@ -72,4 +84,10 @@ export function loadConfig(overrides: Partial<KernelConfig> = {}): KernelConfig 
   }
 
   return config;
+}
+
+export function logStoragePaths(config: KernelConfig): void {
+  const file = config.agentsConfigPath;
+  console.log(`SQLite: ${config.dbPath}`);
+  console.log(`Agent configuration: ${file}${fs.statSync(file, { throwIfNoEntry: false })?.isFile() ? "" : " (using defaults)"}`);
 }

@@ -11,7 +11,8 @@ import { AutonomySheet } from "../loop/AutonomySheet";
 import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
 import { KeelView } from "../keel/KeelView";
-import { society } from "../store/society";
+import { society, useSociety } from "../store/society";
+import { EmptyProject, ProjectGoalSheet } from "./ProjectGoal";
 import { SocietyCanvas, type CanvasApi } from "../canvas/SocietyCanvas";
 import { TopBar } from "./TopBar";
 import { UiContext, type UiActions, type View } from "./ui";
@@ -22,6 +23,7 @@ type Overlay =
   | { kind: "theater"; id: string; returnFocus: HTMLElement | null }
   | { kind: "create"; id: string; parent?: string; returnFocus: HTMLElement | null }
   | { kind: "settings"; id: string; returnFocus: HTMLElement | null }
+  | { kind: "goal"; id: string; returnFocus: HTMLElement }
   | null;
 
 export function App() {
@@ -36,6 +38,7 @@ export function App() {
     return window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas";
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
+  const empty = useSociety((s) => s.loaded && !s.demo && s.items.size === 0) && view !== "keel";
   const canvas = useRef<CanvasApi | null>(null);
   const secretaryAnchor = useRef<HTMLElement | null>(null);
   const onCanvasReady = useCallback((api: CanvasApi | null) => {
@@ -59,6 +62,9 @@ export function App() {
       },
       openCreate(opts) {
         setOverlay({ kind: "create", id: "create", parent: opts?.parent, returnFocus: opts?.returnFocus ?? null });
+      },
+      openGoal(returnFocus) {
+        setOverlay({ kind: "goal", id: "goal", returnFocus });
       },
       openSettings(opts) {
         setOverlay({ kind: "settings", id: "settings", returnFocus: opts?.returnFocus ?? null });
@@ -87,17 +93,20 @@ export function App() {
     <UiContext.Provider value={ui}>
       <ReactFlowProvider>
         <div className="flex h-full flex-col">
-          <TopBar canvas={canvas} />
+          <TopBar canvas={canvas} empty={empty} />
           <main className="relative min-h-0 flex-1">
-            {view === "canvas" ? (
+            {empty ? (
+              <EmptyProject />
+            ) : view === "canvas" ? (
               <SocietyCanvas onReady={onCanvasReady} onOpenItem={(id, returnFocus) => ui.openItem(id, { returnFocus })} />
             ) : view === "keel" ? (
               <KeelView />
             ) : (
               <ListView />
             )}
-            {view === "canvas" && overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
+            {!empty && view === "canvas" && overlay?.kind !== "item" && overlay?.kind !== "theater" && <SecretaryDock />}
             <AnimatePresence>
+              {overlay?.kind === "goal" && <ProjectGoalSheet key="goal" onClose={closeOverlay} />}
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}
               {overlay?.kind === "agent" && <AgentPanel key={`agent:${overlay.id}`} agentId={overlay.id} onClose={closeOverlay} />}
               {overlay?.kind === "create" && <CreateItemSheet key="create" defaultParent={overlay.parent} onClose={closeOverlay} />}
@@ -107,7 +116,7 @@ export function App() {
               )}
             </AnimatePresence>
           </main>
-          {view !== "keel" && <KeelTimeline />}
+          {!empty && view !== "keel" && <KeelTimeline />}
         </div>
         <Toaster position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>

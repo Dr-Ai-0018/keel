@@ -43,7 +43,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
 
   const submit = async () => {
     if (!title.trim()) {
-      setError("先给这张卡起个标题");
+      setError("请输入标题");
       return;
     }
     setSaving(true);
@@ -52,11 +52,11 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
     try {
       const item = await api.createItem({ title: title.trim(), summary: summary.trim(), kind: milestone ? "milestone" : "task", keel, autonomy: milestone ? undefined : autonomy });
       society.refreshNow();
-      toast.success(`已建卡「${item.title}」`);
+      toast.success(`已创建「${item.title}」`);
       // Straight to its drawer: the next step is usually to hand it to someone.
       ui.openItem(item.id);
     } catch (err) {
-      setError(errorText(err, "建卡失败"));
+      setError(errorText(err, "创建失败，请重试"));
       setSaving(false);
     }
   };
@@ -66,8 +66,8 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
       side="left"
       width={360}
       onClose={onClose}
-      eyebrow="新卡片"
-      title="建一张卡"
+      eyebrow="项目计划"
+      title={milestone ? "新建里程碑" : "新建任务"}
       footer={
         <div className="flex items-center gap-2">
           {error && (
@@ -79,7 +79,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
             取消
           </button>
           <button type="submit" form="create-item" className="btn btn-primary" disabled={saving}>
-            {saving ? "建卡中…" : "建卡"}
+            {saving ? "正在创建…" : milestone ? "创建里程碑" : "创建任务"}
           </button>
         </div>
       }
@@ -106,26 +106,26 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
               setTitle(event.target.value);
               if (error) setError(null);
             }}
-            placeholder="例如：抽屉里加运行记录"
+            placeholder="例如：整理项目需求"
           />
         </div>
         <div>
           <label htmlFor={summaryId} className="text-[12.5px] font-medium">
             描述
           </label>
-          <textarea id={summaryId} rows={4} className="field mt-1 resize-none" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="要做什么、做到什么程度算完" />
+          <textarea id={summaryId} rows={4} className="field mt-1 resize-none" value={summary} onChange={(event) => setSummary(event.target.value)} placeholder="说明任务内容和完成标准" />
         </div>
         <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
           <input type="checkbox" checked={milestone} onChange={(event) => setMilestone(event.target.checked)} />
-          这是一个里程碑（龙骨上的一根肋骨）
+          设为里程碑
         </label>
         {!milestone && (
           <div>
             <label htmlFor={parentId} className="text-[12.5px] font-medium">
-              挂在哪
+              上级任务或里程碑
             </label>
             <select id={parentId} className="field mt-1" value={parent} onChange={(event) => setParent(event.target.value)}>
-              <option value="">不挂，先放在「当前任务」</option>
+              <option value="">无</option>
               {milestones.length > 0 && (
                 <optgroup label="里程碑">
                   {milestones.map((m) => (
@@ -136,7 +136,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
                 </optgroup>
               )}
               {tasks.length > 0 && (
-                <optgroup label="作为分任务挂在">
+                <optgroup label="任务">
                   {tasks.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.label}
@@ -145,13 +145,13 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
                 </optgroup>
               )}
             </select>
-            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">挂到一张任务下面以后，那张任务就成了父卡，不能再直接派活。</p>
+            <p className="mt-1 text-[11.5px] leading-relaxed text-ink-3">添加子任务后，只能分配子任务。</p>
           </div>
         )}
         {!milestone && (
           <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
             <legend className="px-1 text-[12.5px] font-medium">自治</legend>
-            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">{UNSUPPORTED_HINT}：自治设置要等内核 M6a。</p>}
+            {autonomySupport === "no" && <p className="mb-1.5 text-[11.5px] text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
             <AutonomyFields value={autonomy} onChange={setAutonomy} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
           </fieldset>
         )}
