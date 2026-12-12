@@ -1,6 +1,6 @@
 import { formatNumber, t, localized } from "../lib/i18n";
 import type { SecretaryBriefing } from "@keel/shared";
-import { AlertTriangle, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
+import { AlertTriangle, Bot, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useUi } from "../app/ui";
@@ -86,8 +86,8 @@ export function SecretaryDock({ hidden }: { hidden: boolean }) {
         onClick={() => setUserFolded(!folded)}
         className={`flex w-full shrink-0 items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2"} hover:bg-ink/[0.02]`}
       >
-        <span ref={ui.secretaryAnchor} className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-body font-semibold text-write" aria-hidden="true">
-          {t("secretaryDock.initial")}
+        <span ref={ui.secretaryAnchor} className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-write" aria-hidden="true">
+          <Bot size={19} strokeWidth={1.75} />
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-body font-semibold">{PRODUCT_LABEL.assistant}</span>

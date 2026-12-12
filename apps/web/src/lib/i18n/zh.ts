@@ -567,7 +567,6 @@ export const zh = {
   "secretaryDock.disconnected": "连接已断开",
   "secretaryDock.pendingItems": "{value1} 项待办",
   "secretaryDock.nothingPending": "暂无待办事项",
-  "secretaryDock.initial": "秘",
   "secretaryDock.schedulingAssistant": "调度助手：{value1}。{value2}",
   "secretaryDock.expand": "展开",
   "secretaryDock.membersRunningTasksInProgress": "{value1} 名成员在运行 · {value2} 项任务进行中",
