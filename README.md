@@ -1,71 +1,84 @@
 # Keel
 
-> **轻内核 + 人类轻主导 + 前期固定秘书 + 自治蜂群社会 + 主辅异构插拔**
+Keel 是一个多成员协作工作台。你可以设置项目目标、分配任务、查看运行记录，并在成员意见不一致时选择方案。
 
-Keel 是一个面向**主动创造者**的轻量多 Agent 协作内核。它不追求把人类踢出局的“一键全自动交付”，而是通过双轨共享黑板、切片单 Owner 锁、固定秘书分歧整理与人类主权拍板机制，让人与异构 AI（Codex、Claude Code、Pi 以及 Python 等专项 Worker）在保持各自独立性的同时共同推进项目与成长。
+## 打开真实项目
 
-架构详情见 [ARCHITECTURE.md](./ARCHITECTURE.md)。
-
-## 目录结构
-
-- `packages/shared`：前后端与外部 Worker 共用的 TypeScript 协议与类型。
-- `packages/kernel`：基于 Node 24 原生 `node:sqlite`（WAL 模式）与 `node:http` 的轻内核、固定秘书、Harness 适配器与超薄 CLI。
-- `apps/web`：蜂群社会画布。共享背景即画布，原始构想居中，成员走到自己持有的切片上，读写与邮件以脉冲呈现；秘书停在人身边，只在分歧、阻塞、高光时亮信标，人类在决策剧场里拍板。
-- `workers/`：语言无关的“辅”能力扩展位（如 Python PyTorch / 科研脚本 / 检索服务）。
-- `workspace/`：项目真实文件产物区。
-
-## 快速开始
-
-前置要求：`Node.js >= 24`、`pnpm`。
+安装 Node.js 24 或更高版本和 pnpm。在仓库根目录打开两个终端。在第一个终端安装依赖并启动内核。
 
 ```powershell
 pnpm install
-pnpm typecheck
-pnpm test
 pnpm dev:kernel
 ```
 
-内核默认监听 `http://127.0.0.1:4318`，可用超薄 CLI 自测：
-
-```powershell
-node packages/kernel/src/cli/index.ts health
-node packages/kernel/src/cli/index.ts intent "项目构想" "验证多模型共创闭环"
-node packages/kernel/src/cli/index.ts briefings open
-```
-
-## 工作台（apps/web）
-
-不接真实 CLI、不消耗额度的本地演示：内存账本 + mock 成员组成的小社会，持续产生真实事件流。
-
-```powershell
-pnpm dev:demo
-```
-
-另开一个终端：
+在第二个终端启动网页。
 
 ```powershell
 pnpm --filter @keel/web dev
 ```
 
-打开 `http://localhost:5173/`。Vite 把 `/api` 代理到 `127.0.0.1:4318`，可用 `KEEL_KERNEL_URL` 指向其他内核；演示节奏可用 `KEEL_DEMO_INTERVAL_MS` 调整（默认 1600）。演示重启会清空账本，页面会自动重新引导。
+打开 [工作台](http://localhost:5173/)。首次使用时，在画布或列表中选择「设置项目目标」或「新建任务」。之后可在顶栏修改目标，历史版本会保留。
 
-- **画布**：拖动卡片会记住位置，「恢复自动布局」可清除；缩放决定细节层级，双击或回车打开卡片。
-- **龙骨**：把唯一主线清单画成一条龙骨。里程碑是肋骨，任务是挂着成员头像的椎骨；支线和试验画成伴随主线的小龙骨。双击或点标题钻进下一层，Esc 退回；底部回放条可以倒带到账本里的任意时刻。`?keel=sample` 用示例数据直接打开。
-- **列表**：同一片共享背景的阅读顺序，是键盘与窄屏的替代路径；768px 以下默认进入列表。
-- **成员面板**：点击成员即可绕过秘书直接点名运行。
+**运行风险**　默认成员配置含 `--dangerously-*` 参数，可能跳过权限确认或沙箱限制。打开任务时的自动推荐、分配任务和消息唤醒都可能调用真实 CLI 并产生费用。请先检查 `keel.agents.json` 和工作目录权限，只在可信环境中运行。
 
-龙骨结构由内核保存在 `keel_nodes` 中。客户端用 `GET /api/keel` 读取扁平的 `{ nodes }`，按 `itemId` 和黑板卡片关联。建卡仍接收 `payload.keel`。用 `PUT /api/items/:id/keel` 传入整份结构（如 `{"spineKind":"task","parentId":null,"lane":"main"}`），或用 `PATCH /api/items/:id` 的 `keel` 字段更新部分结构。用 `DELETE /api/items/:id/keel` 移除结构，卡片保留。结构变更随账本和 SSE 发出，供网页回放。
+### 数据和配置
 
-验证：
+内核从仓库根目录读取 `.env`，已有环境变量优先。相对路径均以仓库根目录为基准。启动日志会显示数据库和成员配置的实际路径。
+
+| 内容 | 默认位置 | 环境变量 |
+| --- | --- | --- |
+| 项目目标、任务和运行记录 | `data/keel.sqlite` | `KEEL_DB_PATH` |
+| 成员、预算与自动化配置 | `keel.agents.json` | `KEEL_AGENTS_CONFIG` |
+| 成员工作目录 | `workspace/` | `KEEL_WORKSPACE_DIR` |
+
+如果旧数据在 `packages/kernel/data/keel.sqlite`，启动前可设置 `$env:KEEL_DB_PATH='packages/kernel/data/keel.sqlite'` 继续使用该库。内核不会自动合并两个数据库。
+
+内核默认监听 `http://127.0.0.1:4318`。Vite 将 `/api` 转发到该地址。在启动网页前设置 `KEEL_KERNEL_URL` 可连接其他内核。访问 [健康检查](http://127.0.0.1:4318/api/health) 可查看演示标记，真实内核返回 `"demo": false`。也可用命令行查看状态和待办事项。
 
 ```powershell
+node packages/kernel/src/cli/index.ts health
+node packages/kernel/src/cli/index.ts briefings open
+```
+
+## 体验演示
+
+演示内核与真实内核默认使用同一端口。先停止真实内核，在第一个终端运行以下命令，保持网页服务运行并刷新页面。
+
+```powershell
+pnpm dev:demo
+```
+
+顶栏显示「演示数据」。演示内核使用模拟成员，数据只保存在内存中，重启即重置。`KEEL_DEMO_INTERVAL_MS` 控制事件间隔，默认 1600 毫秒。也可直接打开[网页内演示](http://localhost:5173/?loop=mock)，数据在刷新后重置。返回真实项目时，停止演示内核，启动 `pnpm dev:kernel` 并打开不带查询参数的工作台地址。
+
+## 工作台
+
+- 画布支持拖动和缩放。双击卡片或按回车查看详情，选择「恢复自动布局」可清除手动位置。
+- 计划按里程碑展示任务。点击标题查看下一级，按 Esc 返回。底部时间条可回放历史。用 `?keel=sample` 查看示例计划。
+- 列表适合键盘操作和窄屏阅读。窗口宽度小于 768 像素时默认打开列表。
+- 选择成员可查看详情或直接运行任务。
+
+## 目录和接口
+
+- `packages/shared` 定义前后端与外部程序共用的协议和类型。
+- `packages/kernel` 提供基于 Node.js 原生 SQLite 和 HTTP 的服务、成员适配器与命令行工具。
+- `apps/web` 包含工作台和浏览器测试。
+- `workers/` 用于接入 Python 脚本等外部程序。
+
+内核将计划结构保存在 `keel_nodes` 中。`GET /api/keel` 返回 `{ nodes }`，通过 `itemId` 关联卡片。创建卡片时可传入 `payload.keel`。用 `PUT /api/items/:id/keel` 替换结构，例如 `{"spineKind":"task","parentId":null,"lane":"main"}`，或用 `PATCH /api/items/:id` 的 `keel` 字段部分更新。`DELETE /api/items/:id/keel` 只移除结构，保留卡片。结构变更会写入历史并通过 SSE 推送。详见 [架构说明](./ARCHITECTURE.md)。
+
+## 验证
+
+```powershell
+pnpm typecheck
+pnpm test
 pnpm --filter @keel/web build
 ```
 
-浏览器冒烟（自行在独立端口启动演示内核与页面）。已安装 Playwright 浏览器时直接运行；也可以用系统里的 Edge：
+浏览器测试在独立端口启动演示内核和使用临时数据库的真实内核。测试配置使用模拟成员。已安装 Playwright 浏览器时可直接运行 `pnpm --filter @keel/web e2e`。使用系统 Edge 时运行以下命令。
 
 ```powershell
-$env:KEEL_E2E_CHANNEL='msedge'; pnpm --filter @keel/web e2e
+$env:KEEL_E2E_CHANNEL='msedge'
+pnpm --filter @keel/web e2e
 ```
 
 ## License
