@@ -1,31 +1,31 @@
+import { REVIEW_LABEL, PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { AgentDescriptor, AutonomyConfig, BoardItem, ItemAutonomy, RecommendResult, ReviewPolicy } from "@keel/shared";
 import { GitBranch, GitFork, GitMerge, Hand, RefreshCw, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, UNSUPPORTED_HINT, api, errorText } from "../lib/api";
-import { REVIEW_LABEL, fallbackText, linkedDivergences, readItemAutonomy, resolveAutonomy, selfClaimable } from "../lib/autonomy";
-import { actorName, relativeTime } from "../lib/labels";
+import { fallbackText, linkedDivergences, readItemAutonomy, resolveAutonomy, selfClaimable } from "../lib/autonomy";
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { Chip } from "../canvas/nodes/parts";
 
 const memberLabel = (m: AgentDescriptor) => (actorName(m.id) === m.id ? m.name : actorName(m.id));
 
-/* ───────── marks: 可自领 / 自领 ───────── */
+/* ───────── marks: 可主动认领 / 主动认领 ───────── */
 
 /**
  * The card's autonomy mark, the same on the canvas, the list and the drawer:
- * "自领" when a member took it on its own, "可自领" while members may.
+ * "主动认领" when a member took it on its own, "可主动认领" while members may.
  */
 export function SelfClaimMark({ item, compact = false }: { item: BoardItem; compact?: boolean }) {
   const claim = useSociety((s) => s.autonomyLedger.claims[item.id]);
   const config = useSociety((s) => s.autonomy);
   if (claim && !claim.released && item.owner === claim.agentId && item.status === "active") {
     return (
-      <span title={claim.reason ? `${actorName(claim.agentId)}自己领的：${claim.reason}` : `${actorName(claim.agentId)}自己领的`}>
+      <span title={claim.reason ? `${actorName(claim.agentId)}主动认领：${claim.reason}` : `${actorName(claim.agentId)}主动认领`}>
         <Chip tone="intent">
           <Hand size={11} strokeWidth={2} aria-hidden="true" />
-          {compact ? "自领" : `${actorName(claim.agentId)} 自领`}
+          {compact ? PRODUCT_LABEL.selfClaim : `${actorName(claim.agentId)} 主动认领`}
         </Chip>
       </span>
     );
@@ -33,10 +33,10 @@ export function SelfClaimMark({ item, compact = false }: { item: BoardItem; comp
   if (item.kind !== "milestone" && selfClaimable(item, config)) {
     const off = config ? !config.enabled : false;
     return (
-      <span title={off ? "这张卡允许成员自己领，但自治总开关关着，成员暂时不会来领" : "允许成员自己领：空闲成员会收到邀请，自己决定领不领"}>
+      <span title={off ? "此任务允许主动认领；项目自治已关闭，暂不发送认领邀请" : "允许空闲成员收到邀请后主动认领任务"}>
         <Chip tone={off ? "muted" : "intent"}>
           <Hand size={11} strokeWidth={2} aria-hidden="true" />
-          可自领
+          {PRODUCT_LABEL.claimable}
         </Chip>
       </span>
     );
@@ -44,7 +44,7 @@ export function SelfClaimMark({ item, compact = false }: { item: BoardItem; comp
   return null;
 }
 
-/** "Claude 自己领了这张卡：…" plus anyone who tried to take it too late. */
+/** "Claude 主动认领了此任务：…" plus anyone who tried to take it too late. */
 export function SelfClaimNote({ item }: { item: BoardItem }) {
   const claim = useSociety((s) => s.autonomyLedger.claims[item.id]);
   const contests = useSociety((s) => s.autonomyLedger.contests[item.id]);
@@ -53,12 +53,12 @@ export function SelfClaimNote({ item }: { item: BoardItem }) {
   const recent = (contests ?? []).filter((c) => !claim || c.seq > claim.seq - 50).slice(-3);
   if (!claim && recent.length === 0) return null;
   return (
-    <div className={`rounded-[8px] border px-3 py-2 text-[12.5px] leading-relaxed ${holding ? "border-intent/25 bg-intent-soft" : "border-line"}`} aria-label="自领">
+    <div className={`rounded-[8px] border px-3 py-2 text-[12.5px] leading-relaxed ${holding ? "border-intent/25 bg-intent-soft" : "border-line"}`} aria-label={PRODUCT_LABEL.selfClaim}>
       {claim && (
         <p className="flex gap-1.5 text-ink">
           <Hand size={14} className="mt-0.5 shrink-0 text-intent" aria-hidden="true" />
           <span>
-            <b className="font-semibold">{actorName(claim.agentId)}</b> {holding ? "自己领了这张卡" : "曾自己领过这张卡"}
+            <b className="font-semibold">{actorName(claim.agentId)}</b> {holding ? "主动认领了此任务" : "曾主动认领此任务"}
             {claim.reason ? `：${claim.reason}` : ""}
             <span className="ml-1 text-[11.5px] text-ink-3">{relativeTime(claim.at)}</span>
           </span>
@@ -66,7 +66,7 @@ export function SelfClaimNote({ item }: { item: BoardItem }) {
       )}
       {recent.map((c) => (
         <p key={c.seq} className="mt-0.5 text-ink-2">
-          {actorName(c.agentId)} 也想领，但 {c.currentOwner ? actorName(c.currentOwner) : "别人"} 先领了{c.reason ? `（它的理由：${c.reason}）` : ""}
+          {actorName(c.agentId)} 认领未成功， {c.currentOwner ? actorName(c.currentOwner) : "别人"} 已认领{c.reason ? `（申请理由：${c.reason}）` : ""}
         </p>
       ))}
     </div>
@@ -134,7 +134,7 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.unsupported) setState({ phase: "unsupported" });
-        else setState({ phase: "error", text: errorText(err, "推荐没拿到") });
+        else setState({ phase: "error", text: errorText(err, "获取推荐失败") });
       });
     return () => {
       cancelled = true;
@@ -156,13 +156,13 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
   };
 
   return (
-    <div className="rounded-[8px] border border-line bg-surface-muted px-2.5 py-2" role="group" aria-label="秘书推荐">
+    <div className="rounded-[8px] border border-line bg-surface-muted px-2.5 py-2" role="group" aria-label={PRODUCT_LABEL.recommendation}>
       <div className="flex items-center gap-1.5 text-[12px] font-medium text-ink-2">
         <Sparkles size={13} className="text-intent" aria-hidden="true" />
-        秘书推荐
+        {PRODUCT_LABEL.recommendation}
         {state.phase === "done" && (
           <span className="font-normal text-ink-3" title={state.result.fallbackReason ?? undefined}>
-            · {state.result.source === "llm" ? `秘书大脑${state.result.brainAgentId ? `（${actorName(state.result.brainAgentId)}）` : ""}` : "规则打分"}
+            · {state.result.source === "llm" ? `调度助手${state.result.brainAgentId ? `（${actorName(state.result.brainAgentId)}）` : ""}` : "规则评分"}
           </span>
         )}
         {(state.phase === "done" || state.phase === "error") && (
@@ -177,18 +177,18 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
         <div className="mt-1 flex items-center gap-2 text-[12px] text-ink-2" aria-live="polite" aria-busy="true">
           <span className="keel-breathe size-1.5 shrink-0 rounded-full bg-intent" aria-hidden="true" />
           <span className="min-w-0 flex-1">
-            {state.mode === "llm" ? "秘书大脑在挑人" : "按规则打分中"}… {Math.round((Date.now() - state.since) / 1000)} 秒
-            {state.mode === "llm" && <span className="text-ink-3">（本地模型可能要几十秒，不用等，也可以直接选人派活）</span>}
+            {state.mode === "llm" ? "正在推荐成员" : "按规则评分中"}… {Math.round((Date.now() - state.since) / 1000)} 秒
+            {state.mode === "llm" && <span className="text-ink-3">（推荐期间可直接选择负责人并分配任务）</span>}
           </span>
           {state.mode === "llm" && (
             <button type="button" className="shrink-0 text-[11.5px] text-ink-3 underline underline-offset-2 hover:text-ink" onClick={() => again("rule")}>
-              先看规则打分
+              先看规则评分
             </button>
           )}
         </div>
       )}
-      {state.phase === "unsupported" && <p className="mt-1 text-[12px] text-ink-3">成员推荐{UNSUPPORTED_HINT}，请手动选择负责人。</p>}
-      {state.phase === "error" && <p className="mt-1 text-[12px] text-ink-3">推荐没拿到（{state.text}），手动选人照常派活。</p>}
+      {state.phase === "unsupported" && <p className="mt-1 text-[12px] text-ink-3">{PRODUCT_LABEL.recommendation}{UNSUPPORTED_HINT}，请手动选择负责人。</p>}
+      {state.phase === "error" && <p className="mt-1 text-[12px] text-ink-3">获取推荐失败（{state.text}），请手动选择负责人并分配任务。</p>}
       {state.phase === "done" && (
         <>
           {fallbackText(state.result.source, state.result.brainAgentId, state.result.fallbackReason) && (
@@ -260,18 +260,18 @@ export function AutonomyFields({ value, onChange, disabled, members, config, idP
     if (next.review !== "peer" && !(next.review === undefined && config?.defaultReview === "peer")) delete next.reviewer;
     onChange(next);
   };
-  const defaultReview = config ? REVIEW_LABEL[config.defaultReview] : "用户复核";
+  const defaultReview = REVIEW_LABEL[config?.defaultReview ?? "human"];
   return (
     <div className="space-y-2">
       <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
         <input type="checkbox" checked={resolved.selfClaim} disabled={disabled} onChange={(e) => set({ selfClaim: e.target.checked })} />
-        允许成员自己领
+        允许成员主动认领
         {value.selfClaim === undefined && <span className="text-[11.5px] text-ink-3">（项目默认）</span>}
       </label>
       <div className="grid grid-cols-2 gap-2">
         <div>
           <label htmlFor={`${idPrefix}-review`} className="text-[11.5px] text-ink-3">
-            复核方式
+            审核方式
           </label>
           <select
             id={`${idPrefix}-review`}
@@ -281,24 +281,24 @@ export function AutonomyFields({ value, onChange, disabled, members, config, idP
             onChange={(e) => set({ review: (e.target.value || undefined) as ReviewPolicy | undefined })}
           >
             <option value="">跟随项目默认（{defaultReview}）</option>
-            <option value="human">用户复核</option>
-            <option value="peer">成员互审</option>
-            <option value="none">免复核</option>
+            <option value="human">{REVIEW_LABEL.human}</option>
+            <option value="peer">{REVIEW_LABEL.peer}</option>
+            <option value="none">{REVIEW_LABEL.none}</option>
           </select>
         </div>
         <div>
           <label htmlFor={`${idPrefix}-reviewer`} className="text-[11.5px] text-ink-3">
-            复核人（可选）
+            审核人（可选）
           </label>
           <select
             id={`${idPrefix}-reviewer`}
             className="field mt-0.5 py-1.5"
             value={value.reviewer ?? ""}
             disabled={disabled || resolved.review !== "peer"}
-            title={resolved.review !== "peer" ? "选「成员互审」后才能指定复核人" : undefined}
+            title={resolved.review !== "peer" ? "选「成员交叉审核」后才能指定审核人" : undefined}
             onChange={(e) => set({ reviewer: e.target.value || undefined })}
           >
-            <option value="">秘书挑（优先不同家）</option>
+            <option value="">自动选择（优先使用不同模型）</option>
             {members.map((m) => (
               <option key={m.id} value={m.id}>
                 {memberLabel(m)}
@@ -307,7 +307,7 @@ export function AutonomyFields({ value, onChange, disabled, members, config, idP
           </select>
         </div>
       </div>
-      <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="成员在单独的 git 工作副本（分支 keel/<卡片 id>）里改，复核通过后合回">
+      <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="在独立工作副本中执行任务，审核通过后合并到目标分支">
         <input type="checkbox" checked={resolved.useWorktree} disabled={disabled} onChange={(e) => set({ useWorktree: e.target.checked })} />
         用独立工作副本
       </label>
@@ -335,13 +335,13 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
       await api.patchItem(item.id, { payload: { autonomy: next } });
       society.refreshNow();
     } catch (err) {
-      toast.error(errorText(err, "自治设置没存上"));
+      toast.error(errorText(err, "保存自治设置失败"));
     } finally {
       setSaving(false);
     }
   };
 
-  const summary = [resolved.selfClaim ? "可自领" : "不可自领", REVIEW_LABEL[resolved.review] + (resolved.review === "peer" && resolved.reviewer ? `（${actorName(resolved.reviewer)}）` : ""), resolved.useWorktree ? "独立副本" : "共享目录"].join(" · ");
+  const summary = [resolved.selfClaim ? PRODUCT_LABEL.claimable : "不可主动认领", REVIEW_LABEL[resolved.review] + (resolved.review === "peer" && resolved.reviewer ? `（${actorName(resolved.reviewer)}）` : ""), resolved.useWorktree ? "独立副本" : "共享目录"].join(" · ");
 
   return (
     <div className="rounded-[10px] border border-line" role="group" aria-label="自治设置">
@@ -354,9 +354,9 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
       {open && (
         <div id={bodyId} className="border-t border-line px-3 py-2.5">
           {unsupported && <p className="mb-2 text-[12px] text-ink-3">自治设置{UNSUPPORTED_HINT}。</p>}
-          {locked && !unsupported && <p className="mb-2 text-[12px] text-ink-3">这张卡已经不在进行中，自治设置不再起作用。</p>}
+          {locked && !unsupported && <p className="mb-2 text-[12px] text-ink-3">此任务已结束，无法修改自治设置。</p>}
           <AutonomyFields value={own} onChange={(next) => void save(next)} disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
-          {config && !config.enabled && !unsupported && <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">自治总开关关着：成员不会来自领。在顶栏「自治与预算」里打开。</p>}
+          {config && !config.enabled && !unsupported && <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">项目自治已关闭。可在「自治与预算」中启用主动认领。</p>}
         </div>
       )}
     </div>
@@ -384,14 +384,14 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
         </code>
         <span className="ml-auto shrink-0">
           {wt.phase === "created" && <Chip tone="write">工作中</Chip>}
-          {wt.phase === "merged" && <Chip tone="decision">已合回 {base}</Chip>}
+          {wt.phase === "merged" && <Chip tone="decision">已合并到 {base}</Chip>}
           {wt.phase === "conflict" && <Chip tone="danger">合并冲突</Chip>}
           {wt.phase === "removed" && <Chip tone="muted">已清理</Chip>}
         </span>
       </div>
       {wt.phase === "created" && (
         <p className="mt-1 text-[11.5px] text-ink-3">
-          从 {base} 分出{wt.path ? <> · <span className="font-mono">{wt.path}</span></> : null}。复核通过后合回 {base}。
+          从 {base} 分出{wt.path ? <> · <span className="font-mono">{wt.path}</span></> : null}。审核通过后合并到 {base}。
         </p>
       )}
       {wt.phase === "merged" && (
@@ -401,7 +401,7 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
             <code className="font-mono" title={wt.commitSha} aria-label="提交">
               {wt.commitSha ? wt.commitSha.slice(0, 7) : "—"}
             </code>
-            {" · "}改了 {wt.filesChanged?.length ?? 0} 个文件
+            {" · "}变更 {wt.filesChanged?.length ?? 0} 个文件
           </p>
           {wt.filesChanged && wt.filesChanged.length > 0 && (
             <ul className="mt-1 max-h-28 overflow-auto font-mono text-[11.5px] text-ink-2" aria-label="改动文件">
@@ -416,24 +416,24 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
       )}
       {wt.phase === "conflict" && (
         <div className="mt-1">
-          <p className="text-[12px] text-danger">合回 {base} 时冲突，没有自动解决；副本保留着，卡片标为受阻。</p>
+          <p className="text-[12px] text-danger">合并到 {base} 时发生冲突。工作副本已保留，请解决冲突后继续。</p>
           <ul className="mt-1 font-mono text-[11.5px] text-ink" aria-label="冲突文件">
             {(wt.conflictFiles ?? []).map((f) => (
               <li key={f} className="truncate">
                 {f}
               </li>
             ))}
-            {(wt.conflictFiles ?? []).length === 0 && <li className="font-sans text-ink-3">（内核没报出具体文件）</li>}
+            {(wt.conflictFiles ?? []).length === 0 && <li className="font-sans text-ink-3">未提供具体文件</li>}
           </ul>
           {divergence && (
             <button type="button" className="btn mt-2 h-7 min-h-0" onClick={(e) => (divergence.item.status === "active" ? ui.openTheater(divergence.item.id, { returnFocus: e.currentTarget }) : ui.openItem(divergence.item.id))}>
               <GitFork size={13} aria-hidden="true" />
-              {divergence.item.status === "active" ? "去看分歧" : "看分歧（已了结）"}
+              {divergence.item.status === "active" ? "查看分歧" : "查看分歧（已解决）"}
             </button>
           )}
         </div>
       )}
-      {wt.phase === "removed" && <p className="mt-1 text-[11.5px] text-ink-3">副本{wt.removedReason === "abandoned" ? "随卡片放弃" : ""}已清理。</p>}
+      {wt.phase === "removed" && <p className="mt-1 text-[11.5px] text-ink-3">副本{wt.removedReason === "abandoned" ? "随任务放弃" : ""}已清理。</p>}
     </div>
   );
 }
@@ -449,15 +449,15 @@ export function EscalationNotice({ item }: { item: BoardItem }) {
   const n = typeof d.item.payload.rejectionCount === "number" ? d.item.payload.rejectionCount : null;
   const open = d.item.status === "active";
   return (
-    <div className={`flex items-center gap-2 rounded-[8px] border px-3 py-2 text-[12.5px] ${open ? "border-attention-line bg-attention-soft text-attention" : "border-line text-ink-2"}`} role="group" aria-label="互审升级">
+    <div className={`flex items-center gap-2 rounded-[8px] border px-3 py-2 text-[12.5px] ${open ? "border-attention-line bg-attention-soft text-attention" : "border-line text-ink-2"}`} role="group" aria-label="交叉审核升级">
       <GitFork size={14} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1">
-        {open ? "互审没谈拢，已升级成分歧等你拍板" : "互审曾升级成分歧，已了结"}
-        {n ? `（打回 ${n} 次）` : ""}
-        {typeof d.item.payload.reviewerId === "string" ? ` · 复核人 ${actorName(d.item.payload.reviewerId)}` : ""}
+        {open ? "交叉审核未通过，已转为待决策" : "审核分歧已解决"}
+        {n ? `（退回 ${n} 次）` : ""}
+        {typeof d.item.payload.reviewerId === "string" ? ` · 审核人 ${actorName(d.item.payload.reviewerId)}` : ""}
       </span>
       <button type="button" className={`btn h-7 min-h-0 ${open ? "btn-primary" : ""}`} onClick={(e) => (open ? ui.openTheater(d.item.id, { returnFocus: e.currentTarget }) : ui.openItem(d.item.id))}>
-        {open ? "去拍板" : "看分歧"}
+        {open ? "查看决策" : "查看分歧"}
       </button>
     </div>
   );

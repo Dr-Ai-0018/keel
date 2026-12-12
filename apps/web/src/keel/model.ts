@@ -1,10 +1,4 @@
-/**
- * The keel: the single main checklist drawn as a spine.
- *
- * One recursive node type carries every level (milestone → task → step → …), so the
- * same grammar — spine, ribs, vertebrae, twigs — repeats at any depth (fractal).
- * The renderer only knows this tree; where the tree comes from is the source's job.
- */
+/** Recursive milestones, tasks and steps keep rendering independent of the data source. */
 
 /** "review": submitted, waiting for the human. Not finished — only an approved card is "done". */
 export type KeelState = "todo" | "claimed" | "running" | "review" | "done" | "abandoned";
@@ -14,13 +8,13 @@ export interface KeelNode {
   id: string;
   kind: "root" | "milestone" | "task" | "step";
   title: string;
-  /** Short tag such as "M5.1"; milestones show it on their rib. */
+  /** Optional label shown beside the milestone title. */
   tag?: string;
   state: KeelState;
   lane: KeelLane;
   /** Agent id of whoever holds it. */
   owner?: string;
-  /** Initials override for temporary members (e.g. "苔"). */
+  /** Display initials when a member descriptor is unavailable. */
   ownerLabel?: string;
   /** The board card behind this node; opening it uses the reading drawer. */
   itemId?: string;

@@ -1,28 +1,10 @@
+import { PRODUCT_LABEL } from "../lib/labels";
 /**
- * In-page fake kernel for `?loop=mock`: speaks the §12 core-loop API (docs/plans/keel-core-loop.md),
- * the M6a/M6b routes (docs/plans/keel-m6-autonomy-exp.md §3–4, §8) and the read routes the web already
- * uses, and streams ledger events like the real SSE.
- *
- * It exists so the web can be built and tested before (or without) the real kernel. Nothing here is
- * authoritative: when the two disagree, the plan and the real kernel win.
- *
- * Members follow a script picked from the card's title:
- *   (default)   progress → artifact → submit
- *   「超时」     hangs until its timeout (capped to a few ticks so you can watch it)
- *   「不提交」   works, then ends without submitting (unsubmitted)
- *   「子卡」     also files a subtask that waits for your approval
- *   「受阻」     marks the card blocked and stops
- * Peer review (card `autonomy.review = "peer"`), by title:
- *   (default)   the reviewer approves
- *   「互审打回」 sent back once, approved on the second round
- *   「互审升级」 sent back every time, so the second send-back escalates to a divergence
- *   「拿不准」   the reviewer escalates straight away
- * Worktrees: a card whose title has「冲突」conflicts when its branch is merged back.
- *
- * URL knobs: `&tick=<ms>` pace (default 1200 ms per step); `&legacy=1` a kernel without §12;
- * `&autonomy=on` start with autonomy enabled; `&brain=slow|fail|off` the secretary brain takes ~25 s,
- * times out (rule fallback), or is not configured; `&m6=0` a kernel without the M6a routes.
+ * Each page owns an isolated simulation. Task titles select timeout, missing-submit,
+ * subtask and conflict scenarios; review titles select rejection and escalation.
+ * The tick URL parameter controls the duration of each scripted step.
  */
+
 import {
   defaultKeelNodeFields,
   keelPayloadFromNode,
@@ -75,7 +57,7 @@ interface MockRun {
   output: string[];
   progress: RunProgress[];
   artifacts: RunArtifact[];
-  /** The artifact cards this run filed, for the run detail (P1 returns the cards themselves). */
+
   artifactIds: string[];
   resultBlock: ResultBlock | null;
   summary: string;
@@ -104,7 +86,7 @@ class HttpError extends Error {
   constructor(
     readonly status: number,
     message: string,
-    /** Same codes as the P1 kernel: a missing card / run / member is 400 + `*_NOT_FOUND`. */
+
     readonly code?: string,
     readonly extra?: Record<string, unknown>,
   ) {
@@ -150,7 +132,7 @@ export class MockKernel {
   private counter = 0;
   readonly tick = tickFromUrl();
   readonly legacy = param("legacy") === "1";
-  /** `&m6=0`: a P1-era kernel, without the M6a routes. */
+
   readonly noM6 = param("m6") === "0";
   private readonly brain = param("brain");
 
@@ -163,10 +145,10 @@ export class MockKernel {
     maxRejectionsBeforeEscalate: 2,
     // The kernel waits 30 s between offers to one member; the mock scales it to the tick so it is watchable.
     swarmCooldownMs: this.tick * 6,
-    // b69b87d: the same claimable set is offered again after this long (kernel default 180 s).
+
     swarmReofferMs: this.tick * 30,
     swarmOfferTimeoutMs: 60_000,
-    // b69b87d: the brain is its own secretary-role instance, apart from the working pi-member.
+
     secretaryBrainAgentId: this.brain === "off" ? null : "pi-secretary",
     secretaryBrainTimeoutMs: 60_000,
     conflictEscalation: ["human"],
@@ -188,16 +170,16 @@ export class MockKernel {
   private swarmTimer: ReturnType<typeof setTimeout> | null = null;
 
   private agents: AgentDescriptor[] = [
-    { id: "claude-member", name: "Claude", adapter: "claude-cli", role: "member", capabilities: ["代码", "文档", "复核"], status: "idle" },
+    { id: "claude-member", name: "Claude", adapter: "claude-cli", role: "member", capabilities: ["代码", "文档", "审核"], status: "idle" },
     { id: "codex-member", name: "Codex", adapter: "codex-cli", role: "member", capabilities: ["代码", "测试"], status: "idle" },
     { id: "dsh-member", name: "DeepSeek", adapter: "dsh-cli", role: "member", capabilities: ["文档", "测试"], status: "idle" },
-    { id: SECRETARY, name: "天晴小秘书", adapter: "mock", role: "secretary", capabilities: ["整理", "提醒"], status: "idle" },
-    { id: "pi-secretary", name: "Pi 秘书大脑", adapter: "pi-cli", role: "secretary", capabilities: ["推荐"], status: "idle" },
+    { id: SECRETARY, name: PRODUCT_LABEL.assistant, adapter: "mock", role: "secretary", capabilities: ["整理", "提醒"], status: "idle" },
+    { id: "pi-secretary", name: "Pi 调度助手", adapter: "pi-cli", role: "secretary", capabilities: ["推荐"], status: "idle" },
   ];
 
   constructor() {
     // `&reviewer=1`: a member we have no short name for, like the real kernel's `mock-reviewer`; the web must show its registered name.
-    if (param("reviewer") === "1") this.agents.push({ id: "mock-reviewer", name: "复核员", adapter: "mock", role: "member", capabilities: ["复核"], status: "idle" });
+    if (param("reviewer") === "1") this.agents.push({ id: "mock-reviewer", name: "审核员", adapter: "mock", role: "member", capabilities: ["审核"], status: "idle" });
     this.seed();
   }
 
@@ -293,14 +275,14 @@ export class MockKernel {
   }
 
   private seed(): void {
-    this.card({ zone: "intent", kind: "intent", title: "Keel 核心闭环（模拟内核）", summary: "派活 → 运行 → 提交 → 复核 → 勾上。这是网页内的假内核，地址里去掉 ?loop=mock 回到真实内核。" });
-    const p2 = this.card({ title: "网页闭环", kind: "milestone", payload: { keel: { kind: "milestone", order: 1, tag: "P2" } } });
-    const p3 = this.card({ title: "真实演练", kind: "milestone", payload: { keel: { kind: "milestone", order: 2, tag: "P3" } } });
-    const done = this.card({ title: "接口草案", summary: "第 12 节接口定稿。", payload: { keel: { parent: p2.id, order: 1 } } });
+    this.card({ zone: "intent", kind: "intent", title: "任务协作演示", summary: "演示任务分配、运行、提交和审核。移除地址参数 ?loop=mock 可返回项目。" });
+    const p2 = this.card({ title: "网页闭环", kind: "milestone", payload: { keel: { kind: "milestone", order: 1, tag: "" } } });
+    const p3 = this.card({ title: "真实演练", kind: "milestone", payload: { keel: { kind: "milestone", order: 2, tag: "" } } });
+    const done = this.card({ title: "接口草案", summary: "定义任务分配和审核接口。", payload: { keel: { parent: p2.id, order: 1 } } });
     this.update(done.id, { status: "resolved", ownerState: "done" });
     this.append(HUMAN, "item.amended", { reason: "seed", changes: { status: "resolved" } }, done.id);
-    this.card({ title: "运行记录面板", summary: "抽屉里看运行列表、输出、产物。", payload: { keel: { parent: p2.id, order: 2 } } });
-    this.card({ title: "Claude 做一张小卡", summary: "真实 CLI 走完闭环。", payload: { keel: { parent: p3.id, order: 1 } } });
+    this.card({ title: "运行记录面板", summary: "在任务详情中查看运行记录、输出和产出。", payload: { keel: { parent: p2.id, order: 2 } } });
+    this.card({ title: "验证成员任务执行", summary: "运行成员并查看任务执行结果。", payload: { keel: { parent: p3.id, order: 1 } } });
   }
 
   /* ───────── autonomy helpers ───────── */
@@ -443,49 +425,49 @@ export class MockKernel {
     const title = item.title;
 
     if (title.includes("超时")) {
-      this.at(run, 0.5, () => this.progress(run, "开始读代码……这次会卡住"));
+      this.at(run, 0.5, () => this.progress(run, "正在读取代码"));
       // The real default is 3 hours; the mock caps it so the timeout is watchable.
       run.timers.push(setTimeout(() => run.state === "running" && this.finish(run, { ok: false, error: `超时（${Math.round(settings.timeoutMs / 60000)} 分钟上限，模拟里提前触发）` }), Math.min(settings.timeoutMs, this.tick * 4)));
       return;
     }
 
-    this.at(run, 1, () => this.progress(run, run.answering ? `按复核意见修改：${run.answering}` : "读完卡片和上下文，开始动手"));
+    this.at(run, 1, () => this.progress(run, run.answering ? `按审核意见修改：${run.answering}` : "正在读取任务和相关资料"));
     if (title.includes("受阻")) {
       this.at(run, 2, () => {
         this.update(item.id, { ownerState: "waiting" });
         this.append(run.agentId, "task.blocked", { runId: run.runId, reason: "需要先定接口返回体" }, item.id);
-        this.brief("task.blocked", item.id, `受阻：${title}`, "成员说需要先定接口返回体，等你或天晴给个说法。");
-        // Like P1 (§13 item 5): a blocked run counts as finished, the card stays "waiting".
+        this.brief("task.blocked", item.id, `受阻：${title}`, "请先确认接口返回格式，再继续执行任务。");
+
         this.finish(run, { ok: true, submitted: false, blocked: true });
       });
       return;
     }
-    if (title.includes("子卡")) {
+    if (title.includes("子任务")) {
       this.at(run, 1.5, () => {
-        // Same shape as P1's createSubtask (keel.kind "task", §13 item 2).
+
         const sub = this.card({
           title: `${title} · 补测试`,
-          summary: "成员拆出来的子卡。",
+          summary: "由成员创建的子任务。",
           author: run.agentId,
           payload: { needsApproval: !this.autonomy.autoApproveSubtasks, keel: { parent: item.id, kind: "task" }, links: { derivedFrom: [item.id] } },
         });
-        this.output(run, this.autonomy.autoApproveSubtasks ? `建了子卡「${sub.title}」` : `建了子卡「${sub.title}」，等你确认`);
+        this.output(run, this.autonomy.autoApproveSubtasks ? `建了子任务「${sub.title}」` : `建了子任务「${sub.title}」，等你确认`);
       });
     }
     this.at(run, 2, () => {
-      this.progress(run, "改完了，正在跑测试");
+      this.progress(run, "已完成修改，正在运行测试");
       this.artifact(run, { title: "改动摘要", kind: "diff", body: `--- a/apps/web/src/${item.id}.ts\n+++ b/apps/web/src/${item.id}.ts\n@@\n-// TODO\n+export const done = true;` });
     });
     if (title.includes("不提交")) {
       this.at(run, 3, () => {
-        this.output(run, "做完了。（忘了调用 keel submit，也没写结果块）");
+        this.output(run, "运行已结束，但未提交结果。");
         this.finish(run, { ok: true, submitted: false });
       });
       return;
     }
     this.at(run, 3, () => {
       this.artifact(run, { title: "测试结果", kind: "test", body: "12 passed, 0 failed" });
-      const summary = run.answering ? `已按意见改好：${run.answering}` : `「${title}」做完了，测试通过。`;
+      const summary = run.answering ? `已按意见改好：${run.answering}` : `「${title}」已完成，测试通过。`;
       run.resultBlock = { submit: summary, artifacts: run.artifacts.map(({ title, kind }) => ({ title, kind })) };
       this.output(run, "```keel-result\n" + JSON.stringify(run.resultBlock, null, 2) + "\n```");
       this.submit(run, summary, settings.skipReview);
@@ -530,7 +512,7 @@ export class MockKernel {
       payload.lastReview = { verdict: "approve", comment: "skipReview enabled", by: "auto", at };
       this.update(itemId, { status: "resolved", owner: null, ownerState: "done", payload });
       this.append(run.agentId, "item.submitted", { runId: run.runId, summary, skipReview: true }, itemId);
-      // Like P1: the auto-approval also releases the claim on the ledger (§13 item 8).
+
       this.append(HUMAN, "owner.released", { previousOwner: run.agentId, nextState: "done" }, itemId);
       this.append(HUMAN, "item.reviewed", { verdict: "approve", comment: "skipReview enabled", auto: true }, itemId);
       this.finish(run, { ok: true, submitted: true });
@@ -552,13 +534,13 @@ export class MockKernel {
     run.state = !result.ok ? "failed" : result.submitted || result.blocked || run.purpose !== "task" ? "finished" : "unsubmitted";
     run.error = result.error;
     if (result.error) run.summary = result.error;
-    // Like 8fdb835: the CLI's own count. Claude-style reports a cost and cache writes; Codex-style only tokens.
+
     const outputTokens = 120 * run.output.length;
     run.usage =
       run.agentId === "claude-member"
         ? { inputTokens: 12, cachedInputTokens: 48_000, cacheCreationTokens: 2_400, outputTokens, totalCostUsd: 0.0412 }
         : { inputTokens: run.purpose === "task" ? 52_000 : 9_000, cachedInputTokens: 40_000, outputTokens };
-    // Not submitted (or failed): the card simply stays claimed ("editing", §4.3); a blocked one keeps "waiting".
+
     this.append(
       run.agentId,
       "run.finished",
@@ -620,7 +602,7 @@ export class MockKernel {
     };
   }
 
-  /* ───────── M6b worktrees ───────── */
+
 
   private ensureWorktree(item: BoardItem): void {
     if (!this.worktreeConfig.enabled || !this.autonomyOf(item).useWorktree || this.worktrees.has(item.id)) return;
@@ -642,9 +624,9 @@ export class MockKernel {
       this.openDivergence(
         SECRETARY,
         `工作副本合并冲突：${item.title}`,
-        `分支 ${wt.branch} 合回 ${wt.baseBranch} 冲突，涉及文件：${files}。工作副本已保留在 ${wt.path}。`,
+        `分支 ${wt.branch} 合并到 ${wt.baseBranch} 冲突，涉及文件：${files}。工作副本已保留在 ${wt.path}。`,
         [
-          { id: "opt-manual", proposedBy: SECRETARY, label: "人工解决冲突后合回", rationale: `在 ${wt.path} 中手工解决冲突并合并分支 ${wt.branch}` },
+          { id: "opt-manual", proposedBy: SECRETARY, label: "人工解决冲突后合并", rationale: `在 ${wt.path} 中手工解决冲突并合并分支 ${wt.branch}` },
           { id: "opt-rework", proposedBy: SECRETARY, label: "让成员基于最新主分支重做", rationale: `保留当前改动参考，通知原成员基于 ${wt.baseBranch} 重新整合` },
         ],
         { refItemId: item.id, reason: "worktree_merge_conflict", conflictFiles, worktreePath: wt.path, branch: wt.branch },
@@ -675,7 +657,7 @@ export class MockKernel {
     return d;
   }
 
-  /* ───────── M6a peer review ───────── */
+
 
   private pickReviewer(authorId: string, preferred?: string): AgentDescriptor | null {
     const members = this.members().filter((m) => m.id !== authorId);
@@ -690,7 +672,7 @@ export class MockKernel {
   private requestPeerReview(itemId: string, authorId: string, summary: string): void {
     const item = this.items.get(itemId)!;
     if (this.budgetSnapshot().exhausted) {
-      const note = `预算已耗尽，无法发起交叉复核，请人工复核「${item.title}」。`;
+      const note = `预算已耗尽，无法发起交叉审核，请人工审核「${item.title}」。`;
       this.append(SECRETARY, "highlight.flagged", { title: item.title, note }, itemId);
       this.brief("highlight.flagged", itemId, `发现：${item.title}`, note);
       return;
@@ -698,7 +680,7 @@ export class MockKernel {
     const reviewer = this.pickReviewer(authorId, this.autonomyOf(item).reviewer);
     if (!reviewer) return;
     const run = this.launch(itemId, reviewer.id, { purpose: "review" });
-    this.output(run, `复核 ${authorId} 的提交：${summary}`);
+    this.output(run, `审核 ${authorId} 的提交：${summary}`);
     this.append(SECRETARY, "review.requested", { itemId, reviewerId: reviewer.id, authorId, runId: run.runId }, itemId);
   }
 
@@ -708,22 +690,22 @@ export class MockKernel {
     this.at(run, 2, () => {
       const current = this.items.get(itemId)!;
       if (current.ownerState !== "reviewing") {
-        this.output(run, "卡片已经不在待复核，什么也不做");
+        this.output(run, "任务已经不在待审核，什么也不做");
         this.finish(run, { ok: true });
         return;
       }
       const rejections = Number(current.payload.rejectionCount ?? 0);
       let verdict: PeerReviewVerdict = "approve";
-      let comment = "看过了，改动和测试都对得上，可以合。";
-      if (current.title.includes("拿不准")) {
+      let comment = "改动与测试结果一致，审核通过。";
+      if (current.title.includes("无法判断")) {
         verdict = "escalate";
-        comment = "两种做法各有道理，我拿不准，请人来定。";
-      } else if (current.title.includes("互审升级") || (current.title.includes("互审打回") && rejections === 0)) {
+        comment = "两种方案均有依据，请选择后继续。";
+      } else if (current.title.includes("交叉审核升级") || (current.title.includes("交叉审核退回") && rejections === 0)) {
         verdict = "changes";
-        comment = rejections === 0 ? "空输入没有测试，补一条再交。" : "空输入的测试还是没覆盖到边界。";
+        comment = rejections === 0 ? "缺少空输入测试，补一条再交。" : "空输入的测试还是没覆盖到边界。";
       }
       this.output(run, `keel review ${verdict} "${comment}"`);
-      run.summary = verdict === "approve" ? "复核通过" : verdict === "changes" ? `打回：${comment}` : `升级：${comment}`;
+      run.summary = verdict === "approve" ? "审核通过" : verdict === "changes" ? `退回：${comment}` : `升级：${comment}`;
       this.peerVerdict(itemId, run.agentId, verdict, comment);
       this.finish(run, { ok: true });
     });
@@ -749,7 +731,7 @@ export class MockKernel {
     const atLimit = next >= this.autonomy.maxRejectionsBeforeEscalate;
     this.amendPayload(itemId, reviewerId, { rejectionCount: next }, atLimit ? "peer-review:rejection-threshold" : "peer-review:changes");
     if (atLimit) {
-      this.escalate(this.items.get(itemId)!, reviewerId, `已连续被打回 ${next} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类拍板。`, next);
+      this.escalate(this.items.get(itemId)!, reviewerId, `已连续被退回 ${next} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类决策。`, next);
       return;
     }
     const current = this.items.get(itemId)!;
@@ -764,17 +746,17 @@ export class MockKernel {
     const lastSubmission = item.payload.lastSubmission as { summary?: string } | undefined;
     this.openDivergence(
       reviewerId,
-      `复核升级：${item.title}`,
+      `审核升级：${item.title}`,
       reason,
       [
         { id: "opt-accept", proposedBy: authorId, label: `采纳 ${authorId} 当前提交`, rationale: lastSubmission?.summary ?? "按原提交方案通过" },
-        { id: "opt-revise", proposedBy: reviewerId, label: `按 ${reviewerId} 复核意见修改`, rationale: reason },
+        { id: "opt-revise", proposedBy: reviewerId, label: `按 ${reviewerId} 审核意见修改`, rationale: reason },
       ],
       { refItemId: item.id, reason: "peer_review_escalated", rejectionCount, reviewerId },
     );
   }
 
-  /* ───────── M6a swarm (self-claim) ───────── */
+
 
   private claimable(): BoardItem[] {
     return [...this.items.values()].filter(
@@ -817,25 +799,25 @@ export class MockKernel {
 
   private offerScript(run: MockRun): void {
     const order = Math.max(0, this.members().findIndex((m) => m.id === run.agentId));
-    this.at(run, 0.6, () => this.progress(run, `看了看黑板上 ${run.offer?.itemIds.length ?? 0} 张可自领的卡`));
+    this.at(run, 0.6, () => this.progress(run, `正在查看项目看板上的 ${run.offer?.itemIds.length ?? 0} 项可认领任务`));
     this.at(run, 1.4 + order * 0.35, () => {
       const want = run.offer?.want ? this.items.get(run.offer.want) : undefined;
       if (!want || want.status !== "active") {
-        this.output(run, "没有合适的，这次不领。");
-        run.summary = "决定不领";
+        this.output(run, "暂无适合认领的任务。");
+        run.summary = "未认领任务";
         this.finish(run, { ok: true });
         return;
       }
       const agent = this.agents.find((a) => a.id === run.agentId)!;
       const cap = agent.capabilities.find((c) => want.title.includes(c) || want.summary.includes(c));
-      const reason = cap ? `${cap}是我擅长的，这张最合适` : "我现在空着，这张没人做";
+      const reason = cap ? `具备${cap}能力，适合此任务` : "当前空闲，可负责此任务";
       this.output(run, `keel claim ${want.id} "${reason}"`);
       try {
         this.selfClaim(want.id, run.agentId, reason);
         run.summary = `领了「${want.title}」`;
       } catch (err) {
-        this.output(run, `没领到：${err instanceof Error ? err.message : String(err)}`);
-        run.summary = `想领「${want.title}」，晚了一步`;
+        this.output(run, `认领失败：${err instanceof Error ? err.message : String(err)}`);
+        run.summary = `申请认领「${want.title}」，已由其他成员认领`;
       }
       this.finish(run, { ok: true });
     });
@@ -848,7 +830,7 @@ export class MockKernel {
       this.append(agentId, "claim.contested", { itemId, currentOwner: item.owner, reason: reason ?? null }, itemId);
       throw new HttpError(409, `Slice ${itemId} is already owned by ${item.owner} (${item.ownerState}).`, "SLICE_ALREADY_OWNED");
     }
-    if (!this.isLeaf(item) || item.status !== "active") throw new HttpError(409, "只有进行中的叶子卡能领");
+    if (!this.isLeaf(item) || item.status !== "active") throw new HttpError(409, "只有进行中的末级任务能领");
     this.update(itemId, { owner: agentId, ownerState: "editing" });
     this.append(agentId, "owner.claimed", { owner: agentId, state: "editing", self: true, ...(reason ? { reason } : {}) }, itemId);
     const skipReview = this.autonomyOf(item).review === "none";
@@ -861,7 +843,7 @@ export class MockKernel {
     }
   }
 
-  /* ───────── M6a recommend ───────── */
+
 
   private scoreByRules(item: BoardItem): RecommendCandidate[] {
     const text = `${item.title} ${item.summary}`;
@@ -895,14 +877,14 @@ export class MockKernel {
   /** The brain's opinion, made up but stable: tests go to Codex, docs to DeepSeek, the rest to Claude. */
   private scoreByBrain(item: BoardItem): RecommendCandidate[] {
     const text = `${item.title} ${item.summary}`;
-    const lead = /复核/.test(text) && this.agents.some((a) => a.id === "mock-reviewer") ? "mock-reviewer" : /测试|test/i.test(text) ? "codex-member" : /文档|README|说明/.test(text) ? "dsh-member" : "claude-member";
+    const lead = /审核/.test(text) && this.agents.some((a) => a.id === "mock-reviewer") ? "mock-reviewer" : /测试|test/i.test(text) ? "codex-member" : /文档|README|说明/.test(text) ? "dsh-member" : "claude-member";
     const why: Record<string, string> = {
-      "claude-member": "擅长前端和改界面，最近两次都一次过复核",
-      "codex-member": "写测试最稳，跑得快，返工少",
-      "dsh-member": "写文档和整理清楚，便宜，当前空闲",
+      "claude-member": "具备前端开发能力，最近两次提交均通过审核",
+      "codex-member": "适合编写测试，执行效率高，返工较少",
+      "dsh-member": "具备文档整理能力，成本较低，当前空闲",
     };
     return this.members()
-      .map((m) => ({ agentId: m.id, score: m.id === lead ? 0.86 : this.busy(m.id) ? 0.41 : 0.62, reason: why[m.id] ?? "可以接" }))
+      .map((m) => ({ agentId: m.id, score: m.id === lead ? 0.86 : this.busy(m.id) ? 0.41 : 0.62, reason: why[m.id] ?? "可负责此任务" }))
       .sort((a, b) => b.score - a.score);
   }
 
@@ -911,7 +893,7 @@ export class MockKernel {
     const brainId = this.autonomy.secretaryBrainAgentId;
     let result: RecommendResult = { itemId, source: "rule", brainAgentId: brainId, candidates: this.scoreByRules(item) };
     if (mode !== "rule" && brainId) {
-      // b69b87d: the brain call is a `recommend` run on the card (no ledger events, outside the queue and the budget).
+
       const run: MockRun = {
         runId: this.nextId("run"), agentId: brainId, itemId, purpose: "recommend", state: "running", queuedAt: now(), startedAt: now(), endedAt: null,
         output: [], progress: [], artifacts: [], artifactIds: [], resultBlock: null, summary: "", submitted: false, timers: [],
@@ -946,7 +928,7 @@ export class MockKernel {
 
   private mustItem(itemId: string): BoardItem {
     const item = this.items.get(itemId);
-    // Like P1: a missing card is 400 + ITEM_NOT_FOUND; only the router's fallback is a 404.
+
     if (!item) throw new HttpError(400, `Board item not found: ${itemId}`, "ITEM_NOT_FOUND");
     return item;
   }
@@ -955,12 +937,12 @@ export class MockKernel {
     const item = this.mustItem(itemId);
     const agentId = String(body.agentId ?? "");
     if (!this.agents.some((a) => a.id === agentId && a.role === "member")) throw new HttpError(400, `Agent not registered: ${agentId}`, "AGENT_NOT_FOUND");
-    if (item.status === "resolved") throw new HttpError(409, "这张卡已经完成，不能再派");
-    if (item.status !== "active") throw new HttpError(409, "这张卡已经不在进行中");
-    if (!this.isLeaf(item)) throw new HttpError(409, "只有叶子卡才能派活，里程碑和父卡不行");
-    if (item.payload.needsApproval === true) throw new HttpError(409, "这张子卡还没经你确认，不能派");
-    if (item.ownerState === "reviewing") throw new HttpError(409, "这张卡在等你复核");
-    if (this.liveRunOf(itemId)) throw new HttpError(409, "这张卡已经在运行或排队");
+    if (item.status === "resolved") throw new HttpError(409, "任务已完成，无法再次分配");
+    if (item.status !== "active") throw new HttpError(409, "此任务已经不在进行中");
+    if (!this.isLeaf(item)) throw new HttpError(409, "只有末级任务才能分配，里程碑和包含子任务的任务无法直接分配");
+    if (item.payload.needsApproval === true) throw new HttpError(409, "请先确认此子任务，再分配负责人");
+    if (item.ownerState === "reviewing") throw new HttpError(409, "此任务在等待审核");
+    if (this.liveRunOf(itemId)) throw new HttpError(409, "此任务已经在运行或排队");
     // The kernel checks the budget only when it enqueues (after claiming); the mock refuses up front.
     this.assertBudget();
     const timeoutMs = typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? body.timeoutMs : typeof item.payload.timeoutMs === "number" ? item.payload.timeoutMs : DEFAULT_TIMEOUT_MS;
@@ -968,7 +950,7 @@ export class MockKernel {
     const cardReview = (item.payload.autonomy as ItemAutonomy | undefined)?.review;
     const skipReview = typeof body.skipReview === "boolean" ? body.skipReview : cardReview ? cardReview === "none" : item.payload.skipReview === true;
     this.settings.set(itemId, { skipReview, timeoutMs });
-    // Like P1: skipReview and the per-card timeout are kept on the card (§13 item 7), so the form can show them again.
+
     this.update(itemId, {
       payload: { ...item.payload, ...(typeof body.skipReview === "boolean" ? { skipReview } : {}), ...(typeof body.timeoutMs === "number" && body.timeoutMs > 0 ? { timeoutMs } : {}) },
     });
@@ -991,7 +973,7 @@ export class MockKernel {
     const wasRunning = run.state === "running";
     run.state = "cancelled";
     run.endedAt = now();
-    run.summary = "被你取消";
+    run.summary = "已取消";
     this.queues.set(run.agentId, (this.queues.get(run.agentId) ?? []).filter((id) => id !== runId));
     const item = run.itemId ? this.items.get(run.itemId) : undefined;
     if (item?.status === "active" && run.purpose === "task") this.update(item.id, { ownerState: "editing" });
@@ -1005,7 +987,7 @@ export class MockKernel {
     const verdict = body.verdict;
     const comment = typeof body.comment === "string" ? body.comment.trim() : "";
     if (verdict !== "approve" && verdict !== "changes") throw new HttpError(400, "verdict 只能是 approve 或 changes");
-    // Same order and codes as the kernel's reviewItem (8fdb835).
+
     if (item.status === "resolved") throw new HttpError(409, `Slice ${itemId} is already resolved.`, "ITEM_ALREADY_RESOLVED");
     if (item.ownerState !== "reviewing") throw new HttpError(409, `Slice ${itemId} is not awaiting review (current ownerState=${item.ownerState}).`, "ITEM_NOT_REVIEWING");
     const previousOwner = item.owner;
@@ -1023,7 +1005,7 @@ export class MockKernel {
     }
     const agentId = previousOwner;
     if (!agentId) throw new HttpError(409, `Slice ${itemId} has no owner to request changes from.`, "ITEM_NO_OWNER");
-    if (!comment) throw new HttpError(400, "打回要附上意见");
+    if (!comment) throw new HttpError(400, "请填写退回意见");
     this.update(itemId, { ownerState: "editing", payload: { ...item.payload, lastReview } });
     const event = this.append(HUMAN, "item.reviewed", { verdict, comment, previousOwner, by: HUMAN }, itemId);
     const run = this.launch(itemId, agentId, { answering: comment });
@@ -1034,7 +1016,7 @@ export class MockKernel {
 
   private approveSubtask(itemId: string) {
     const item = this.mustItem(itemId);
-    if (item.payload.needsApproval !== true) throw new HttpError(409, "这张卡不需要确认");
+    if (item.payload.needsApproval !== true) throw new HttpError(409, "此任务不需要确认");
     this.update(itemId, { payload: { ...item.payload, needsApproval: false } });
     this.append(HUMAN, "item.amended", { reason: "approve-subtask", changes: { needsApproval: false } }, itemId);
     this.scheduleSwarm();
@@ -1131,7 +1113,7 @@ export class MockKernel {
     if (this.legacy && (path.startsWith("/api/runs") || /^\/api\/items\//.test(path) || path.startsWith("/api/config") || path.startsWith("/api/budget"))) {
       return { status: 404, body: { error: `Not found: ${method} ${path}` } };
     }
-    // `&m6=0`: a P1-era kernel, which has the loop but not the M6a routes.
+
     if (this.noM6 && (path.startsWith("/api/config/autonomy") || path === "/api/budget" || /\/(recommend|claim|release)$/.test(path))) {
       return { status: 404, body: { error: `Not found: ${method} ${path}`, code: "ROUTE_NOT_FOUND" } };
     }
@@ -1154,7 +1136,7 @@ export class MockKernel {
       return { status: 200, body: { events: this.events.filter((e) => e.seq > after).slice(0, limit) } };
     }
 
-    /* M6a / M6b */
+
     if (method === "GET" && path === "/api/config/autonomy") return { status: 200, body: { autonomy: { ...this.autonomy }, worktree: { ...this.worktreeConfig } } };
     if (method === "PATCH" && path === "/api/config/autonomy") return this.patchAutonomy(body);
     if (method === "GET" && path === "/api/budget") return { status: 200, body: this.budgetSnapshot() };

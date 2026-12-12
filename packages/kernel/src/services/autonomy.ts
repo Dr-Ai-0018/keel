@@ -265,7 +265,7 @@ export class AutonomyService {
           const item = this.board.getItem(event.refId);
           if (item?.status !== "active" || item.ownerState !== "reviewing") return;
           if (!this.config.enabled || this.budget.isExhausted()) {
-            this.stallReview(item, "自查因重启中断，请人工复核。");
+            this.stallReview(item, "自查因重启中断，请人工审核。");
             return;
           }
           const submission = item.payload.lastSubmission as { summary?: string } | undefined;
@@ -277,8 +277,8 @@ export class AutonomyService {
         if (!runId) return;
         const reason =
           event.payload.ok === false
-            ? `复核运行失败：${typeof event.payload.error === "string" ? event.payload.error.slice(0, 200) : "unknown"}`
-            : "复核运行结束了，但没有用 keel review 给出结论";
+            ? `审核运行失败：${typeof event.payload.error === "string" ? event.payload.error.slice(0, 200) : "unknown"}`
+            : "审核运行结束了，但没有用 keel review 给出结论";
         this.handleReviewRunFinished(event.refId, runId, event.actor, reason);
       }),
       this.bus.subscribe("task.blocked", (event) => {
@@ -333,7 +333,7 @@ export class AutonomyService {
       this.escalateMergeConflict(
         item,
         divergence,
-        `合并冲突已尝试由成员自行解决 ${prevAttempts} 次仍未合回，达到上限。`,
+        `合并冲突已尝试由成员自行解决 ${prevAttempts} 次仍未合并到，达到上限。`,
       );
       return;
     }
@@ -351,13 +351,13 @@ export class AutonomyService {
       : [];
     const fileList = conflictFiles.length > 0 ? conflictFiles.join(", ") : "(see git status)";
     const escalationHint = this.config.conflictEscalation.includes("human")
-      ? '若确实存在无法自行裁决的冲突，可使用 keel block "<原因>" 阻塞并升级给用户拍板。'
+      ? '若确实存在无法自行裁决的冲突，可使用 keel block "<原因>" 阻塞并升级给用户决策。'
       : "当前未开启任何冲突退路，请务必在工作副本中自行解决冲突并重新提交。";
 
     const prompt = [
       `任务 [${item.id}]「${item.title}」合并到主分支 ${targetBranch} 时发生合并冲突（涉及文件：${fileList}）。`,
       `请在当前保留的工作副本中拉取/合并最新本地 ${targetBranch} 分支（如执行 git merge --no-edit ${targetBranch}），保留主线已有改动与本卡改动，解决冲突并完成 Git 合并提交。`,
-      `运行本卡验收通过后，请用 keel submit "<简明总结>" 重新提交，随后照常进入复核流程。`,
+      `运行本卡验收通过后，请用 keel submit "<简明总结>" 重新提交，随后照常进入审核流程。`,
       escalationHint,
     ].join("\n");
 
@@ -424,7 +424,7 @@ export class AutonomyService {
         action: "adopt" as const,
         decidedBy: resolvedBy,
         chosenOptionId: "opt-rework",
-        note: `成员 ${resolvedBy} 已在最新主线上解决合并冲突并成功合回。`,
+        note: `成员 ${resolvedBy} 已在最新主线上解决合并冲突并成功合并到。`,
         decidedAt,
         resolutionPath: "member_self" as const,
       };
@@ -485,7 +485,7 @@ export class AutonomyService {
       this.board.flagHighlight(
         item.id,
         "tianqing-secretary",
-        `合并冲突未能由成员自动解决，已按冲突退路（上诉给人）升级等待拍板：${reason}`,
+        `合并冲突未能由成员自动解决，已按冲突退路（上诉给人）升级等待决策：${reason}`,
       );
       return;
     }
@@ -693,7 +693,7 @@ export class AutonomyService {
             const reason =
               typeof c.reason === "string" && c.reason.trim().length > 0
                 ? c.reason.trim().slice(0, 140)
-                : "秘书大脑推荐";
+                : "调度助手推荐";
             cleaned.push({ agentId, score, reason });
           }
 
@@ -757,7 +757,7 @@ export class AutonomyService {
       if (explicit) return explicit;
     }
     const author = this.runtime.getAgent(authorId);
-    // Cheapest first (H1, 2026-12-11: the local pi caught every planted bug at almost no cost).
+
     // A member already holding a queued run counts as overloaded and only serves as a fallback.
     const costRank = (agent: AgentDescriptor): number => {
       const ranked = this.config.reviewerCostRank;
@@ -820,7 +820,7 @@ export class AutonomyService {
       this.board.flagHighlight(
         itemId,
         "tianqing-secretary",
-        `预算已耗尽，无法发起交叉复核，请人工复核「${item.title}」。`,
+        `预算已耗尽，无法发起交叉审核，请人工审核「${item.title}」。`,
       );
       return {};
     }
@@ -893,7 +893,7 @@ export class AutonomyService {
         this.board.flagHighlight(
           itemId,
           "tianqing-secretary",
-          `自动验收出错，改为直接互审：${err instanceof Error ? err.message : String(err)}`,
+          `自动验收出错，改为直接交叉审核：${err instanceof Error ? err.message : String(err)}`,
         );
         const fresh = this.board.getItem(itemId);
         if (fresh && fresh.ownerState === "reviewing") {
@@ -958,7 +958,7 @@ export class AutonomyService {
       this.board.flagHighlight(
         itemId,
         "tianqing-secretary",
-        `没有其他可用成员进行交叉复核，请人工复核「${item.title}」。`,
+        `没有其他可用成员进行交叉审核，请人工审核「${item.title}」。`,
       );
       return {};
     }
@@ -1050,21 +1050,21 @@ export class AutonomyService {
 
     const fresh = this.board.getItem(itemId)!;
     if (!this.config.enabled) {
-      this.stallReview(fresh, "复核因重启中断，请人工复核。");
+      this.stallReview(fresh, "审核因重启中断，请人工审核。");
       return;
     }
     if (failedReviewers.length >= MAX_REVIEW_RUN_FAILURES) {
-      this.stallReview(fresh, `复核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
+      this.stallReview(fresh, `审核已连续 ${failedReviewers.length} 次没有完成（最近一次：${reason}）。`);
       return;
     }
     if (this.budget.isExhausted()) {
-      this.board.flagHighlight(itemId, "tianqing-secretary", `预算已耗尽，无法换人复核，请人工复核「${item.title}」。`);
+      this.board.flagHighlight(itemId, "tianqing-secretary", `预算已耗尽，无法换人审核，请人工审核「${item.title}」。`);
       return;
     }
     const summary = typeof lastSubmission?.summary === "string" ? lastSubmission.summary : "";
     const retried = this.requestPeerReview(fresh, authorId, summary, undefined, new Set(failedReviewers));
     if (!retried.peerReviewRunId) {
-      this.stallReview(fresh, `找不到其他成员接手复核（${reason}）。`);
+      this.stallReview(fresh, `找不到其他成员接手审核（${reason}）。`);
     }
   }
 
@@ -1128,7 +1128,7 @@ export class AutonomyService {
 
     if (verdict === "escalate") {
       const rejectionCount = Number(existing.payload.rejectionCount ?? 0);
-      const escalateComment = comment || "复核成员判断存在分歧，请人类拍板。";
+      const escalateComment = comment || "审核成员判断存在分歧，请人类决策。";
       this.recordEscalatedReview(existing, reviewerId, "escalate", escalateComment, rejectionCount);
       return this.escalateReviewToHuman(this.board.getItem(itemId)!, reviewerId, escalateComment, rejectionCount);
     }
@@ -1174,7 +1174,7 @@ export class AutonomyService {
       return this.escalateReviewToHuman(
         this.board.getItem(itemId)!,
         reviewerId,
-        `已连续被打回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类拍板。`,
+        `已连续被退回 ${nextRejections} 次（最新意见：${comment || "无补充说明"}），自动升级为分歧等待人类决策。`,
         nextRejections,
       );
     }
@@ -1258,7 +1258,7 @@ export class AutonomyService {
     const lastSubmission = item.payload.lastSubmission as { summary?: string } | undefined;
     const divergence = this.board.openDivergence(
       reviewerId,
-      `复核升级：${item.title}`,
+      `审核升级：${item.title}`,
       reason,
       [
         {
@@ -1270,7 +1270,7 @@ export class AutonomyService {
         {
           id: "opt-revise",
           proposedBy: reviewerId,
-          label: `按 ${reviewerId} 复核意见修改`,
+          label: `按 ${reviewerId} 审核意见修改`,
           rationale: reason,
         },
       ],
@@ -1329,7 +1329,7 @@ export class AutonomyService {
       const reviewed = this.board.reviewItem(
         refItemId,
         "approve",
-        note || `人类在决策剧场拍板采纳当前提交（分歧 ${divergence.id}）`,
+        note || `人类在决策面板采纳当前提交（分歧 ${divergence.id}）`,
         actor,
       );
       return { refItem: reviewed.item };
@@ -1353,7 +1353,7 @@ export class AutonomyService {
       reason: "sovereign:reset-rejection-count",
     });
 
-    const feedback = note || `请按决策剧场拍板方案（${chosenOption?.label ?? input.chosenOptionId ?? "修订"}）修改并重新提交。`;
+    const feedback = note || `请按已选方案（${chosenOption?.label ?? input.chosenOptionId ?? "修订"}）修改并重新提交。`;
 
     if (isReassignToOtherMember && proposedBy) {
       this.board.reviewItem(refItemId, "changes", feedback, actor);
@@ -1520,7 +1520,7 @@ export class AutonomyService {
       if (prev) {
         const elapsed = now - prev.at;
         // Only cards this member has not been offered yet justify a quick re-wake; a list that merely
-        // shrank (cards taken by others) waits for the slow re-offer (EXP-2: 56 bid wake-ups a round).
+
         const hasNewCards = itemIds.some((id) => !prev.itemIds.has(id));
         const requiredWait = hasNewCards ? cooldownMs : reofferMs;
         if (elapsed < requiredWait) {
@@ -1653,7 +1653,7 @@ export class AutonomyService {
           fallbackReason = err instanceof Error ? err.message : String(err);
         }
       } else {
-        fallbackReason = "未配置小秘书大脑";
+        fallbackReason = "未配置调度助手";
       }
       if (source === "rule") {
         plan = this.allocateByRule(open, bids, members, capacity);
@@ -1666,7 +1666,7 @@ export class AutonomyService {
         if (!item || item.owner || item.status !== "active" || taken.has(entry.itemId) || left <= 0) continue;
         if (this.budget.isExhausted()) break;
         try {
-          this.claimItemForAgent(entry.itemId, entry.agentId, `小秘书分配：${entry.reason}`, { self: false });
+          this.claimItemForAgent(entry.itemId, entry.agentId, `调度助手分配：${entry.reason}`, { self: false });
         } catch {
           continue;
         }
@@ -1719,7 +1719,7 @@ export class AutonomyService {
         .filter((m) => m.status === "idle" && (m.queueLength ?? 0) === 0 && (left.get(m.id) ?? 0) > 0)
         .filter((m) => !plan.some((p) => p.agentId === m.id))
         .sort((a, b) => (left.get(b.id) ?? 0) - (left.get(a.id) ?? 0));
-      if (idle[0]) take(item.id, idle[0].id, "规则兜底：无人报名，派给空闲成员");
+      if (idle[0]) take(item.id, idle[0].id, "规则兜底：无人报名，分配给空闲成员");
     }
     return plan;
   }
@@ -1767,7 +1767,7 @@ export class AutonomyService {
       const itemId = typeof entry.itemId === "string" ? entry.itemId.trim() : "";
       const agentId = typeof entry.agentId === "string" ? entry.agentId.trim() : "";
       if (!openIds.has(itemId) || !memberIds.has(agentId)) return [];
-      const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim().slice(0, 200) : "小秘书分配";
+      const reason = typeof entry.reason === "string" && entry.reason.trim() ? entry.reason.trim().slice(0, 200) : "调度助手分配";
       return [{ itemId, agentId, reason }];
     });
   }

@@ -40,14 +40,14 @@ test("MailAutoWakeDispatcher wakes target agent and trips circuit breaker at max
     kernel.board.sendMail({
       from: "codex-member",
       to: "mock-peer",
-      subject: "请评审切片",
+      subject: "请评审任务",
       body: "帮我看一眼边界条件",
       refItemId: task.id,
       hop: 0,
     });
     await kernel.dispatcher.waitIdle();
     assert.equal(woken.length, 1);
-    assert.match(woken[0] ?? "", /请评审切片/);
+    assert.match(woken[0] ?? "", /请评审任务/);
 
     // Hop 2 hits circuit breaker -> flags blocked -> secretary opens briefing automatically
     kernel.board.sendMail({

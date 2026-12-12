@@ -1,7 +1,7 @@
+import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
 import { useId, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { api, errorText } from "../lib/api";
-import { OWNER_STATE_LABEL, actorName, agentInitials, describeEvent, relativeTime } from "../lib/labels";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { Field, Sheet } from "../ui/Sheet";
@@ -39,21 +39,21 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
 
   const send = async () => {
     if (!prompt.trim()) {
-      setError("先写下你想让它做什么");
+      setError("请输入指令内容");
       return;
     }
     setError(null);
     setSending(true);
     const text = prompt.trim();
     setPrompt("");
-    toast(`已直接点名 ${name}`, { description: "运行结果会出现在共享背景里" });
+    toast(`已发送指令给 ${name}`, { description: "运行结果会出现在项目看板中" });
     try {
       const answer = await api.invoke(agent.id, text, withSlice ? slice?.id : undefined);
-      if (answer.kind === "started") toast(answer.queued ? `${name} 正忙，已排队` : `${name} 开始运行`, { description: "进度会出现在共享背景里" });
-      else if (answer.result.ok) toast.success(`${name} 回应了`, { description: answer.result.output.slice(0, 140) });
+      if (answer.kind === "started") toast(answer.queued ? `${name} 正忙，已排队` : `${name} 开始运行`, { description: "进度会出现在项目看板中" });
+      else if (answer.result.ok) toast.success(`${name} 已回复`, { description: answer.result.output.slice(0, 140) });
       else toast.error(`${name} 运行失败`, { description: answer.result.error });
     } catch (err) {
-      toast.error(errorText(err, "点名失败"));
+      toast.error(errorText(err, "发送指令失败"));
     } finally {
       setSending(false);
     }
@@ -81,7 +81,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
           }}
         >
           <label htmlFor={promptId} className="text-[12.5px] font-medium">
-            直接对话，不经过秘书
+            直接向成员发送指令
           </label>
           <textarea
             id={promptId}
@@ -107,7 +107,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
               </label>
             )}
             <button type="submit" className="btn btn-primary ml-auto" disabled={sending}>
-              {sending ? "运行中…" : "点名"}
+              {sending ? "运行中…" : "发送指令"}
             </button>
           </div>
           <p className="mt-2 text-[11.5px] leading-relaxed text-ink-3">会立即运行这名成员；接入真实 CLI 时会消耗对应额度。</p>
@@ -124,7 +124,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
               {slice.title} · {OWNER_STATE_LABEL[slice.ownerState]}
             </button>
           ) : (
-            <span className="text-ink-3">无，在休息区</span>
+            <span className="text-ink-3">未负责其他任务</span>
           )}
         </Field>
         <Field label="能力">
@@ -138,9 +138,9 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
         </Field>
       </dl>
 
-      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">最近动向</h3>
+      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">最近活动</h3>
       {recent.length === 0 ? (
-        <p className="text-[13px] text-ink-3">最近还没有动作。</p>
+        <p className="text-[13px] text-ink-3">暂无活动记录。</p>
       ) : (
         <ol className="space-y-1.5">
           {recent.map((event) => (

@@ -118,7 +118,7 @@ export function formatProfiles(profile) {
     lines.push("未计入：", ...profile.excluded.map(({ name, reason }) => `- ${name}：${reason}`), "");
   }
   const types = [...new Set(Object.values(profile.members).flatMap((m) => Object.keys(m.types)))].sort();
-  lines.push(`| 成员 | 参与轮次 | ${types.map((t) => `${t}（完成／一次过）`).join(" | ")} | 被打回 | 干活花费 USD | 审活（通过／打回／升级） |`);
+  lines.push(`| 成员 | 参与轮次 | ${types.map((t) => `${t}（完成／一次过）`).join(" | ")} | 被退回 | 执行任务花费 USD | 审活（通过／退回／升级） |`);
   lines.push(`| --- | ---: | ${types.map(() => "---:").join(" | ")} | ---: | ---: | --- |`);
   for (const [id, m] of Object.entries(profile.members).sort()) {
     const cells = types.map((t) => {
@@ -134,10 +134,10 @@ export function formatProfiles(profile) {
     if (!m.rejectionReasons.length && !m.reviews.catches.length) continue;
     lines.push("", `## ${id}`);
     if (m.rejectionReasons.length) {
-      lines.push("", "被打回的原因（最近 5 条）：", ...m.rejectionReasons.slice(-5).map((r) => `- ${r.card}（${r.by}）：${r.comment}`));
+      lines.push("", "被退回的原因（最近 5 条）：", ...m.rejectionReasons.slice(-5).map((r) => `- ${r.card}（${r.by}）：${r.comment}`));
     }
     if (m.reviews.catches.length) {
-      lines.push("", "审活时打回／升级（最近 5 条）：", ...m.reviews.catches.slice(-5).map((c) => `- ${c.card}（作者 ${c.author}）：${c.comment}`));
+      lines.push("", "审活时退回／升级（最近 5 条）：", ...m.reviews.catches.slice(-5).map((c) => `- ${c.card}（作者 ${c.author}）：${c.comment}`));
     }
   }
   return lines.join("\n") + "\n";
@@ -153,8 +153,8 @@ export function formatProfileBrief(profile) {
     const rejected = Object.values(m.types).reduce((sum, s) => sum + s.rejectedTimes, 0);
     const lastReason = m.rejectionReasons.at(-1)?.comment;
     const r = m.reviews;
-    return `- ${id}（${m.rounds} 轮）：${types}；被打回 ${rejected} 次${lastReason ? `（最近：${clip(lastReason, 80)}）` : ""}；`
-      + `审活 ${r.given} 次，打回 ${r.changes} 次`;
+    return `- ${id}（${m.rounds} 轮）：${types}；被退回 ${rejected} 次${lastReason ? `（最近：${clip(lastReason, 80)}）` : ""}；`
+      + `审活 ${r.given} 次，退回 ${r.changes} 次`;
   }).join("\n");
 }
 

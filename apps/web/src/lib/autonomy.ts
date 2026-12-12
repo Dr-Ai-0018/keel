@@ -1,24 +1,5 @@
-/**
- * M6a autonomy on the web side: reading `payload.autonomy`, the words for it, budget text, and what the
- * ledger says about self-claims, peer reviews, swarm offers and worktrees (docs/plans/keel-m6-autonomy-exp.md §3–4).
- * Types come from `@keel/shared`; nothing here talks to the kernel.
- */
-import type { AutonomyConfig, BoardItem, BudgetLimits, BudgetSnapshot, BudgetUsage, ItemAutonomy, LedgerEvent, PeerReviewVerdict, RecommendCandidate, ReviewPolicy, RunPurpose } from "@keel/shared";
 
-export const REVIEW_LABEL: Record<ReviewPolicy, string> = {
-  human: "用户复核",
-  peer: "成员互审",
-  none: "免复核",
-};
-
-export const PURPOSE_LABEL: Record<RunPurpose, string> = {
-  task: "干活",
-  self_check: "自查",
-  review: "复核",
-  swarm_offer: "领卡邀请",
-  swarm_bid: "报名",
-  recommend: "推荐",
-};
+import type { AutonomyConfig, BoardItem, BudgetLimits, BudgetSnapshot, BudgetUsage, ItemAutonomy, LedgerEvent, PeerReviewVerdict, RecommendCandidate, ReviewPolicy } from "@keel/shared";
 
 /** The card's own settings, lenient: malformed fields are dropped. */
 export function readItemAutonomy(item: Pick<BoardItem, "payload">): ItemAutonomy {
@@ -132,14 +113,14 @@ export function exhaustedText(snap: Pick<BudgetSnapshot, "exhaustedReason" | "li
 /** Why the secretary fell back to rule scoring, as one Chinese sentence. The raw reason goes in a tooltip. */
 export function fallbackText(source: "llm" | "rule", brainAgentId: string | null, fallbackReason?: string): string | null {
   if (source === "llm") return null;
-  if (!brainAgentId) return "没有配置秘书大脑，按规则打分（能力匹配、是否空闲、排队和近期表现）。";
+  if (!brainAgentId) return "未配置调度助手，已按能力、空闲状态和近期表现进行规则评分。";
   const r = fallbackReason ?? "";
-  if (!r) return "这次只用了规则打分（能力匹配、是否空闲、排队和近期表现）。";
-  if (/not registered/i.test(r)) return `秘书大脑 ${brainAgentId} 没有注册在成员表里，先按规则打分。`;
-  if (/timed? ?out|timeout|超时/i.test(r)) return "秘书大脑超时没回话，先按规则打分。";
-  if (/json|parse|candidates|agentIds/i.test(r)) return "秘书大脑的回答读不懂（不是要求的 JSON 或没有有效成员），先按规则打分。";
-  if (/adapter/i.test(r)) return "秘书大脑的适配器不可用，先按规则打分。";
-  return "秘书大脑这次没给出可用结果，先按规则打分。";
+  if (!r) return "已按能力、空闲状态和近期表现进行规则评分。";
+  if (/not registered/i.test(r)) return `调度助手 ${brainAgentId} 未注册，已改用规则评分。`;
+  if (/timed? ?out|timeout|超时/i.test(r)) return "调度助手响应超时，已改用规则评分。";
+  if (/json|parse|candidates|agentIds/i.test(r)) return "调度助手未返回有效的成员推荐，已改用规则评分。";
+  if (/adapter/i.test(r)) return "调度助手连接不可用，已改用规则评分。";
+  return "调度助手未返回有效结果，已改用规则评分。";
 }
 
 /* ───────── ledger fold ───────── */
@@ -149,7 +130,7 @@ export interface SelfClaim {
   reason: string | null;
   at: string;
   seq: number;
-  /** The member has let go of it since (done, or released). */
+
   released?: boolean;
 }
 
@@ -253,7 +234,7 @@ export function foldAutonomy(events: LedgerEvent[], base: AutonomyLedger = EMPTY
         break;
       }
       case "owner.released":
-        // Kept as history ("曾自己领过"); the marks check that the member still holds the card.
+        // Kept as history ("曾主动认领过"); the marks check that the member still holds the card.
         if (e.refId && next.claims[e.refId]) next.claims[e.refId] = { ...next.claims[e.refId]!, released: true };
         break;
       case "review.requested": {

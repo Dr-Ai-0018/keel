@@ -6,7 +6,7 @@ export interface LedgerRun {
   runId: string;
   agentId: string;
   itemId: string | null;
-  /** M6a: `run.queued` / `run.started` carry it; older kernels only ran tasks. */
+
   purpose: RunPurpose;
   state: RunState;
   /** When it was queued or started (the first event seen). */
@@ -28,10 +28,7 @@ function itemOf(event: LedgerEvent): string | null {
   return (p.itemId as string | undefined) ?? (p.sliceId as string | undefined) ?? event.refId ?? null;
 }
 
-/**
- * Fold run events into per-run state. `run.finished` carries `submitted` (§12); a finished run
- * that did not submit is "unsubmitted", a failed one (`ok: false`, timeouts included) is "failed".
- */
+
 export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> = {}): Record<string, LedgerRun> {
   let runs = base;
   let copied = false;
@@ -60,7 +57,7 @@ export function foldRuns(events: LedgerEvent[], base: Record<string, LedgerRun> 
       case "run.finished": {
         if (prev?.state === "cancelled") break;
         const p = event.payload;
-        // P1 kernels say the final state outright (a blocked run is "finished" without a submit);
+
         // older ones only had ok / submitted.
         const state: RunState = FINAL_STATES.has(p.state as RunState)
           ? (p.state as RunState)

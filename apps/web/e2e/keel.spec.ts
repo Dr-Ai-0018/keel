@@ -6,13 +6,13 @@ async function waitLive(page: Page) {
 
 test("sample keel draws the spine, drills into a milestone and climbs back with Esc", async ({ page }) => {
   await page.goto("/?keel=sample");
-  await expect(page.getByRole("region", { name: "龙骨视图：主线清单" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "路线图：任务列表" })).toBeVisible();
   await expect(page.getByText("示例数据", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /成员身份：Codex · 2\/4/ })).toBeVisible();
 
-  await page.getByRole("button", { name: "钻进 M5.1 视觉打磨" }).click();
-  const crumbs = page.getByRole("navigation", { name: "龙骨层级" });
-  await expect(crumbs).toContainText("M5.1 视觉打磨");
+  await page.getByRole("button", { name: "查看下级任务 阶段 5.1 视觉打磨" }).click();
+  const crumbs = page.getByRole("navigation", { name: "路线图层级" });
+  await expect(crumbs).toContainText("阶段 5.1 视觉打磨");
   // One level down, the milestone's tasks are the ribs and the busy one opens its steps.
   // The previous level fades out first; once it is gone exactly one copy remains.
   await expect(page.getByRole("button", { name: /运行光圈：/ })).toHaveCount(1);
@@ -23,7 +23,7 @@ test("sample keel draws the spine, drills into a milestone and climbs back with 
 });
 
 test("a real task shows on the keel, opens its card, and replay rewinds past it", async ({ page, request }) => {
-  const title = `龙骨冒烟 ${Date.now()}`;
+  const title = `路线图冒烟 ${Date.now()}`;
   await page.goto("/?keel=live");
   await waitLive(page);
   // "当前任务" is a holding pen, not a milestone: how many milestones there are never changes because of it.
@@ -32,12 +32,12 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
   await expect(progress).toContainText("个里程碑");
   const total = await milestones();
   expect(total).toBeTruthy();
-  const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "龙骨视图冒烟", author: "human-owner" } });
+  const res = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: "路线图冒烟", author: "human-owner" } });
   expect(res.ok()).toBe(true);
 
   // A card without payload.keel lands on the "当前任务" rib, folded past the demo's head.
   // The rail counts such cards; its entry brings that stage in, opens it and focuses its first card.
-  const entry = page.getByRole("button", { name: /^还有 \d+ 张卡没挂到龙骨上/ });
+  const entry = page.getByRole("button", { name: /^还有 \d+ 项任务未归入路线图/ });
   await expect(entry).toBeVisible({ timeout: 5_000 });
   expect(await milestones()).toBe(total);
   await entry.focus();
@@ -59,7 +59,7 @@ test("a real task shows on the keel, opens its card, and replay rewinds past it"
 
   // Rewind to the very first event: the task did not exist yet.
   await page.locator('footer[aria-label="回放"]').hover();
-  const scrub = page.getByLabel("拖动倒带到账本中的某一刻");
+  const scrub = page.getByLabel("拖动查看历史状态");
   await expect(scrub).toBeEnabled({ timeout: 5_000 });
   await scrub.evaluate((el: HTMLInputElement) => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, el.min);

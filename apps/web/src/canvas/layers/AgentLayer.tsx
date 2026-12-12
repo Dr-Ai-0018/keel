@@ -1,7 +1,7 @@
+import { agentInitials, actorName } from "../../lib/labels";
 import { ViewportPortal } from "@xyflow/react";
 import { motion, useReducedMotion } from "motion/react";
 import type { AgentDescriptor } from "@keel/shared";
-import { agentInitials, actorName } from "../../lib/labels";
 import { useUi } from "../../app/ui";
 import { useScene } from "../scene";
 import type { Spot } from "./spots";
@@ -10,9 +10,9 @@ const SIZE = 36;
 
 function describe(agent: AgentDescriptor, spot: Spot, sliceTitle: string | undefined, running: boolean): string {
   const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
-  if (spot.mode === "owner") return `${name}：持有「${sliceTitle ?? "切片"}」${running ? "，正在运行" : ""}`;
-  if (spot.mode === "visiting") return `${name}：正在阅读「${sliceTitle ?? "切片"}」`;
-  return running ? `${name}：被唤醒，正在运行` : `${name}：休息中`;
+  if (spot.mode === "owner") return `${name}：持有「${sliceTitle ?? "任务"}」${running ? "，正在运行" : ""}`;
+  if (spot.mode === "visiting") return `${name}：正在阅读「${sliceTitle ?? "任务"}」`;
+  return running ? `${name}：被唤醒，正在运行` : `${name}：空闲`;
 }
 
 /** Members as tokens on the shared ground. They walk; they are not seated by the UI. */

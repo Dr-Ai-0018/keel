@@ -1,10 +1,10 @@
+import { PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
 import { briefingText, budgetReasonText } from "../lib/autonomy";
 import { toast } from "sonner";
 import type { SecretaryBriefing } from "@keel/shared";
 import { api } from "../lib/api";
-import { actorName, relativeTime } from "../lib/labels";
 import { useLoopInbox } from "../loop/hooks";
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
@@ -18,10 +18,10 @@ const BUDGET_KIND = { icon: Gauge, tone: "text-danger", label: "预算" } as con
 
 /** Loop work waiting on you; not secretary briefings, but she points at them all the same. */
 const INBOX = {
-  review: { icon: Eye, tone: "text-attention", label: "待你复核", action: "去复核" },
-  approve: { icon: ListChecks, tone: "text-attention", label: "子卡待你确认", action: "去确认" },
-  unsubmitted: { icon: AlertTriangle, tone: "text-attention", label: "运行结束但没提交", action: "去看看" },
-  failed: { icon: AlertTriangle, tone: "text-danger", label: "运行失败", action: "去看看" },
+  review: { icon: Eye, tone: "text-attention", label: "待你审核", action: "查看审核" },
+  approve: { icon: ListChecks, tone: "text-attention", label: "子任务待你确认", action: "查看并确认" },
+  unsubmitted: { icon: AlertTriangle, tone: "text-attention", label: "运行结束但没提交", action: "查看详情" },
+  failed: { icon: AlertTriangle, tone: "text-danger", label: "运行失败", action: "查看详情" },
 } as const;
 
 /**
@@ -57,7 +57,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
     seen.current = pending;
   }, [pending]);
   const folded = !inline && (userFolded ?? (pending === 0 && connection !== "offline"));
-  const status = connection === "offline" ? "内核暂时离线" : pending > 0 ? `${pending} 件事需要你看` : "大家各忙各的";
+  const status = connection === "offline" ? "连接已断开" : pending > 0 ? `${pending} 项待办` : "暂无待办事项";
 
   const acknowledge = async (briefing: SecretaryBriefing) => {
     setAcking(briefing.id);
@@ -65,7 +65,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
       await api.acknowledge(briefing.id);
       society.refreshNow();
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "没能标记已阅");
+      toast.error(err instanceof Error ? err.message : "标记已读失败");
     } finally {
       setAcking(null);
     }
@@ -73,7 +73,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
 
   return (
     <aside
-      aria-label="天晴小秘书"
+      aria-label={PRODUCT_LABEL.assistant}
       className={
         inline
           ? "panel md:sticky md:top-5"
@@ -106,9 +106,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             <div className="flex items-center gap-2.5 px-3.5 pt-3 pb-2">
               {avatar}
               <div className="min-w-0 flex-1">
-                <div className="text-[13.5px] font-semibold">天晴小秘书</div>
+                <div className="text-[13.5px] font-semibold">{PRODUCT_LABEL.assistant}</div>
                 <div className="text-[12px] text-ink-3">
-                  {busy} 名成员在运行 · {owned} 个切片在手
+                  {busy} 名成员在运行 · {owned} 项任务进行中
                 </div>
               </div>
               {badge}
@@ -120,15 +120,15 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
             type="button"
             aria-expanded={!folded}
             aria-controls={bodyId}
-            aria-label={`天晴小秘书：${status}。${folded ? "展开" : "收起"}`}
+            aria-label={`调度助手：${status}。${folded ? "展开" : "收起"}`}
             onClick={() => setUserFolded(!folded)}
             className={`flex w-full items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2"} hover:bg-ink/[0.02]`}
           >
             {avatar}
             <span className="min-w-0 flex-1">
-              <span className="block text-[13.5px] font-semibold">天晴小秘书</span>
+              <span className="block text-[13.5px] font-semibold">{PRODUCT_LABEL.assistant}</span>
               <span className={`block text-[12px] ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>
-                {folded ? status : `${busy} 名成员在运行 · ${owned} 个切片在手`}
+                {folded ? status : `${busy} 名成员在运行 · ${owned} 项任务进行中`}
               </span>
             </span>
             {badge}
@@ -144,9 +144,9 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
       {folded ? null : (
       <div id={bodyId}>
       {connection === "offline" ? (
-        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-danger">内核暂时离线。恢复后我会把错过的事补齐。</p>
+        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-danger">连接已断开，恢复后将同步最新记录。</p>
       ) : pending === 0 ? (
-        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-ink-2">大家各忙各的。有需要你拍板、复核或值得你看的事，我会在这里叫你。</p>
+        <p className="px-3.5 pb-3.5 text-[13px] leading-relaxed text-ink-2">暂无待办事项。需要决策、审核或处理的问题会显示在这里。</p>
       ) : (
         <ul className="border-t border-line">
           {inbox.map((entry) => {
@@ -194,10 +194,10 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                   {isBudget ? (
                     <>
                       <button type="button" className="btn h-7 min-h-0" onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}>
-                        调预算
+                        调整预算
                       </button>
                       <button type="button" className="btn btn-ghost h-7 min-h-0 text-ink-2" disabled={acking === briefing.id} onClick={() => void acknowledge(briefing)}>
-                        {acking === briefing.id ? "标记中…" : "知道了"}
+                        {acking === briefing.id ? "标记中…" : "标记已读"}
                       </button>
                     </>
                   ) : isDivergence ? (
@@ -207,7 +207,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                       disabled={!exists}
                       onClick={(event) => ui.openTheater(briefing.refItemId, { returnFocus: event.currentTarget })}
                     >
-                      去拍板
+                      查看决策
                     </button>
                   ) : (
                     <>
@@ -217,7 +217,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                         disabled={!exists}
                         onClick={(event) => ui.openItem(briefing.refItemId, { returnFocus: event.currentTarget })}
                       >
-                        去看看
+                        查看详情
                       </button>
                       <button
                         type="button"
@@ -225,7 +225,7 @@ export function SecretaryDock({ inline = false }: { inline?: boolean }) {
                         disabled={acking === briefing.id}
                         onClick={() => void acknowledge(briefing)}
                       >
-                        {acking === briefing.id ? "标记中…" : "知道了"}
+                        {acking === briefing.id ? "标记中…" : "标记已读"}
                       </button>
                     </>
                   )}

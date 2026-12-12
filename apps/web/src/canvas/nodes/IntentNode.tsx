@@ -1,7 +1,7 @@
+import { actorName, relativeTime } from "../../lib/labels";
 import { memo } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Compass } from "lucide-react";
-import { actorName, relativeTime } from "../../lib/labels";
 import { INTENT_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
 import { SideHandles } from "./parts";

@@ -1,7 +1,7 @@
+import { PRODUCT_LABEL, describeEvent } from "../lib/labels";
 import { useMemo, useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
-import { describeEvent } from "../lib/labels";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 
@@ -68,7 +68,7 @@ export function KeelTimeline() {
   const latest = visible[0];
 
   return (
-    <section aria-label="龙骨账本" className="shrink-0 border-t border-line bg-surface">
+    <section aria-label={PRODUCT_LABEL.activity} className="shrink-0 border-t border-line bg-surface">
       <div className="flex h-10 items-center gap-3 px-4">
         <button
           type="button"
@@ -78,7 +78,7 @@ export function KeelTimeline() {
           className="flex shrink-0 items-center gap-1.5 text-[12.5px] font-medium text-ink-2 hover:text-ink"
         >
           {open ? <ChevronDown size={15} strokeWidth={1.75} /> : <ChevronUp size={15} strokeWidth={1.75} />}
-          龙骨账本
+          {PRODUCT_LABEL.activity}
         </button>
         {!open && latest && (
           <p className="min-w-0 flex-1 truncate text-[12.5px] text-ink-3" aria-live="off">

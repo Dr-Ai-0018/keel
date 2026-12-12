@@ -1,7 +1,7 @@
 import { actorName } from "../lib/labels";
 import type { KeelNode } from "./model";
 
-const STATE_WORD = { todo: "待认领", claimed: "就座", running: "在做", review: "待复核", done: "完成", abandoned: "已放弃" } as const;
+const STATE_WORD = { todo: "待认领", claimed: "已认领", running: "进行中", review: "待审核", done: "完成", abandoned: "已放弃" } as const;
 
 /** One short line: who holds it and how far along it is. */
 export function describeNode(node: KeelNode): string {

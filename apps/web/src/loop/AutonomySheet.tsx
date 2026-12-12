@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
+import { REVIEW_LABEL } from "../lib/labels";
 import type { AutonomyConfig, BudgetLimits, ReviewPolicy } from "@keel/shared";
 import { toast } from "sonner";
 import { UNSUPPORTED_HINT, api, errorText } from "../lib/api";
@@ -57,7 +58,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
   const save = async () => {
     const parsed = { maxCostUsd: parse(limits.cost, false), maxTokens: parse(limits.tokens, true), maxRuns: parse(limits.runs, true), minutes: parse(limits.minutes, false) };
     if (Object.values(parsed).includes("bad")) {
-      setError("上限要填不小于 0 的数（token 和次数要整数），不限就留空");
+      setError("请输入不小于 0 的上限，token 和次数需为整数；留空表示不限");
       return;
     }
     setSaving(true);
@@ -83,7 +84,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
       setReset(false);
       touched.current = false;
       setLimitsRaw(toDraft(snap.limits));
-      toast.success(snap.exhausted ? "已保存，但预算仍是用完的状态" : "自治与预算已保存", { description: snap.exhausted ? exhaustedText(snap) : undefined });
+      toast.success(snap.exhausted ? "已保存，预算仍已耗尽" : "自治与预算已保存", { description: snap.exhausted ? exhaustedText(snap) : undefined });
     } catch (err) {
       setError(errorText(err, "保存失败，请重试"));
     } finally {
@@ -134,7 +135,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
 
         {budget?.exhausted && (
           <p className="rounded-[8px] border border-danger/40 bg-danger-soft px-3 py-2 text-[12.5px] text-danger" role="alert">
-            预算已用完：{exhaustedText(budget)}。内核不再开新运行（在跑的会跑完）。调高上限或勾选「从现在重新计数」后保存。
+            预算已用完：{exhaustedText(budget)}。将暂停启动新任务，正在运行的任务不受影响。调高上限或勾选「从现在重新计数」后保存。
           </p>
         )}
 
@@ -144,27 +145,27 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             <input type="checkbox" className="mt-0.5" checked={Boolean(view.enabled)} onChange={(e) => setDraft((d) => ({ ...d, enabled: e.target.checked }))} />
             <span>
               开启自治
-              <span className="block text-[11.5px] text-ink-3">空闲成员会收到可自领卡的邀请，自己决定领不领；成员互审的卡交给另一位成员复核。</span>
+              <span className="block text-[11.5px] text-ink-3">空闲成员可收到邀请并主动认领任务；提交后由其他成员交叉审核。</span>
             </span>
           </label>
           <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
             <input type="checkbox" checked={Boolean(view.defaultSelfClaim)} onChange={(e) => setDraft((d) => ({ ...d, defaultSelfClaim: e.target.checked }))} />
-            新卡默认允许成员自己领
+            默认允许成员主动认领新任务
           </label>
           <div className="grid grid-cols-[1fr_110px] gap-2">
             <div>
               <label htmlFor={`${ids}-review`} className="text-[11.5px] text-ink-3">
-                默认复核方式
+                默认审核方式
               </label>
               <select id={`${ids}-review`} className="field mt-0.5 py-1.5" value={view.defaultReview ?? "human"} onChange={(e) => setDraft((d) => ({ ...d, defaultReview: e.target.value as ReviewPolicy }))}>
-                <option value="human">用户复核</option>
-                <option value="peer">成员互审</option>
-                <option value="none">免复核</option>
+                <option value="human">{REVIEW_LABEL.human}</option>
+                <option value="peer">{REVIEW_LABEL.peer}</option>
+                <option value="none">{REVIEW_LABEL.none}</option>
               </select>
             </div>
             <div>
               <label htmlFor={`${ids}-esc`} className="text-[11.5px] text-ink-3">
-                打回几次升级给你
+                转为待决策的退回次数
               </label>
               <input
                 id={`${ids}-esc`}
@@ -179,16 +180,16 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
           </div>
           <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2">
             <input type="checkbox" checked={Boolean(view.autoApproveSubtasks)} onChange={(e) => setDraft((d) => ({ ...d, autoApproveSubtasks: e.target.checked }))} />
-            成员拆的子卡不用等你确认
+            自动确认成员创建的子任务
           </label>
           {worktree && (
-            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="每张写入卡一个独立 git 工作副本，复核通过后合回">
+            <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="每项任务使用独立工作副本，审核通过后合并到目标分支">
               <input type="checkbox" checked={worktreeOn ?? worktree.enabled} onChange={(e) => setWorktreeOn(e.target.checked)} />
-              启用工作副本{worktree.targetBranch ? `（合回 ${worktree.targetBranch}）` : ""}
+              启用工作副本{worktree.targetBranch ? `（合并到 ${worktree.targetBranch}）` : ""}
             </label>
           )}
           {view.secretaryBrainAgentId !== undefined && (
-            <p className="text-[11.5px] text-ink-3">秘书大脑：{view.secretaryBrainAgentId ?? "未配置（只用规则打分）"}{view.secretaryBrainTimeoutMs ? ` · 最多等 ${Math.round(view.secretaryBrainTimeoutMs / 1000)} 秒` : ""}</p>
+            <p className="text-[11.5px] text-ink-3">调度助手：{view.secretaryBrainAgentId ?? "未配置（只用规则评分）"}{view.secretaryBrainTimeoutMs ? ` · 最多等 ${Math.round(view.secretaryBrainTimeoutMs / 1000)} 秒` : ""}</p>
           )}
         </fieldset>
 
@@ -214,7 +215,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             <input type="checkbox" checked={reset} onChange={(e) => setReset(e.target.checked)} />
             从现在重新计数
           </label>
-          {budget && <p className="text-[11.5px] text-ink-3">从 {new Date(budget.startedAt).toLocaleString("zh-CN", { hour12: false })} 开始计数；秘书推荐不计入。</p>}
+          {budget && <p className="text-[11.5px] text-ink-3">从 {new Date(budget.startedAt).toLocaleString("zh-CN", { hour12: false })} 开始计数；成员推荐不计入。</p>}
         </fieldset>
       </form>
     </Sheet>

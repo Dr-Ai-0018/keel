@@ -36,9 +36,9 @@ function makeMilestone(
 function presetThree(): KeelTree {
   const root = makeNode("root-3", "root", "轻量原型验证", "todo", {
     children: [
-      makeMilestone(1, "M1", "脚手架与协议", 3, 3),
-      makeMilestone(2, "M2", "核心流转闭环", 2, 4, true),
-      makeMilestone(3, "M3", "首版联调发布", 0, 3),
+      makeMilestone(1, "阶段 1", "脚手架与协议", 3, 3),
+      makeMilestone(2, "阶段 2", "核心流转闭环", 2, 4, true),
+      makeMilestone(3, "阶段 3", "首版联调发布", 0, 3),
     ],
   });
   return {
@@ -50,18 +50,18 @@ function presetThree(): KeelTree {
 
 function presetTwelve(): KeelTree {
   const specs: Array<[string, string, number, number, boolean?]> = [
-    ["M1", "仓库骨架", 3, 3],
-    ["M2", "双轨黑板", 4, 4],
-    ["M3", "单主锁定", 3, 3],
-    ["M4", "秘书机制", 4, 4],
-    ["M5", "六家接入", 6, 6],
-    ["M6", "邮件唤醒", 4, 4],
-    ["M7", "共享画布", 5, 5],
-    ["M8", "龙骨结构", 5, 5],
-    ["M9", "图鉴龙骨", 3, 6, true],
-    ["M10", "工作树隔离", 0, 5],
-    ["M11", "自主调度", 0, 4],
-    ["M12", "正式发布", 0, 4],
+    ["阶段 1", "仓库骨架", 3, 3],
+    ["阶段 2", "任务与活动记录", 4, 4],
+    ["阶段 3", "单主锁定", 3, 3],
+    ["阶段 4", "任务调度", 4, 4],
+    ["阶段 5", "六家接入", 6, 6],
+    ["阶段 6", "邮件唤醒", 4, 4],
+    ["阶段 7", "共享画布", 5, 5],
+    ["阶段 8", "路线图结构", 5, 5],
+    ["阶段 9", "图鉴路线图", 3, 6, true],
+    ["阶段 10", "工作树隔离", 0, 5],
+    ["阶段 11", "自主调度", 0, 4],
+    ["阶段 12", "正式发布", 0, 4],
   ];
   const root = makeNode("root-12", "root", "Keel 全周期共创蓝图", "todo", {
     children: specs.map(([tag, title, done, total, run], i) =>
@@ -70,7 +70,7 @@ function presetTwelve(): KeelTree {
   });
   return {
     root: rollUp(root),
-    goal: { title: "v1.0 正式版", caption: "蜂群自治协同" },
+    goal: { title: "v1.0 正式版", caption: "成员自治协同" },
     sample: true,
   };
 }

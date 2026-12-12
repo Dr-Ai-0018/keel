@@ -1,8 +1,8 @@
+import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, ZONE_META, actorName, describeEvent, relativeTime, zoneOf } from "../lib/labels";
 import { useMemo } from "react";
 import { readItemLinks, type DivergencePayload } from "@keel/shared";
 import { toast } from "sonner";
 import { api } from "../lib/api";
-import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, ZONE_META, actorName, describeEvent, relativeTime, zoneOf } from "../lib/labels";
 import { society, useSociety } from "../store/society";
 import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
@@ -14,7 +14,7 @@ import { useLatestRuns } from "../loop/hooks";
 import { peerReviewing } from "../loop/status";
 import { Field, Sheet } from "../ui/Sheet";
 
-const STATUS_LABEL = { active: "进行中", resolved: "已了结", superseded: "已被替代", archived: "已归档" } as const;
+const STATUS_LABEL = { active: "进行中", resolved: "已解决", superseded: "已被替代", archived: "已归档" } as const;
 
 /** Close reading of one card: its content, relations, and its own slice of the ledger. */
 export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () => void }) {
@@ -59,10 +59,10 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       footer={
         briefing ? (
           <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 text-[12.5px] text-attention">秘书：{briefingText(briefing.summary)}</p>
+            <p className="min-w-0 flex-1 text-[12.5px] text-attention">调度助手：{briefingText(briefing.summary)}</p>
             {briefing.triggerKind === "divergence.opened" ? (
               <button type="button" className="btn btn-primary" onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}>
-                去拍板
+                查看决策
               </button>
             ) : (
               <button
@@ -73,11 +73,11 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
                     await api.acknowledge(briefing.id);
                     society.refreshNow();
                   } catch (err) {
-                    toast.error(err instanceof Error ? err.message : "没能标记已阅");
+                    toast.error(err instanceof Error ? err.message : "标记已读失败");
                   }
                 }}
               >
-                知道了
+                标记已读
               </button>
             )}
           </div>
@@ -106,7 +106,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       )}
 
       <dl className="mt-3 border-t border-line pt-2">
-        <Field label="状态">{awaitingReview(item) ? (peerReviewing(latestRun) ? "互审中" : "待复核") : item.status === "resolved" && item.zone === "tasks" ? "已完成" : STATUS_LABEL[item.status]}</Field>
+        <Field label="状态">{awaitingReview(item) ? (peerReviewing(latestRun) ? "交叉审核中" : "待审核") : item.status === "resolved" && item.zone === "tasks" ? "已完成" : STATUS_LABEL[item.status]}</Field>
         <Field label="写下">
           {actorName(item.author, agents)} · {relativeTime(item.createdAt)}
         </Field>
@@ -150,7 +150,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         )}
       </dl>
 
-      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">这张卡的账本</h3>
+      <h3 className="mt-4 mb-1 text-[12.5px] font-medium text-ink-2">此任务的活动记录</h3>
       {history.length === 0 ? (
         <p className="text-[13px] text-ink-3">最近窗口内没有相关事件。</p>
       ) : (

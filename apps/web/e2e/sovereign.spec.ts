@@ -17,9 +17,9 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
 
   await page.goto("/");
 
-  const dock = page.getByRole("complementary", { name: "天晴小秘书" });
+  const dock = page.getByRole("complementary", { name: "调度助手" });
   const brief = dock.getByRole("listitem").filter({ hasText: topic });
-  const decide = brief.getByRole("button", { name: "去拍板" });
+  const decide = brief.getByRole("button", { name: "查看决策" });
   await expect(decide).toBeVisible({ timeout: 15_000 });
 
   await decide.focus();
@@ -40,7 +40,7 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
 
   // Adopting without a choice is refused inline.
   await theater.getByRole("button", { name: "采纳所选方案" }).click();
-  await expect(theater.getByText("先选一个方案再采纳")).toBeVisible();
+  await expect(theater.getByText("请选择要采纳的方案")).toBeVisible();
 
   // The first option now has focus; choose it with the keyboard.
   const first = theater.getByRole("radio").first();

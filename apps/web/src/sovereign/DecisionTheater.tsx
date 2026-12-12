@@ -1,10 +1,10 @@
+import { SOVEREIGN_LABEL, actorName, agentInitials } from "../lib/labels";
 import { useEffect, useId, useRef, useState } from "react";
 import { motion, useReducedMotion } from "motion/react";
 import { X } from "lucide-react";
 import { toast } from "sonner";
 import type { BoardItem, DivergencePayload, SovereignActionType } from "@keel/shared";
 import { api } from "../lib/api";
-import { SOVEREIGN_LABEL, actorName, agentInitials } from "../lib/labels";
 import { society, useSociety } from "../store/society";
 
 type Action = SovereignActionType;
@@ -38,12 +38,12 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
 
   const submit = async (action: Action) => {
     if (action === "adopt" && !chosen) {
-      setError({ field: "option", text: "先选一个方案再采纳" });
+      setError({ field: "option", text: "请选择要采纳的方案" });
       firstOption.current?.focus();
       return;
     }
     if (action !== "adopt" && !note.trim()) {
-      setError({ field: "note", text: action === "debate" ? "写一句你想追问什么" : "写一句你的猜想，实验会以它为题" });
+      setError({ field: "note", text: action === "debate" ? "请输入继续讨论的问题" : "请输入实验假设，实验任务将以此命名" });
       noteRef.current?.focus();
       return;
     }
@@ -105,8 +105,8 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
 
       {resolved ? (
         <p className="px-5 pt-3 pb-5 text-[13.5px] text-ink-2">
-          这条分歧已经由{actorName(item.payload.resolution?.decidedBy)}
-          {item.payload.resolution ? SOVEREIGN_LABEL[item.payload.resolution.action] : "了结"}。
+          此分歧已由{actorName(item.payload.resolution?.decidedBy)}
+          {item.payload.resolution ? SOVEREIGN_LABEL[item.payload.resolution.action] : "解决"}。
         </p>
       ) : (
         <div className="px-5 pt-3 pb-4">
@@ -165,7 +165,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
           )}
 
           <label htmlFor={noteId} className="mt-3 block text-[12.5px] text-ink-2">
-            你的理由、追问或猜想 <span className="text-ink-3">（采纳时可不填）</span>
+            决策说明或实验假设 <span className="text-ink-3">（采纳时可不填）</span>
           </label>
           <textarea
             id={noteId}

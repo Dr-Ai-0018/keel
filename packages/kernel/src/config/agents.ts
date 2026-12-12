@@ -33,7 +33,7 @@ export const DEFAULT_AUTONOMY_CONFIG: AutonomyConfig = {
   reviewerCostRank: [],
   // Off by default so runs stay deterministic; projects turn it on (e.g. 0.1) in keel.agents.json.
   reviewSpotCheckRate: 0,
-  // H5 (2026-12-11): a second, fresh pi session fixed one of two hidden failures at no cost.
+
   selfCheckAdapters: ["pi-cli"],
   claimMode: "race",
   bidWindowMs: 60_000,
@@ -69,7 +69,7 @@ export const DEFAULT_WORKTREE_CONFIG: WorktreeConfig = {
 export const DEFAULT_AGENTS: AgentDescriptor[] = [
   {
     id: "tianqing-secretary",
-    name: "天晴小秘书",
+    name: "调度助手",
     adapter: "mock",
     role: "secretary",
     capabilities: ["coordination", "briefing", "sovereign-handoff"],
@@ -77,7 +77,7 @@ export const DEFAULT_AGENTS: AgentDescriptor[] = [
   },
   {
     id: "pi-secretary",
-    name: "Pi 秘书大脑",
+    name: "Pi 调度助手",
     adapter: "pi-cli",
     role: "secretary",
     capabilities: ["coordination", "recommendation", "briefing"],

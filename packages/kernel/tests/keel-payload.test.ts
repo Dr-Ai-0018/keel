@@ -8,10 +8,10 @@ import { createDemoKernel, createDemoSociety, seedDemoBoard } from "../src/demo.
 
 test("readKeelPayload keeps valid hints and reports malformed ones", () => {
   assert.deepEqual(readKeelPayload({ payload: {} }), { keel: {}, present: false, invalid: [] });
-  assert.deepEqual(readKeelPayload({ payload: { keel: "M5" } }), { keel: {}, present: true, invalid: ["keel"] });
+  assert.deepEqual(readKeelPayload({ payload: { keel: "阶段 5" } }), { keel: {}, present: true, invalid: ["keel"] });
   assert.deepEqual(
-    readKeelPayload({ payload: { keel: { kind: "milestone", parent: "item_a", order: 2, lane: "side", tag: "M5", extra: 1 } } }),
-    { keel: { kind: "milestone", parent: "item_a", order: 2, lane: "side", tag: "M5" }, present: true, invalid: [] },
+    readKeelPayload({ payload: { keel: { kind: "milestone", parent: "item_a", order: 2, lane: "side", tag: "阶段 5", extra: 1 } } }),
+    { keel: { kind: "milestone", parent: "item_a", order: 2, lane: "side", tag: "阶段 5" }, present: true, invalid: [] },
   );
   assert.deepEqual(readKeelPayload({ payload: { keel: { lane: "sidee", order: "3", parent: "" } } }), {
     keel: {},
@@ -27,7 +27,7 @@ test("valid payload.keel is returned verbatim through /api/board, including afte
   const { port } = server.address() as AddressInfo;
   const base = `http://127.0.0.1:${port}`;
   try {
-    const keel = { kind: "milestone", order: 5, tag: "M5", lane: "main", extra: "preserved" };
+    const keel = { kind: "milestone", order: 5, tag: "阶段 5", lane: "main", extra: "preserved" };
     const res = await fetch(`${base}/api/board/items`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

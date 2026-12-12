@@ -64,7 +64,7 @@ export class SecretaryService {
           event,
           "divergence.opened",
           `发现关键分歧：${String(event.payload.topic ?? "未命名议题")}`,
-          `团队产生了 ${String(event.payload.optionCount ?? 2)} 种不同方案，已保留各方论据等待你过目或拍板。`,
+          `团队产生了 ${String(event.payload.optionCount ?? 2)} 种不同方案，已保留各方论据等待你过目或决策。`,
           ["adopt", "debate", "override_experiment"],
         );
       }),
@@ -81,8 +81,8 @@ export class SecretaryService {
         this.recordBriefing(
           event,
           "highlight.flagged",
-          `值得一看的发现：${String(event.payload.title ?? event.refId)}`,
-          String(event.payload.note ?? "成员标记了一条与你原始构想高度相关的发现。"),
+          `发现：${String(event.payload.title ?? event.refId)}`,
+          String(event.payload.note ?? "成员标记了一条与项目目标相关的发现。"),
           ["adopt", "debate"],
         );
       }),
@@ -202,7 +202,7 @@ export class SecretaryService {
       experimentTask = this.board.createItem({
         zone: "tasks",
         kind: "sovereign_experiment",
-        title: input.experimentTitle ?? `主权验证实验：${existing.title}`,
+        title: input.experimentTitle ?? `决策验证实验：${existing.title}`,
         summary: input.note,
         author: actor,
         keel: {
@@ -264,7 +264,7 @@ export class SecretaryService {
       this.board.sendMail({
         from: this.secretaryId,
         to: memberId,
-        subject: `分歧已拍板：${existing.title}`,
+        subject: `分歧已决策：${existing.title}`,
         body: `决策动作：${input.action}${input.chosenOptionId ? `（方案 ${input.chosenOptionId}）` : ""}。说明：${input.note}`,
         refItemId: experimentTask?.id ?? existing.id,
         hop: 0,

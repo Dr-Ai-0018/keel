@@ -1,10 +1,10 @@
+import { agentColor, initialsOf } from "../lib/labels";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useMotionValueEvent, usePresence, useReducedMotion } from "motion/react";
 import { Check, ChevronRight, Compass, CornerUpLeft, Eye, LocateFixed, X } from "lucide-react";
 import type { LedgerEvent } from "@keel/shared";
 import { useSociety } from "../store/society";
 import { useUi } from "../app/ui";
-import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
 import { api } from "../lib/api";
 import { findPath, type KeelNode, type KeelTree } from "./model";
@@ -80,7 +80,7 @@ export function KeelView() {
       setLoadingHistory(false);
     }
   }, [history, loadingHistory]);
-  // The fetched ledger plus whatever streamed in since, so a later replay is never stale.
+
   const ledger = useMemo(() => {
     if (!history) return null;
     const after = history.at(-1)?.seq ?? 0;
@@ -307,7 +307,7 @@ export function KeelView() {
         onPointerUp={onPointerUp}
         onPointerCancel={onPointerUp}
         role="region"
-        aria-label="龙骨视图：主线清单"
+        aria-label="路线图：任务列表"
       >
         {look === "atlas" && (
           <div className="absolute inset-y-0 left-0 p-6" style={{ right: RAIL_W + 24 }}>
@@ -418,8 +418,8 @@ export function KeelView() {
                   </>
                 ) : (
                   <>
-                    <b className="block text-[12px] text-ink">收束</b>
-                    {focus.lane === "main" ? "完成后回到上一层" : focus.lane === "side" ? "汇回主线" : "不汇回即放弃"}
+                    <b className="block text-[12px] text-ink">完成方式</b>
+                    {focus.lane === "main" ? "完成后回到上一层" : focus.lane === "side" ? "合并主线" : "不合并即放弃"}
                   </>
                 )}
               </div>
@@ -429,14 +429,14 @@ export function KeelView() {
         )}
 
         <div className="absolute bottom-3 left-3 z-10 flex items-center gap-2">
-          <div role="group" aria-label="龙骨的看法" className="panel flex items-center gap-0.5 rounded-full p-0.5 text-[12.5px] shadow-[var(--shadow-float)]">
+          <div role="group" aria-label="路线图显示方式" className="panel flex items-center gap-0.5 rounded-full p-0.5 text-[12.5px] shadow-[var(--shadow-float)]">
             {(["structure", "atlas"] as const).map((l) => (
               <button
                 key={l}
                 type="button"
                 aria-pressed={look === l}
                 onClick={() => setLook(l)}
-                title={l === "structure" ? "可展开、可钻取的结构" : "整条龙一眼看完"}
+                title={l === "structure" ? "按层级展开任务" : "查看完整路线图"}
                 className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
               >
                 {l === "structure" ? "结构" : "图鉴"}
@@ -444,9 +444,9 @@ export function KeelView() {
             ))}
           </div>
           {look === "structure" && (
-            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="把镜头带回现在">
+            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title="定位当前任务">
               <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
-              定位现在
+              定位当前任务
             </button>
           )}
         </div>
@@ -546,8 +546,8 @@ function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live:
         <button
           type="button"
           onClick={onDrill}
-          title="钻进这一段"
-          aria-label={`钻进 ${name}`}
+          title="查看下级任务"
+          aria-label={`查看下级任务 ${name}`}
           className={`grid h-full w-[22px] shrink-0 place-items-center rounded-r-[7px] ${s.when === "current" ? "hover:bg-white/15" : "hover:bg-ink/5"}`}
         >
           <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
@@ -572,9 +572,9 @@ function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; 
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
       data-state={node.state}
-      aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
+      aria-label={`${prefix}${node.title}：${describeNode(node)}${deep ? "，查看下级任务" : ""}`}
       // The name may be cut short on the bone; the full one is always a hover away.
-      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击钻进这条龙骨" : null].filter(Boolean).join("\n")}
+      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? "点击查看下级任务" : null].filter(Boolean).join("\n")}
       className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
@@ -591,11 +591,11 @@ function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: LLane; 
 function Breadcrumb({ path, onPick }: { path: KeelNode[]; onPick(id: string): void }) {
   if (path.length < 2) return null;
   return (
-    <nav aria-label="龙骨层级" className="panel absolute top-3 left-3 z-10 flex items-center gap-1 rounded-full px-2 py-1 text-[12.5px]">
+    <nav aria-label="路线图层级" className="panel absolute top-3 left-3 z-10 flex items-center gap-1 rounded-full px-2 py-1 text-[12.5px]">
       <CornerUpLeft size={13} strokeWidth={1.75} className="mx-1 text-ink-3" aria-hidden="true" />
       {path.map((node, i) => {
         const last = i === path.length - 1;
-        const label = i === 0 ? "主龙骨" : `${node.tag ? `${node.tag} ` : ""}${node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : ""}${node.title}`;
+        const label = i === 0 ? "项目路线图" : `${node.tag ? `${node.tag} ` : ""}${node.lane === "side" ? "支线 · " : node.lane === "experiment" ? "试验 · " : ""}${node.title}`;
         return (
           <span key={node.id} className="flex items-center gap-1">
             {i > 0 && <ChevronRight size={13} className="text-ink-3" aria-hidden="true" />}
@@ -656,10 +656,10 @@ function Vertebra({ v, transition, appear, highlighted, onPress }: { v: LVertebr
       onClick={(e) => onPress(e.currentTarget)}
       data-node={node.id}
       data-state={node.state}
-      aria-label={`${node.title}：${describeNode(node)}${deep ? "，钻进去" : ""}`}
+      aria-label={`${node.title}：${describeNode(node)}${deep ? "，查看下级任务" : ""}`}
       aria-hidden={v.self || undefined}
       tabIndex={v.self ? -1 : undefined}
-      title={`${node.title} · ${describeNode(node)}${deep ? " · 点击钻进去" : ""}`}
+      title={`${node.title} · ${describeNode(node)}${deep ? " · 点击查看下级任务" : ""}`}
       className="group absolute top-0 left-0"
       style={{ width: size, height: size }}
     >

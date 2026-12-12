@@ -14,19 +14,19 @@ import { createHttpServer } from "./api/server.ts";
 const MEMBER_IDS = ["codex-member", "claude-member", "agy-member", "grok-member", "dsh-member", "pi-member"] as const;
 
 const TASK_POOL: Array<[string, string]> = [
-  ["事件时间线", "把只追加账本画成可回溯的龙骨"],
+  ["事件时间线", "把只追加活动记录画成可回溯的路线图"],
   ["SSE 断线重连", "断线后按 afterSeq 补拉，seq 去重"],
   ["成员详情面板", "展示会话、能力标签与最近运行"],
   ["提案投票原型", "过半支持后提交人类审议"],
-  ["workers 接入说明", "Python Worker 通过 HTTP 读写黑板"],
+  ["workers 接入说明", "Python Worker 通过 HTTP 读写项目看板"],
 ];
 
 const ARTIFACT_POOL: Array<[string, string]> = [
   ["调度压测记录", "100 次邮件唤醒，0 次死循环"],
-  ["黑板 schema 说明", "六分区字段与 payload 约定"],
+  ["项目看板 schema 说明", "六分区字段与 payload 约定"],
   ["唤醒链路日志", "mail → run.started → run.finished 全链路"],
   ["会话续接实测", "六大 Harness 均提取到原生 sessionId"],
-  ["前端事件映射表", "每类账本事件对应的画面反馈"],
+  ["前端事件映射表", "每类活动记录事件对应的画面反馈"],
   ["权限边界备忘", "提案不能自动改核心权限"],
 ];
 
@@ -40,7 +40,7 @@ const DIVERGENCE_POOL: Array<{ topic: string; summary: string; options: Array<[s
     ],
   },
   {
-    topic: "Worker 回写黑板的方式",
+    topic: "Worker 回写项目看板的方式",
     summary: "外部 Worker 应该走 HTTP 还是直接写 SQLite",
     options: [
       ["统一走 HTTP API", "跨语言友好，权限集中"],
@@ -67,7 +67,7 @@ export function seedDemoBoard(kernel: KeelKernel): BoardItem {
   const intent = board.setIntent(
     "human-owner",
     "验证多模型共创闭环",
-    "人类轻主导、固定秘书协调、蜂群自治：让异构 Agent 围绕共享背景协作，并在关键分歧处把决定权交还给人",
+    "设置项目目标，协调成员执行任务，并在出现分歧时选择方案",
   );
   const link = (ids: string[]) => ({ links: { derivedFrom: ids } });
 
@@ -92,28 +92,28 @@ export function seedDemoBoard(kernel: KeelKernel): BoardItem {
     return done;
   };
 
-  const [blackboard] = walked(2, "M2", "双轨黑板", "活快照 + 只追加账本", [
-    ["SQLite 双轨黑板", "WAL 活快照 + 只追加账本", "codex-member"],
-    ["单 Owner 锁", "一个切片同一时刻只有一个持有人", "claude-member"],
-    ["主权动作", "采纳、再议、另做试验", "grok-member"],
+  const [blackboard] = walked(2, "阶段 2", "任务与活动记录", "任务状态与历史记录", [
+    ["SQLite 任务与活动记录", "WAL 任务状态与历史记录", "codex-member"],
+    ["单 Owner 锁", "一个任务同一时刻只有一个持有人", "claude-member"],
+    ["决策操作", "采纳、再议、另做试验", "grok-member"],
   ]);
-  walked(3, "M3", "运行时", "六大 Harness 真机接入", [
+  walked(3, "阶段 3", "运行时", "六大 Harness 真机接入", [
     ["原生可执行探测", "PATH 扫描与版本握手", "agy-member"],
     ["增量 JSONL", "断点续读、坏行跳过", "pi-member"],
   ]);
-  walked(4, "M4", "唤醒", "定向邮件自动唤醒", [
+  walked(4, "阶段 4", "唤醒", "定向邮件自动唤醒", [
     ["自动唤醒调度", "定向邮件唤醒，最大跳数熔断", "dsh-member"],
     ["跳数熔断", "maxAutoWakeHops 防死循环", "codex-member"],
   ]);
 
-  const canvas = milestone(5, "M5", "蜂群社会画布", "画布即共享背景");
-  finish(card("共享背景画布", "分区与卡片", "claude-member", { parent: canvas.id, order: 1 }), "claude-member");
-  const seating = card("成员就座与脉冲", "持有切片的成员坐在卡片上", "codex-member", { parent: canvas.id, order: 2 });
-  finish(card("就座头像", "身份色与头像", "codex-member", { parent: seating.id, order: 1 }), "codex-member");
+  const canvas = milestone(5, "阶段 5", "项目画布", "集中查看任务和成员状态");
+  finish(card("项目画布", "分区与任务", "claude-member", { parent: canvas.id, order: 1 }), "claude-member");
+  const seating = card("成员与运行状态", "在任务旁显示负责人及运行状态", "codex-member", { parent: canvas.id, order: 2 });
+  finish(card("成员头像", "身份色与头像", "codex-member", { parent: seating.id, order: 1 }), "codex-member");
   card("读写脉冲", "读写事件画成脉冲", "codex-member", { parent: seating.id, order: 2 });
-  card("决策剧场", "分歧时把三种动作交给人", "grok-member", { parent: canvas.id, order: 3 });
-  card("龙骨视图", "把主线清单画成龙骨", "human-owner", { parent: canvas.id, order: 4 });
-  card("OPFS 调研", "浏览器端能否直接读黑板快照", "human-owner", { parent: canvas.id, order: 5, lane: "side" });
+  card("待决策", "分歧时把三种动作交给人", "grok-member", { parent: canvas.id, order: 3 });
+  card("路线图", "按里程碑展示任务", "human-owner", { parent: canvas.id, order: 4 });
+  card("OPFS 调研", "浏览器端能否直接读项目看板快照", "human-owner", { parent: canvas.id, order: 5, lane: "side" });
 
   board.createItem({
     zone: "artifacts",
@@ -135,8 +135,8 @@ export function seedDemoBoard(kernel: KeelKernel): BoardItem {
   board.createItem({
     zone: "proposals",
     kind: "proposal",
-    title: "秘书职位轮换制",
-    summary: "秘书按任期轮换，任职前公开收益与代价",
+    title: "调度角色轮换",
+    summary: "定期轮换调度角色，并记录收益与成本",
     author: "grok-member",
     payload: { ...link([intent.id]), support: ["grok-member", "agy-member"], electorate: 6 },
   });
@@ -293,7 +293,7 @@ export function createDemoKernel(options: { simulateThinking?: boolean } = {}): 
           // Long enough that a running member stays visibly running for a few seconds.
           await new Promise((resolve) => setTimeout(resolve, 3500 + Math.random() * 2500));
         }
-        return `[${agent.name}] 已阅读构想「${packet.intent?.title ?? "无"}」，收件 ${packet.inbox.length} 封`;
+        return `[${agent.name}] 已读读构想「${packet.intent?.title ?? "无"}」，收件 ${packet.inbox.length} 封`;
       },
     },
   );

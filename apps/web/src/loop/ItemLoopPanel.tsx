@@ -1,10 +1,10 @@
+import { PURPOSE_LABEL, REVIEW_LABEL, PRODUCT_LABEL, HUMAN_ID, actorName, relativeTime } from "../lib/labels";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { readKeelPayload, type BoardItem, type RunPurpose } from "@keel/shared";
 import { AlertTriangle, ChevronDown, ChevronRight, Eye, Hourglass, Play, Square } from "lucide-react";
 import { toast } from "sonner";
 import { ApiError, UNSUPPORTED_HINT, api, errorText } from "../lib/api";
-import { PURPOSE_LABEL, REVIEW_LABEL, exhaustedText, readItemAutonomy, resolveAutonomy, type PeerReview } from "../lib/autonomy";
-import { HUMAN_ID, actorName, relativeTime } from "../lib/labels";
+import { exhaustedText, readItemAutonomy, resolveAutonomy, type PeerReview } from "../lib/autonomy";
 import { DEFAULT_TIMEOUT_MS, artifactRunId, lastReview, needsApproval, usageParts, usageTag, type RunDetail, type RunState, type RunSummary } from "../lib/loop-types";
 import { society, useSociety } from "../store/society";
 import { Chip, type ChipTone } from "../canvas/nodes/parts";
@@ -38,10 +38,7 @@ function hasChildren(item: BoardItem, items: Map<string, BoardItem>): boolean {
   return false;
 }
 
-/**
- * The core loop on one card (§1): hand it to a member, watch the run, review what comes back.
- * Shown for task cards only; everything degrades to a greyed-out hint on a kernel without §12.
- */
+
 export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const items = useSociety((s) => s.items);
   const events = useSociety((s) => s.events);
@@ -76,7 +73,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const config = useSociety((s) => s.autonomy);
   const peerCard = resolveAutonomy(item, config).review === "peer";
 
-  // The control just used (派活, 通过, 打回, 取消) unmounts as the card moves on. Park focus on the
+  // The control just used (分配, 通过, 退回, 取消) unmounts as the card moves on. Park focus on the
   // drawer heading so it never falls to <body>, and Esc still closes the drawer.
   const sectionRef = useRef<HTMLElement>(null);
   const phase = `${live?.runId ?? ""}|${reviewing}|${item.status}|${item.ownerState}`;
@@ -93,10 +90,10 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const legacyDone = item.status === "active" && item.ownerState === "done";
 
   return (
-    <section ref={sectionRef} aria-label="派活与复核" className="mt-3 space-y-2.5">
+    <section ref={sectionRef} aria-label="分配与审核" className="mt-3 space-y-2.5">
       {unsupported && (
         <p className="rounded-[8px] border border-dashed border-line-strong px-3 py-2 text-[12.5px] text-ink-3">
-          任务分配、复核和运行记录{UNSUPPORTED_HINT}。
+          任务分配、审核和运行记录{UNSUPPORTED_HINT}。
         </p>
       )}
 
@@ -119,18 +116,18 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
                 ? live.state === "queued" ? " 等待自查" : " 正在自查"
                 : live.purpose === "review"
                 ? live.state === "queued"
-                  ? ` 排队等着复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""}`
-                  : ` 正在复核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""} · 成员互审，结论会写回这里`
+                  ? ` 排队等着审核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""}`
+                  : ` 正在审核${submission?.by ? ` ${actorName(submission.by)} 的提交` : ""} · 成员交叉审核，结论会写回这里`
                 : live.state === "queued"
-                ? ` 排队中 · 等它手上的活做完${(queues.get(live.agentId) ?? 0) > 1 ? `（共 ${queues.get(live.agentId)} 项在排）` : ""}`
+                ? ` 排队中 · 等待该成员完成当前任务${(queues.get(live.agentId) ?? 0) > 1 ? `（共 ${queues.get(live.agentId)} 项在排）` : ""}`
                 : wrappingUp
-                  ? " 已提交，收尾中 · 进程退出后这次运行就结束"
+                  ? " 已提交，正在结束运行"
                   : ` 运行中 · 始于 ${relativeTime(live.at)}`}
             </span>
             {!wrappingUp && <CancelButton runId={live.runId} disabled={unsupported} />}
           </div>
           {progress && (
-            <p className="mt-1 text-[12.5px] text-ink-2" title={progress.fromOutput ? "成员没有写进度，这是它最近的一段输出" : undefined}>
+            <p className="mt-1 text-[12.5px] text-ink-2" title={progress.fromOutput ? "暂无进度记录，显示最近输出" : undefined}>
               {progress.fromOutput ? "… " : "› "}
               {progress.text}
             </p>
@@ -140,12 +137,12 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
       {!live && item.owner && item.ownerState === "waiting" && (
         <Notice tone="danger" icon={<AlertTriangle size={14} aria-hidden="true" />}>
-          受阻{blockedBy ? `：${String(blockedBy.payload.reason ?? "")}` : ""}。解决后可以重新派给它或别人。
+          受阻{blockedBy ? `：${String(blockedBy.payload.reason ?? "")}` : ""}。解决后可重新分配负责人。
         </Notice>
       )}
       {!live && !reviewing && latest?.state === "unsubmitted" && item.ownerState !== "waiting" && item.status === "active" && (
         <Notice tone="attention" icon={<AlertTriangle size={14} aria-hidden="true" />}>
-          {actorName(latest.agentId)} 的上一次运行结束了，但没有提交。不会自动重跑：看一眼运行输出，再决定重新派活还是改卡。
+          {actorName(latest.agentId)} 上次运行未提交。请查看输出后重新分配或修改任务。
         </Notice>
       )}
       {!live && !reviewing && latest?.state === "failed" && item.status === "active" && (
@@ -155,7 +152,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       )}
       {review?.verdict === "changes" && item.status === "active" && !reviewing && (
         <p className="border-l-2 border-attention pl-2 text-[12.5px] text-ink-2">
-          {!review.by || review.by === HUMAN_ID ? "你上次打回的意见" : `${actorName(review.by)} 互审打回的意见`}
+          {!review.by || review.by === HUMAN_ID ? "上次退回意见" : `${actorName(review.by)} 交叉审核退回的意见`}
           {typeof item.payload.rejectionCount === "number" && review.by && review.by !== HUMAN_ID ? `（第 ${item.payload.rejectionCount} 次）` : ""}：<span className="text-ink">{review.comment}</span>
         </p>
       )}
@@ -190,7 +187,7 @@ function CancelButton({ runId, disabled }: { runId: string; disabled: boolean })
         setBusy(true);
         try {
           await api.cancelRun(runId);
-          toast("已取消运行", { description: "卡片回到已认领，可以重新派活" });
+          toast("已取消运行", { description: "任务回到已认领，可以重新分配" });
           society.refreshNow();
         } catch (err) {
           report(err, "取消失败");
@@ -210,7 +207,7 @@ function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: boolean
   return (
     <div className="flex items-center gap-2 rounded-[8px] border border-attention-line bg-attention-soft px-3 py-2">
       <p className="min-w-0 flex-1 text-[12.5px] text-attention">
-        <b className="font-semibold">待你确认</b> · {actorName(item.author)} 拆出来的子卡，确认后才能派活。
+        <b className="font-semibold">待你确认</b> · {actorName(item.author)} 创建的子任务，确认后可分配。
       </p>
       <button
         type="button"
@@ -220,7 +217,7 @@ function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: boolean
           setBusy(true);
           try {
             await api.approveSubtask(item.id);
-            toast.success("子卡已确认，可以派活了");
+            toast.success("子任务已确认");
             society.refreshNow();
           } catch (err) {
             report(err, "确认失败");
@@ -229,7 +226,7 @@ function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: boolean
           }
         }}
       >
-        确认子卡
+        确认子任务
       </button>
     </div>
   );
@@ -243,39 +240,39 @@ function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item
 
   const send = async (verdict: "approve" | "changes") => {
     if (verdict === "changes" && !comment.trim()) {
-      setError("打回要写上意见，成员会带着它重跑");
+      setError("请填写退回意见，成员将据此修改并重新运行");
       return;
     }
     setBusy(verdict);
     setError(null);
     try {
       const result = await api.review(item.id, verdict, comment.trim() || undefined);
-      if (verdict === "approve") toast.success(`「${item.title}」复核通过，已完成`);
-      else toast(`已打回，${actorName(by)} 会带着意见重跑`, { description: result.runId ? `新运行 ${result.runId}` : undefined });
+      if (verdict === "approve") toast.success(`「${item.title}」审核通过，已完成`);
+      else toast(`已退回，${actorName(by)} 将按意见重新运行`, { description: result.runId ? `新运行 ${result.runId}` : undefined });
       setComment("");
       society.refreshNow();
     } catch (err) {
-      report(err, "复核失败");
+      report(err, "审核失败");
     } finally {
       setBusy(null);
     }
   };
 
   return (
-    <div className="rounded-[10px] border-[1.5px] border-attention bg-attention-soft/60 px-3 py-2.5" role="group" aria-label="复核">
+    <div className="rounded-[10px] border-[1.5px] border-attention bg-attention-soft/60 px-3 py-2.5" role="group" aria-label="审核">
       <div className="flex items-center gap-1.5 text-[12.5px] font-semibold text-attention">
         <Eye size={14} aria-hidden="true" />
-        待你复核
+        待你审核
         {by && <span className="font-normal text-ink-2">· {actorName(by)} 提交</span>}
       </div>
-      {peer && !legacy && <p className="mt-0.5 text-[11.5px] text-ink-2">这张卡是成员互审，但现在没有成员在审（没给出结论、升级给你，或者没能开审），由你来定。</p>}
+      {peer && !legacy && <p className="mt-0.5 text-[11.5px] text-ink-2">当前没有成员正在审核，请查看提交内容并审核。</p>}
       {legacy ? (
-        <p className="mt-1 text-[12.5px] text-ink-2">这项任务已提交，但缺少复核记录，暂时无法确认完成。</p>
+        <p className="mt-1 text-[12.5px] text-ink-2">这项任务已提交，但缺少审核记录，暂时无法确认完成。</p>
       ) : (
         summary && <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-ink">{summary}</p>
       )}
       <label htmlFor={commentId} className="mt-2 block text-[12px] text-ink-2">
-        意见（打回时必填）
+        审核意见（退回时必填）
       </label>
       <textarea
         id={commentId}
@@ -288,7 +285,7 @@ function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item
           setComment(event.target.value);
           if (error) setError(null);
         }}
-        placeholder="哪里不对、要怎么改"
+        placeholder="说明需要修改的内容"
       />
       {error && <p className="mt-1 text-[12px] text-danger">{error}</p>}
       <div className="mt-2 flex gap-2">
@@ -296,7 +293,7 @@ function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item
           {busy === "approve" ? "提交中…" : "通过"}
         </button>
         <button type="button" className="btn" disabled={disabled || busy !== null} onClick={() => void send("changes")}>
-          {busy === "changes" ? "提交中…" : "打回"}
+          {busy === "changes" ? "提交中…" : "退回"}
         </button>
       </div>
     </div>
@@ -334,7 +331,7 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
     if (storedTimeout !== null) setHours(String(roundHours(storedTimeout)));
   }, [storedTimeout]);
   const [busy, setBusy] = useState(false);
-  const blocked = parent ? "这张卡下面还有分任务（或是里程碑），只有叶子卡能派活" : needsApproval(item) ? "先确认这张子卡" : null;
+  const blocked = parent ? "此任务下面还有子任务（或是里程碑），只有末级任务能分配" : needsApproval(item) ? "请先确认此子任务" : null;
 
   useEffect(() => {
     if (!agentId && members[0]) setAgentId(members[0].id);
@@ -343,16 +340,16 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
   const assign = async () => {
     const h = Number(hours);
     if (!Number.isFinite(h) || h <= 0) {
-      toast.error("超时要填一个大于 0 的小时数");
+      toast.error("请输入大于 0 的超时时长（小时）");
       return;
     }
     setBusy(true);
     try {
       const result = await api.assign(item.id, { agentId, ...(cardReview ? {} : { skipReview }), timeoutMs: Math.round(h * 3_600_000) });
-      toast.success(result.queued ? `${actorName(agentId)} 正忙，已排队` : `已派给 ${actorName(agentId)}，开始运行`);
+      toast.success(result.queued ? `${actorName(agentId)} 正忙，已排队` : `已分配给 ${actorName(agentId)}，开始运行`);
       society.refreshNow();
     } catch (err) {
-      report(err, "派活失败");
+      report(err, "分配失败");
     } finally {
       setBusy(false);
     }
@@ -361,26 +358,26 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
   return (
     <form
       className="rounded-[10px] border border-line px-3 py-2.5"
-      aria-label="点名派活"
+      aria-label={PRODUCT_LABEL.assign}
       onSubmit={(event) => {
         event.preventDefault();
         void assign();
       }}
     >
-      <div className="text-[12.5px] font-semibold">{item.owner ? "重新派活" : "点名派活"}</div>
+      <div className="text-[12.5px] font-semibold">{item.owner ? PRODUCT_LABEL.reassign : PRODUCT_LABEL.assign}</div>
       {blocked ? (
         <p className="mt-1 text-[12.5px] text-ink-3">{blocked}</p>
       ) : (
         <>
           {budget?.exhausted && (
             <p className="mt-1.5 rounded-[6px] bg-danger-soft px-2 py-1 text-[12px] text-danger" role="alert">
-              预算已用完（{exhaustedText(budget)}），内核会拒绝新派活。到顶栏「自治与预算」里调高上限或重新计数。
+              预算已用完（{exhaustedText(budget)}），暂停分配新任务。请在「自治与预算」中调高上限或重新计数。
             </p>
           )}
           <div className="mt-2 grid grid-cols-[1fr_92px] gap-2">
             <div>
               <label htmlFor={memberId} className="text-[11.5px] text-ink-3">
-                派给
+                负责人
               </label>
               <select
                 id={memberId}
@@ -409,18 +406,18 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
           </div>
           <div className="mt-2 flex items-center gap-2">
             {cardReview ? (
-              <span className="text-[12.5px] text-ink-2" title="在下方「自治」里改">
-                复核：{REVIEW_LABEL[cardReview]}
+              <span className="text-[12.5px] text-ink-2" title="在下方「自治」中修改">
+                审核：{REVIEW_LABEL[cardReview]}
               </span>
             ) : (
-              <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="成员提交后直接算完成，不经过你复核">
+              <label className="flex items-center gap-1.5 text-[12.5px] text-ink-2" title="成员提交后自动完成任务">
                 <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
-                免复核
+                无需审核
               </label>
             )}
             <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId} title={disabled ? UNSUPPORTED_HINT : undefined}>
               <Play size={13} aria-hidden="true" />
-              {busy ? "派活中…" : "派活"}
+              {busy ? "分配中…" : "分配"}
             </button>
           </div>
           {/* Below the button on purpose: the box grows when the (slow) answer lands, and must not move what you are about to click. */}
@@ -436,7 +433,7 @@ function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boole
               }}
             />
           </div>
-          <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">成员在后台运行，进度和产物会写回这张卡；接入真实 CLI 时会消耗对应额度。</p>
+          <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-3">进度和产出将显示在此任务中。运行成员会消耗对应服务的额度。</p>
         </>
       )}
     </form>
@@ -469,7 +466,7 @@ function RunHistory({ item }: { item: BoardItem }) {
   const reviewByRun = useMemo(() => new Map((reviews ?? []).filter((r) => r.runId).map((r) => [r.runId!, r])), [reviews]);
   // Offers have no card of their own (one offer lists every claimable card), so they come from the ledger
   // and sit between the runs by time. Recommendations are the secretary's calls, not member runs: they get
-  // their own line under the list (expandable to the brain's output when the kernel recorded a run, b69b87d+).
+
   const rows = useMemo((): HistoryRow[] | null => {
     if (!runs) return null;
     const seen = new Set(runs.map((r) => r.runId));
@@ -497,7 +494,7 @@ function RunHistory({ item }: { item: BoardItem }) {
       .catch((err) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.unsupported) society.markLoopUnsupported();
-        setError(errorText(err, "读不到运行记录"));
+        setError(errorText(err, "读取运行记录失败"));
       });
     return () => {
       cancelled = true;
@@ -513,7 +510,7 @@ function RunHistory({ item }: { item: BoardItem }) {
       ) : rows === null ? (
         <p className="text-[12.5px] text-ink-3">读取中…</p>
       ) : rows.length === 0 ? (
-        <p className="text-[12.5px] text-ink-3">还没有派过活。</p>
+        <p className="text-[12.5px] text-ink-3">暂无运行记录。</p>
       ) : (
         <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label="运行记录">
           {rows.map((row) => {
@@ -522,10 +519,10 @@ function RunHistory({ item }: { item: BoardItem }) {
             const purpose: RunPurpose = row.kind === "run" ? (row.run.purpose ?? "task") : "swarm_offer";
             const agentId = row.kind === "run" ? row.run.agentId : row.agentId;
             const run = row.kind === "run" ? row.run : null;
-            const state = !run ? null : run.state === "running" && run.submitted ? { text: "已提交 · 收尾中", tone: "write" as const } : purpose !== "task" && run.state === "finished" ? { text: "已结束", tone: "neutral" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
+            const state = !run ? null : run.state === "running" && run.submitted ? { text: "已提交 · 正在结束", tone: "write" as const } : purpose !== "task" && run.state === "finished" ? { text: "已结束", tone: "neutral" as const } : (RUN_STATE[run.state] ?? { text: run.state, tone: "neutral" as const });
             const usage = run ? usageTag(run.usage) : null;
             const peer = runId ? reviewByRun.get(runId) : undefined;
-            const summary = row.kind === "offer" ? `收到邀请：黑板上有 ${row.count} 张可自领的卡（含这张）` : (run?.summary ?? "");
+            const summary = row.kind === "offer" ? `收到认领邀请：可认领 ${row.count} 项可认领任务（含这张）` : (run?.summary ?? "");
             return (
               <li key={runId ?? `offer:${row.at}:${agentId}`} data-purpose={purpose}>
                 <button
@@ -563,12 +560,12 @@ function RunHistory({ item }: { item: BoardItem }) {
               aria-expanded={recRun ? open === recRun.runId : undefined}
               onClick={() => recRun && setOpen(open === recRun.runId ? null : recRun.runId)}
               className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] enabled:hover:bg-ink/[0.03] disabled:cursor-default"
-              title={recRun ? "展开看秘书大脑的原始回答" : lastRec.fallbackReason}
+              title={recRun ? "查看调度助手的完整推荐" : lastRec.fallbackReason}
             >
               {recRun ? open === recRun.runId ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <span className="w-[13px] shrink-0" aria-hidden="true" />}
               <PurposeChip purpose="recommend" />
               <span className="min-w-0 flex-1 truncate text-ink-3">
-                {lastRec.source === "llm" ? `秘书大脑${lastRec.brainAgentId ? `（${actorName(lastRec.brainAgentId)}）` : ""}` : "规则打分"}：{lastRec.candidates.slice(0, 3).map((c) => `${actorName(c.agentId)} ${c.score.toFixed(2)}`).join("、") || "没有候选"}
+                {lastRec.source === "llm" ? `调度助手${lastRec.brainAgentId ? `（${actorName(lastRec.brainAgentId)}）` : ""}` : "规则评分"}：{lastRec.candidates.slice(0, 3).map((c) => `${actorName(c.agentId)} ${c.score.toFixed(2)}`).join("、") || "没有候选"}
                 {(recommendations?.length ?? 0) > 1 ? `（共 ${recommendations!.length} 次）` : ""}
               </span>
               {recRun && usageTag(recRun.usage) && <span className="shrink-0 font-mono text-[11px] text-ink-3">{usageTag(recRun.usage)}</span>}
@@ -612,24 +609,24 @@ function PeerVerdict({ review }: { review: PeerReview }) {
     const n = threshold && typeof escalation.payload.rejectionCount === "number" ? escalation.payload.rejectionCount : null;
     const note = threshold ? (latest === "无补充说明" ? "" : latest) : escalation.summary;
     return (
-      <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="复核结论">
-        <span className="font-medium">{actorName(review.reviewerId)} 复核：</span>
-        <span className="text-attention">{n ? `打回（第 ${n} 次），升级成分歧` : "拿不准，升级成分歧"}</span>
+      <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="审核结论">
+        <span className="font-medium">{actorName(review.reviewerId)} 审核：</span>
+        <span className="text-attention">{n ? `退回（第 ${n} 次），升级成分歧` : "无法判断，升级成分歧"}</span>
         {note && <span className="text-ink-2"> · {note}</span>}
       </div>
     );
   }
   if (!review.verdict) {
-    return <p className="px-2.5 pb-1.5 pl-[33px] text-[12px] text-ink-3">{actorName(review.reviewerId)} 复核{review.authorId ? ` ${actorName(review.authorId)} 的提交` : ""}，还没给结论。</p>;
+    return <p className="px-2.5 pb-1.5 pl-[33px] text-[12px] text-ink-3">{actorName(review.reviewerId)} 审核{review.authorId ? ` ${actorName(review.authorId)} 的提交` : ""}，暂未提交审核结论。</p>;
   }
   return (
-    <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="复核结论">
-      <span className="font-medium">{review.overriddenBy ? `${actorName(review.overriddenBy)}代复核` : `${actorName(review.reviewerId)} 复核`}：</span>
+    <div className="px-2.5 pb-1.5 pl-[33px] text-[12px] leading-relaxed" aria-label="审核结论">
+      <span className="font-medium">{review.overriddenBy ? `${actorName(review.overriddenBy)}代审核` : `${actorName(review.reviewerId)} 审核`}：</span>
       {review.verdict === "approve" ? (
         <span className="text-decision">通过</span>
       ) : (
         <span className="text-attention">
-          打回{review.rejectionCount ? `（第 ${review.rejectionCount} 次）` : ""}
+          退回{review.rejectionCount ? `（第 ${review.rejectionCount} 次）` : ""}
         </span>
       )}
       {review.comment && <span className="text-ink-2"> · {review.comment}</span>}
@@ -652,7 +649,7 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
     api
       .run(runId)
       .then((run) => !cancelled && setDetail(run))
-      .catch((err) => !cancelled && setError(errorText(err, "读不到这次运行")));
+      .catch((err) => !cancelled && setError(errorText(err, "读取运行详情失败")));
     return () => {
       cancelled = true;
     };

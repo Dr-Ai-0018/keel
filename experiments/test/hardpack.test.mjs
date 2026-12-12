@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { tmpdir } from "node:os";
 import { test } from "node:test";
 import { experimentsDir, readJson, runAcceptance, sortTasks } from "../common.mjs";
-import { copyMemberProject, gradeTask, gradingRoot, mergedCommitFiles, scopeMetrics } from "../grading.mjs";
+import { copyMemberProject, gradeTask, mergedCommitFiles, scopeMetrics } from "../grading.mjs";
 import { analyze, calculateMetrics, formatReport } from "../metrics.mjs";
 import { optionsFromArgs, prepareWorkspace } from "../run.mjs";
 import { applyReference } from "../projects/ledgerlite-hard/hidden/reference/apply.mjs";
@@ -13,8 +14,7 @@ const project = path.join(experimentsDir, "projects", "ledgerlite-hard");
 const tasks = sortTasks(await readJson(path.join(project, "tasks.json")));
 
 async function temporary(context) {
-  await mkdir(gradingRoot, { recursive: true });
-  const root = await mkdtemp(path.join(gradingRoot, "test-"));
+  const root = await mkdtemp(path.join(tmpdir(), "keel-grading-test-"));
   context.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
@@ -30,7 +30,7 @@ async function check(command, cwd, passed = true) {
   assert.equal(result.passed, passed, result.output);
 }
 
-test("hard pack has six typed cards, three four-file plans and independent H1 cases", async () => {
+test("hard pack has six typed cards, three four-file plans and independent hidden cases", async () => {
   assert.equal(tasks.length, 6);
   assert.equal(tasks.filter((task) => task.group === "H4").length, 3);
   for (const task of tasks) {
@@ -98,7 +98,7 @@ test("hidden scoring is independent, handles both outcomes and timeouts, and alw
   const missing = await grade();
   assert.equal(missing.hiddenPassed, false);
   assert.deepEqual(await readdir(grades), []);
-  const legacy = await gradeTask({ key: "legacy", acceptance: task.acceptanceCommand }, member, source);
+  const legacy = await gradeTask({ key: "legacy", acceptance: task.acceptanceCommand }, member, source, { root: grades });
   assert.equal(legacy.passed, true);
   assert.equal(legacy.hiddenPassed, null);
   await writeFile(hidden, "");
@@ -140,7 +140,7 @@ test("metrics and generated report distinguish public-pass hidden-fail", async (
 });
 
 for (const task of tasks) {
-  test(`${task.group} ${task.key}: baseline fails public; independent reference passes public and hidden`, async (context) => {
+  test(`${task.key}: baseline fails public; independent reference passes public and hidden`, async (context) => {
     const root = await temporary(context);
     const member = path.join(root, "member");
     await copyMemberProject(project, member);
@@ -174,7 +174,7 @@ test("all six references compose without breaking completed mainline", async (co
 });
 
 for (const key of ["off-by-one", "rounding", "export", "tests", "mutation"]) {
-  test(`H1 ${key}: clean apply, public passes, independent hidden fails`, async (context) => {
+  test(`independent hidden ${key}: clean apply, public passes, independent hidden fails`, async (context) => {
     const root = await temporary(context);
     const member = path.join(root, "member");
     await prepareWorkspace(project, member);
@@ -185,8 +185,9 @@ for (const key of ["off-by-one", "rounding", "export", "tests", "mutation"]) {
     const clean = await gradeTask(card, member, project, { root: path.join(root, "grades") });
     assert.equal(clean.passed, true);
     const patch = path.join(project, "review-cases", key, "change.diff");
-    git(member, "apply", "--check", patch);
-    git(member, "apply", patch);
+    // Windows checkouts may use CRLF while the checked-in patch uses LF.
+    git(member, "apply", "--ignore-space-change", "--check", patch);
+    git(member, "apply", "--ignore-space-change", patch);
     const bad = await gradeTask(card, member, project, { root: path.join(root, "grades") });
     assert.equal(bad.publicPassed, true);
     assert.equal(bad.hiddenPassed, false);

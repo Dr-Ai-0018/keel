@@ -19,7 +19,7 @@ test("startup imports legacy aliases and repairs bad edges once, even after node
     VALUES (?, ?, 'task', ?, '', 'legacy', ?, ?, ?)`);
   const legacy = (id: string, payload: Record<string, unknown>, zone = "tasks") =>
     insert.run(id, zone, id, JSON.stringify(payload), at, at);
-  legacy("m", { keel: { spineKind: "milestone", tag: "M1" } });
+  legacy("m", { keel: { spineKind: "milestone", tag: "阶段 1" } });
   legacy("child", { keel: { parentId: "m", kind: "subtask", lane: "bad", order: "2" } });
   legacy("broken", { keel: { parentId: "missing", kind: "bad", mergeIntoId: "missing" } });
   legacy("a", { keel: { parent: "b" } });
@@ -95,7 +95,7 @@ test("HTTP creates, patches, replaces and removes authoritative nodes with order
     assert.deepEqual(kernel.board.listItems(), []);
     assert.deepEqual(kernel.board.listEvents(), []);
 
-    const { item: milestone } = await (await create({ kind: "milestone", tag: "M1" })).json() as { item: BoardItem };
+    const { item: milestone } = await (await create({ kind: "milestone", tag: "阶段 1" })).json() as { item: BoardItem };
     const { item } = await (await create({ parent: milestone.id, order: 1 })).json() as { item: BoardItem };
     assert.throws(() => kernel.board.claimOwner(milestone.id, "member"), /Milestone/);
     assert.equal(kernel.board.getKeelContext(item).parentTitle, milestone.title);

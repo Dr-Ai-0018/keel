@@ -37,7 +37,7 @@ function createTempGitRepo(): string {
   return dir;
 }
 
-test("M6a: secretary recommendation uses brain JSON with fence tolerance and falls back to rules", async () => {
+test("secretary recommendation uses brain JSON with fence tolerance and falls back to rules", async () => {
   assert.deepEqual(
     extractJsonFromText('Sure! Here is my ranking:\n```json\n{"candidates":[{"agentId":"a","score":0.9,"reason":"good"}]}\n```\nHope this helps.'),
     { candidates: [{ agentId: "a", score: 0.9, reason: "good" }] },
@@ -130,7 +130,7 @@ test("M6a: secretary recommendation uses brain JSON with fence tolerance and fal
   }
 });
 
-test("M6a: peer review picks different harness, supports approve and escalates after 2 rejections", async () => {
+test("peer review picks different harness, supports approve and escalates after 2 rejections", async () => {
   let reviewMode: "approve" | "reject-loop" = "approve";
   const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false });
   const server = createHttpServer(kernel);
@@ -224,7 +224,7 @@ test("M6a: peer review picks different harness, supports approve and escalates a
   }
 });
 
-test("M6a: swarm offer, self-claim, contested claim event, and budget exhaustion", async () => {
+test("swarm offer, self-claim, contested claim event, and budget exhaustion", async () => {
   let offerClaimTarget: string | null = null;
   const kernel = createKernel(
     { dbPath: ":memory:" },
@@ -351,10 +351,10 @@ test("M6a: swarm offer, self-claim, contested claim event, and budget exhaustion
   }
 });
 
-test("M6b: worktree isolates writes, auto-commits with project format, merges with filesChanged, and handles conflicts", async () => {
+test("worktree isolates writes, auto-commits with project format, merges with filesChanged, and handles conflicts", async () => {
   assert.equal(
-    formatCommitMessage("chore: {title}（keel {itemId}）", { id: "item_1", title: "实现账本" }),
-    "chore: 实现账本（keel item_1）",
+    formatCommitMessage("chore: {title}（keel {itemId}）", { id: "item_1", title: "实现活动记录" }),
+    "chore: 实现活动记录（keel item_1）",
   );
 
   const repoDir = createTempGitRepo();
@@ -468,7 +468,7 @@ test("M6b: worktree isolates writes, auto-commits with project format, merges wi
   }
 });
 
-test("M6a: swarm re-offers unclaimed cards periodically even when board set is unchanged", async () => {
+test("swarm re-offers unclaimed cards periodically even when board set is unchanged", async () => {
   // Non-git workspace: offers skip the scratch checkout, keeping this timing test fast.
   const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "keel-reoffer-"));
   const kernel = createKernel(
@@ -735,7 +735,7 @@ test("budget checks, recommendations and escalation preserve pending tasks on au
   }
 });
 
-test("M6a: sovereign decision on peer_review_escalated divergence resolves & merges on opt-accept, or requests changes & reruns on opt-revise", async () => {
+test("sovereign decision on peer_review_escalated divergence resolves & merges on opt-accept, or requests changes & reruns on opt-revise", async () => {
   const repoDir = createTempGitRepo();
   const worktreesBase = fs.mkdtempSync(path.join(os.tmpdir(), "keel-wt-sovereign-"));
   let rerunPromptSeen = "";
@@ -820,7 +820,7 @@ test("M6a: sovereign decision on peer_review_escalated divergence resolves & mer
       divergenceId: esc2.divergence!.id,
       action: "adopt",
       chosenOptionId: "opt-revise",
-      note: "请按复核意见补齐边界处理",
+      note: "请按审核意见补齐边界处理",
       actor: "human-owner",
     });
     assert.equal(dec2.divergence.status, "resolved");
@@ -829,7 +829,7 @@ test("M6a: sovereign decision on peer_review_escalated divergence resolves & mer
 
     const tReviseAfter = kernel.board.getItem(tRevise.id)!;
     assert.equal(tReviseAfter.payload.rejectionCount, 0);
-    assert.ok(rerunPromptSeen.includes("请按复核意见补齐边界处理"));
+    assert.ok(rerunPromptSeen.includes("请按审核意见补齐边界处理"));
     const mailsToAuthor = kernel.board
       .listEvents(0, 500)
       .filter((e) => e.kind === "mail.sent" && e.refId === esc2.divergence!.id && e.payload.to === "author-a");

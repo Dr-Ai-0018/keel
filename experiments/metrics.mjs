@@ -213,17 +213,17 @@ export function formatReport(results) {
   const report = [
     "# Keel EXP 实验报告", "",
     ...(warnings.length ? [...warnings, ""] : []),
-    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 打回／返工 | 未提交／运行失败 | 转派次数 | 最终验收 | 用户出场 |",
+    "| 轮次 | 结果 | 完成卡（种子／总计） | 耗时 | Token | 上报 + 估算（USD，覆盖） | 退回／返工 | 未提交／运行失败 | 转派次数 | 最终验收 | 用户出场 |",
     "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |",
   ];
-  const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "账本停滞", error: "异常" };
+  const outcome = { resolved: "已完成", budget_exhausted: "预算耗尽", timeout: "超时", stalled: "活动记录停滞", error: "异常" };
   const value = (metric) => metric ?? "内核未提供";
   const cost = (metric) => metric ?? "—";
   for (const m of results) {
     const fees = `${cost(m.reportedCostUsd)} + ${cost(m.estimatedCostUsd)}（${m.coverage.costUsd}/${m.coverage.runs}）`;
     report.push(`| ${label(m)} | ${outcome[m.outcome]} | ${m.completedSeedCards}/${m.seedCards} ／ ${m.completedCards} | ${(m.durationMs / 1000).toFixed(2)} 秒 | ${value(m.tokens)} | ${fees} | ${value(m.rejectionCount)}／${m.reworkCount} | ${m.unsubmittedCount}／${m.failedRunCount ?? 0} | ${m.transferCount} | ${m.acceptancePassed ? "通过" : "失败"} | ${m.userInterventions} |`);
   }
-  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（按类型，实测／随机） | 自发子卡 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
+  report.push("", "| 轮次 | 认领抢锁 | 合并冲突 | 人工重派／结案 | 同文件跨成员改动 | 分工（按类型，实测／随机） | 自发子任务 | 自发邮件 | 有效邮件 | 成员自行解决分歧 |",
     "| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |");
   for (const m of results) {
     const d = m.divisionIndex;
@@ -251,17 +251,17 @@ export function formatReport(results) {
     const { assignments, reviews, decisions, budget } = m.interventions;
     const { runs, tokens, costUsd } = m.coverage;
     const checks = m.acceptance.filter((entry) => entry.passed).length;
-    report.push(`- ${label(m)} · 最终验收 ${checks}/${m.acceptance.length}。用户点名 ${assignments}、复核 ${reviews}、拍板 ${decisions}、预算提醒 ${budget} 次。Token 与费用覆盖分别为 ${tokens}/${runs}、${costUsd}/${runs} 次运行。`);
-    report.push(`- ${label(m)} · 同时运行的任务峰值 ${m.peakTaskConcurrency}，自领邀请 ${m.offers} 次，互审运行 ${m.peerRuns} 次，秘书推荐 LLM ${m.recommendations.llm} 次、规则 ${m.recommendations.rule} 次。`);
+    report.push(`- ${label(m)} · 最终验收 ${checks}/${m.acceptance.length}。用户发送指令 ${assignments}、审核 ${reviews}、决策 ${decisions}、预算提醒 ${budget} 次。Token 与费用覆盖分别为 ${tokens}/${runs}、${costUsd}/${runs} 次运行。`);
+    report.push(`- ${label(m)} · 同时运行的任务峰值 ${m.peakTaskConcurrency}，主动认领邀请 ${m.offers} 次，交叉审核运行 ${m.peerRuns} 次，成员推荐 LLM ${m.recommendations.llm} 次、规则 ${m.recommendations.rule} 次。`);
     if (m.stall) {
       const { lastEvent, idleMs, activeRuns, claimable, pending, divergences = [] } = m.stall;
       report.push(`- ${label(m)} · 静默 ${(idleMs / 1000).toFixed(1)} 秒，最后事件 #${lastEvent?.seq ?? "—"} ${lastEvent?.kind ?? "—"}；活跃运行：${activeRuns.join("、") || "无"}；可领未领：${claimable.join("、") || "无"}；未完成：${Object.entries(pending).map(([key, state]) => `${key}=${state}`).join("、") || "无"}。`);
       if (divergences.length) report.push(`- ${label(m)} · 待处理分歧：${divergences.map(({ id, reason, key }) => `${key ?? id}（${reason ?? "未标注原因"}）`).join("、")}。`);
     }
   }
-  if (results.some((m) => m.dryRun)) report.push("", "Mock 轮用于验证实验流程，分工数值由派活表或测试桩产生。");
+  if (results.some((m) => m.dryRun)) report.push("", "Mock 轮用于验证实验流程，分工数值由分配表或测试桩产生。");
   for (const metrics of results) {
-    report.push("", `### ${label(metrics)} 验收明细`, "", "| 卡片 | 公开验收 | 隐藏验收 |", "| --- | --- | --- |");
+    report.push("", `### ${label(metrics)} 验收明细`, "", "| 任务 | 公开验收 | 隐藏验收 |", "| --- | --- | --- |");
     for (const entry of metrics.acceptance) {
       report.push(`| ${entry.key} | ${(entry.publicPassed ?? entry.passed) ? "通过" : "失败"} | ${entry.hiddenPassed == null ? "未配置" : entry.hiddenPassed ? "通过" : "失败"} |`);
     }

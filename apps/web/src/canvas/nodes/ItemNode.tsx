@@ -1,7 +1,7 @@
+import { ZONE_META, actorName, zoneOf } from "../../lib/labels";
 import { memo } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
-import { ZONE_META, actorName, zoneOf } from "../../lib/labels";
 import { cardStatus } from "../../loop/status";
 import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { NODE_W } from "../layout";
@@ -50,7 +50,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
       <div className="flex items-center gap-1.5 text-[12px] text-ink-3">
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
         <span>{ZONE_META[zone].noun}</span>
-        {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label="切片已锁定" />}
+        {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label="任务已锁定" />}
         <span className="ml-auto flex items-center gap-1">
           {item.zone === "tasks" && <SelfClaimMark item={item} compact />}
           {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
@@ -73,7 +73,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
         </div>
       )}
       {briefing && level !== "overview" && (
-        <div className="mt-2 text-[12px] text-attention">秘书：{briefing.headline}</div>
+        <div className="mt-2 text-[12px] text-attention">调度助手：{briefing.headline}</div>
       )}
     </div>
   );

@@ -27,7 +27,7 @@ const implementations = {
 }
 `,
   help: String.raw`export function helpText() {
-  return "用法：node src/cli.js <账本路径> <command>\nadd\nreport\nimport\nexport";
+  return "用法：node src/cli.js <活动记录路径> <command>\nadd\nreport\nimport\nexport";
 }
 `,
   filter: `import { readLedger } from "./storage.js";

@@ -1,8 +1,8 @@
+import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
 import { memo } from "react";
 import type { Node, NodeProps } from "@xyflow/react";
 import type { DivergencePayload } from "@keel/shared";
 import { GitFork, Scale } from "lucide-react";
-import { SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
 import { useUi } from "../../app/ui";
 import { DIVERGENCE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
@@ -37,9 +37,9 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
         <span className="font-medium">{open ? "分歧" : "决策"}</span>
         <span className="ml-auto">
           {open ? (
-            <Chip tone="attention">{debating ? "辩论中" : "等你拍板"}</Chip>
+            <Chip tone="attention">{debating ? "辩论中" : PRODUCT_LABEL.pendingDecision}</Chip>
           ) : (
-            <Chip tone="decision">{resolution ? SOVEREIGN_LABEL[resolution.action] : "已了结"}</Chip>
+            <Chip tone="decision">{resolution ? SOVEREIGN_LABEL[resolution.action] : "已解决"}</Chip>
           )}
         </span>
       </div>
@@ -77,7 +77,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
           className="nodrag btn mt-2.5 w-full border-attention-line text-attention hover:bg-surface"
           onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}
         >
-          进入决策剧场
+          查看决策
         </button>
       )}
     </div>
