@@ -229,6 +229,7 @@ export const en = {
   "api.budgetExhaustedRaiseTheLimitOrResetUsage": "Budget exhausted. Raise the limit or reset usage in Automation and budget before assigning tasks.",
   "api.mergeBlockedByMainCheckout": "Uncommitted changes in the main checkout are blocking the merge. Commit or stash them, then try again.",
   "api.memberRemovedFromConfig": "This member is no longer in the current config. Pick another member.",
+  "api.kernelDidNotRecognizeYou": "The kernel did not recognise you. Make sure it is running, then restart the web server.",
   "api.theWorkingCopyCouldNotMergeIntoThe": "The working copy could not merge into the main branch. Open Working copy in task details to review conflicting files and resolve the decision.",
   "api.thisConnectionDoesNotSupportThisAction": "This connection does not support this action",
   "api.connectionFailedCheckThatTheProjectServerIs": "Connection failed. Check that the project server is running and try again.",

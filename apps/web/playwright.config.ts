@@ -43,7 +43,7 @@ export default defineConfig({
   webServer: [
     {
       command: "node ../../packages/kernel/src/demo.ts",
-      url: `http://127.0.0.1:${KERNEL_PORT}/api/agents`,
+      url: `http://127.0.0.1:${KERNEL_PORT}/api/health`,
       env: { KEEL_PORT: String(KERNEL_PORT), KEEL_DEMO_INTERVAL_MS: "60000" },
       reuseExistingServer: false,
       timeout: 30_000,

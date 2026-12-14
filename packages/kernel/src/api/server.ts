@@ -15,6 +15,7 @@ import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
 import type { RunTokenContext } from "../services/runtime.ts";
 import { submissionRef } from "../services/blackboard.ts";
+import { sameToken } from "./human-token.ts";
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -93,10 +94,30 @@ function extractBearerToken(req: http.IncomingMessage): string | null {
   return match ? match[1]!.trim() : null;
 }
 
-function resolveAuth(req: http.IncomingMessage, kernel: KeelKernel): RunTokenContext | null {
+/**
+ * Who is calling: a member's run (its run token), or the person. When the server was started with a
+ * human token, the person's requests must carry it, so another page open in the browser cannot act
+ * as the person. Health checks stay open.
+ */
+function resolveAuth(
+  req: http.IncomingMessage,
+  kernel: KeelKernel,
+  humanToken: string | undefined,
+  pathname: string,
+): RunTokenContext | null {
   const token = extractBearerToken(req);
-  if (!token) {
+  const humanHeader = req.headers["x-keel-human-token"];
+  if (humanToken && token && sameToken(token, humanToken)) {
     return null;
+  }
+  if (!token) {
+    if (!humanToken || pathname === "/api/health") {
+      return null;
+    }
+    if (typeof humanHeader === "string" && sameToken(humanHeader, humanToken)) {
+      return null;
+    }
+    throw new KernelError("Missing or wrong human token", 401, "HUMAN_TOKEN_REQUIRED");
   }
   const ctx = kernel.runtime.verifyRunToken(token);
   if (!ctx) {
@@ -153,7 +174,12 @@ function checkTaskFields(kernel: KeelKernel, auth: RunTokenContext | null, paylo
   }
 }
 
-export function createHttpServer(kernel: KeelKernel): http.Server {
+export interface HttpServerOptions {
+  /** Token the person's requests must carry; without it every request lacking a run token counts as the person. */
+  humanToken?: string;
+}
+
+export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions = {}): http.Server {
   const server = http.createServer(async (req, res) => {
     const method = req.method ?? "GET";
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
@@ -170,7 +196,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
     }
 
     try {
-      const tokenCtx = resolveAuth(req, kernel);
+      const tokenCtx = resolveAuth(req, kernel, options.humanToken, pathname);
       if (tokenCtx?.purpose === "review" || tokenCtx?.purpose === "self_check") {
         const action = method === "POST" && pathname.match(/^\/api\/runs\/[^/]+\/(progress|review)$/)?.[1];
         if (action !== "progress" && !(action === "review" && tokenCtx.purpose === "review")) {

@@ -4,6 +4,7 @@ import type { BoardItem, DivergenceOption, KeelPayload } from "@keel/shared";
 import { logStoragePaths } from "./config/index.ts";
 import { createKernel, type KeelKernel } from "./kernel.ts";
 import { createHttpServer } from "./api/server.ts";
+import { prepareHumanToken } from "./api/human-token.ts";
 
 /**
  * Demo society: an in-memory kernel whose six members all run on the mock adapter,
@@ -303,13 +304,15 @@ async function main(): Promise<void> {
   const kernel = createDemoKernel();
   seedDemoBoard(kernel);
   const society = createDemoSociety(kernel);
-  const server = createHttpServer(kernel);
+  const humanToken = prepareHumanToken(kernel.config.port);
+  const server = createHttpServer(kernel, { humanToken: humanToken.token });
   const intervalMs = Number(process.env.KEEL_DEMO_INTERVAL_MS ?? 1600);
   let running = false;
 
   server.listen(kernel.config.port, kernel.config.host, () => {
     console.log(`Keel demo society listening at http://${kernel.config.host}:${kernel.config.port}`);
     logStoragePaths(kernel.config);
+    console.log(`Human token: ${humanToken.file}`);
     console.log("All members run on the mock adapter; data lives in memory only.");
   });
 
