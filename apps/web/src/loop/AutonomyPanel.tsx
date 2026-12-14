@@ -1,5 +1,5 @@
 import { formatNumber, t, formatScore } from "../lib/i18n";
-import type { AgentDescriptor, AutonomyConfig, BoardItem, ItemAutonomy, RecommendResult, ReviewPolicy } from "@keel/shared";
+import type { AcceptanceLadder, AgentDescriptor, AutonomyConfig, BoardItem, ItemAutonomy, RecommendResult, ReviewPolicy } from "@keel/shared";
 import { GitBranch, GitFork, GitMerge, Hand, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -469,6 +469,43 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
 /* ───────── escalation ───────── */
 
 /** Peer review went back and forth (or the reviewer was unsure): the human decides, from here. */
+/** Where a task stands after failing its acceptance check: deeper retries, a hand-over, then a person. */
+export function AcceptanceLadderNote({ item }: { item: BoardItem }) {
+  const ladder = item.payload.acceptanceLadder as AcceptanceLadder | null | undefined;
+  if (!ladder || !Array.isArray(ladder.attempts) || ladder.attempts.length === 0) return null;
+  const who = actorName(ladder.current);
+  const text = {
+    retry_high: t("acceptanceLadder.retryHigh", { value1: who }),
+    retry_max: t("acceptanceLadder.retryMax", { value1: who }),
+    handover: t("acceptanceLadder.handover", { value1: who }),
+    human: t("acceptanceLadder.human"),
+  }[ladder.next];
+  const waiting = ladder.next === "human";
+  return (
+    <div className={`rounded-[8px] border px-3 py-2 text-body ${waiting ? "border-attention-line bg-attention-soft text-attention" : "border-line text-ink-2"}`} role="group" aria-label={t("acceptanceLadder.title")}>
+      <p>
+        {t("acceptanceLadder.failed", { value1: ladder.failures })}
+        {text}
+      </p>
+      <details className="mt-1">
+        <summary className="cursor-pointer text-label text-ink-3">{t("acceptanceLadder.attempts")}</summary>
+        <ol className="mt-1 space-y-0.5 text-label text-ink-2">
+          {ladder.attempts.map((attempt, index) => (
+            <li key={`${attempt.at}:${index}`}>
+              {t("acceptanceLadder.attempt", {
+                value1: index + 1,
+                value2: actorName(attempt.by),
+                value3: attempt.effort === "max" ? t("runHistory.effortMax") : attempt.effort === "high" ? t("runHistory.effortHigh") : t("acceptanceLadder.usualDepth"),
+                value4: attempt.reason,
+              })}
+            </li>
+          ))}
+        </ol>
+      </details>
+    </div>
+  );
+}
+
 export function EscalationNotice({ item }: { item: BoardItem }) {
   const ui = useUi();
   const items = useSociety((s) => s.items);

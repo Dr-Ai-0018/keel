@@ -6,7 +6,7 @@ import { resolveAutonomy } from "../lib/autonomy";
 import { HUMAN_ID, actorName, relativeTime } from "../lib/labels";
 import { lastReview, needsApproval } from "../lib/loop-types";
 import { useSociety } from "../store/society";
-import { EscalationNotice, ItemAutonomyEditor, SelfClaimNote, WorktreeBox } from "./AutonomyPanel";
+import { AcceptanceLadderNote, EscalationNotice, ItemAutonomyEditor, SelfClaimNote, WorktreeBox } from "./AutonomyPanel";
 import { useLatestRuns, useQueueLengths } from "./hooks";
 import { peerReviewing } from "./status";
 
@@ -97,6 +97,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
       <SelfClaimNote item={item} />
       <EscalationNotice item={item} />
+      <AcceptanceLadderNote item={item} />
 
       {(reviewing || legacyDone) && !peerLive && live?.purpose !== "self_check" && (
         <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={locked || legacyDone} legacy={legacyDone} peer={peerCard} />

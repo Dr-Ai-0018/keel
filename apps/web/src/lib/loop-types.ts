@@ -1,5 +1,5 @@
 import { t, formatCost, formatTokens } from "./i18n";
-import type { ArtifactKind, BoardItem, ItemAutonomy, KeelPayload, LedgerEvent, ReviewVerdict, RunPurpose, RunResultBlock, RunState, RunUsage } from "@keel/shared";
+import type { ArtifactKind, BoardItem, ItemAutonomy, KeelPayload, LedgerEvent, ReviewVerdict, RunEffort, RunPurpose, RunResultBlock, RunState, RunUsage } from "@keel/shared";
 
 export type { ArtifactKind, ReviewVerdict, RunPurpose, RunState };
 
@@ -23,6 +23,10 @@ export interface RunSummary {
   submitted?: boolean;
   /** Token use as the member's CLI reported it; null / missing when it reported none (or older kernel). */
   usage?: RunUsage | null;
+  /** Thinking depth this run was asked for; null / missing = the member's usual setting. */
+  effort?: RunEffort | null;
+  /** Set when the member's tool cannot change its depth. */
+  effortNote?: string | null;
 }
 
 export type ResultBlock = RunResultBlock;

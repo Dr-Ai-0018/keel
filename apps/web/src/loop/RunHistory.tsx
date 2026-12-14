@@ -122,6 +122,11 @@ export function RunHistory({ item }: { item: BoardItem }) {
                   <PurposeChip purpose={purpose} />
                   <span className="shrink-0 font-medium">{actorName(agentId)}</span>
                   {state && <Chip tone={state.tone}>{state.text}</Chip>}
+                  {run?.effort && (
+                    <span title={run.effortNote ?? undefined}>
+                      <Chip tone="neutral">{run.effortNote ? t("runHistory.effortUnsupported") : run.effort === "max" ? t("runHistory.effortMax") : t("runHistory.effortHigh")}</Chip>
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1 truncate text-ink-3">{summary}</span>
                   {usage && run && (
                     <span className="shrink-0 font-mono text-meta text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={t("runHistory.usage", { value1: usage })}>

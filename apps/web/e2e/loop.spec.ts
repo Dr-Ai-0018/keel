@@ -153,6 +153,36 @@ test("run history that failed to load offers a retry", async ({ page }) => {
   await expect(drawer.getByRole("button", { name: "重试", exact: true })).toHaveCount(0);
 });
 
+test("a task that keeps failing its acceptance check shows where it stands and why", async ({ page }) => {
+  await open(page);
+  const title = `验收台阶 ${Date.now()}`;
+  const drawer = await createCard(page, title);
+  await page.evaluate(async (t) => {
+    const mod = "/src/loop/mock-kernel.ts";
+    const { mockKernel } = await import(/* @vite-ignore */ mod);
+    const kernel = mockKernel as unknown as {
+      items: Map<string, { id: string; title: string }>;
+      amendPayload(id: string, actor: string, patch: Record<string, unknown>, reason: string): void;
+    };
+    const item = [...kernel.items.values()].find((i) => i.title === t)!;
+    kernel.amendPayload(item.id, "tianqing-secretary", {
+      acceptanceLadder: {
+        author: "claude-member", failures: 2, current: "claude-member", effort: "max", next: "retry_max",
+        attempts: [
+          { by: "claude-member", effort: null, reason: "npm test 退出码 1：缺少边界用例", at: new Date().toISOString() },
+          { by: "claude-member", effort: "high", reason: "npm test 退出码 1：类型不对", at: new Date().toISOString() },
+        ],
+      },
+    }, "acceptance:failed");
+  }, title);
+  const note = drawer.getByRole("group", { name: "自动验收没过" });
+  await expect(note).toContainText("自动验收已没过 2 次。");
+  await expect(note).toContainText("Claude 正在用最深思考重改。");
+  await note.getByText("每次没过的原因").click();
+  await expect(note).toContainText("第 1 次 · Claude · 平时的深度：npm test 退出码 1：缺少边界用例");
+  await expect(note).toContainText("第 2 次 · Claude · 加深思考：npm test 退出码 1：类型不对");
+});
+
 test("review guard: reviewing a card that is not awaiting review is a readable 409", async ({ page }) => {
   await open(page, "/?loop=mock&tick=5000");
   const title = `审核守卫 ${Date.now()}`;
