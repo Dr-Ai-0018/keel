@@ -148,16 +148,17 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
       >
         <div className={`flex items-center ${compact ? "order-last" : "px-2 pt-0.5 pb-1"}`}>
           {!compact && <h2 className="flex-1 text-label font-medium text-ink-3">{t("listView.members")}</h2>}
-          <button
-            type="button"
-            className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-ink/5 hover:text-ink"
-            aria-label={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
-            title={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
-            aria-expanded={!compact}
-            onClick={toggleCompact}
-          >
-            {compact ? <PanelLeftOpen size={15} strokeWidth={1.75} aria-hidden="true" /> : <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />}
-          </button>
+          <Tip content={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}>
+            <button
+              type="button"
+              className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-ink/5 hover:text-ink"
+              aria-label={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
+              aria-expanded={!compact}
+              onClick={toggleCompact}
+            >
+              {compact ? <PanelLeftOpen size={15} strokeWidth={1.75} aria-hidden="true" /> : <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />}
+            </button>
+          </Tip>
         </div>
         <ul className={`min-h-0 overscroll-contain ${compact ? "flex min-w-0 items-center gap-0.5 overflow-x-auto" : "flex flex-col overflow-y-auto"}`}>
           {rows}

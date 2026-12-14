@@ -278,7 +278,15 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
   await assign(drawer, "Codex", { hours: "1.5" });
   await expect(drawer.getByRole("status")).toContainText("Codex 排队中");
 
+  // Cancelling asks first; backing out leaves the run alone.
   await drawer.getByRole("button", { name: "取消运行" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "要取消这次运行吗？" });
+  await expect(confirm.getByRole("button", { name: "继续运行" })).toBeFocused();
+  await confirm.getByRole("button", { name: "继续运行" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(drawer.getByRole("status")).toContainText("Codex 排队中");
+  await drawer.getByRole("button", { name: "取消运行" }).click();
+  await confirm.getByRole("button", { name: "取消运行" }).click();
   await expect(runRows(drawer).first()).toContainText("已取消");
   const again = drawer.getByRole("form", { name: "分配任务" });
   await expect(again).toContainText("重新分配");
@@ -292,6 +300,7 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
   drawer = page.getByRole("dialog", { name: first });
   await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
   await drawer.getByRole("button", { name: "取消运行" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "取消运行" }).click();
   await expect(runRows(drawer).first()).toContainText("已取消");
   await expect(drawer.getByRole("status")).toHaveCount(0);
 });

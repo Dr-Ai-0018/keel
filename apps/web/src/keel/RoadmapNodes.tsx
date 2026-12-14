@@ -2,6 +2,7 @@ import { formatNumber, t } from "../lib/i18n";
 import { Check, ChevronRight, Compass, CornerUpLeft, Eye, X } from "lucide-react";
 import { animate, motion, useMotionValue, useMotionValueEvent, usePresence } from "motion/react";
 import { useCallback, useEffect, useLayoutEffect, useRef } from "react";
+import { Tip } from "../app/Tip";
 import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
 import { type LLane, type LStage, type LVertebra } from "./layout";
@@ -95,15 +96,16 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
         </span>
       </button>
       {deep && (
-        <button
-          type="button"
-          onClick={onDrill}
-          title={t("roadmapNodes.exploreSubtasks")}
-          aria-label={t("roadmapNodes.exploreNamedTask", { value1: name })}
-          className={`grid h-full w-[22px] shrink-0 place-items-center rounded-r-[7px] ${s.when === "current" ? "hover:bg-white/15" : "hover:bg-ink/5"}`}
-        >
-          <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
-        </button>
+        <Tip content={t("roadmapNodes.exploreSubtasks")}>
+          <button
+            type="button"
+            onClick={onDrill}
+            aria-label={t("roadmapNodes.exploreNamedTask", { value1: name })}
+            className={`grid h-full w-[22px] shrink-0 place-items-center rounded-r-[7px] ${s.when === "current" ? "hover:bg-white/15" : "hover:bg-ink/5"}`}
+          >
+            <ChevronRight size={13} strokeWidth={2} aria-hidden="true" />
+          </button>
+        </Tip>
       )}
     </motion.div>
   );

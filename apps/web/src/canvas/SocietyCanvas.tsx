@@ -21,6 +21,7 @@ import {
 } from "@xyflow/react";
 import { LocateFixed } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Tip } from "../app/Tip";
 import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { useNeedsYou } from "../loop/needs-you";
@@ -87,6 +88,8 @@ export interface CanvasApi {
   /** Back to the first view: the goal and what needs attention. */
   home(): void;
   resetLayout(): void;
+  /** Whether any card was moved by hand, i.e. whether resetting the layout would change anything. */
+  hasManualLayout(): boolean;
   /** Current flow-space rectangle of an item, measured when available. */
   rectOf(itemId: string): { x: number; y: number; w: number; h: number } | null;
 }
@@ -125,6 +128,8 @@ export function SocietyCanvas({
   const [selected, setSelected] = useState<string | null>(null);
   const focusId = hovered ?? selected;
   const [manual, setManual] = useState<Positions>(() => loadManualPositions());
+  const manualRef = useRef(manual);
+  manualRef.current = manual;
   const [level, setLevel] = useState<ZoomLevel>("overview");
   const [nodes, setNodes, onNodesChange] = useNodesState<AnyFlowNode>([]);
   const nodesRef = useRef(nodes);
@@ -625,6 +630,7 @@ export function SocietyCanvas({
         saveManualPositions({});
         setManual({});
       },
+      hasManualLayout: () => Object.keys(manualRef.current).length > 0,
       rectOf,
     });
     return () => onReady(null);
@@ -700,10 +706,12 @@ export function SocietyCanvas({
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
           <Controls position="top-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
-            <ControlButton onClick={() => homeFrame(true)} aria-label={t("societyCanvas.backToProgress")} title={t("societyCanvas.backToProgress")}>
-              {/* React Flow fills its button icons; this one is drawn in outline. */}
-              <LocateFixed size={14} strokeWidth={2} aria-hidden="true" style={{ fill: "none", maxWidth: 14, maxHeight: 14 }} />
-            </ControlButton>
+            <Tip content={t("societyCanvas.backToProgress")} side="right">
+              <ControlButton onClick={() => homeFrame(true)} aria-label={t("societyCanvas.backToProgress")}>
+                {/* React Flow fills its button icons; this one is drawn in outline. */}
+                <LocateFixed size={14} strokeWidth={2} aria-hidden="true" style={{ fill: "none", maxWidth: 14, maxHeight: 14 }} />
+              </ControlButton>
+            </Tip>
           </Controls>
           {/* On a phone the map would cover a third of the ground; zoom and pan do its job. */}
           {!narrow && <MiniMap

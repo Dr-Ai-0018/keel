@@ -7,7 +7,9 @@ import { budgetHeadline, budgetLines, exhaustedText } from "../lib/autonomy";
 import { PRODUCT_LABEL } from "../lib/labels";
 import { LOOP_MOCK } from "../lib/transport";
 import { useSociety, type ConnectionState } from "../store/society";
-import { useUi } from "./ui";
+import { useConfirm } from "../ui/ConfirmDialog";
+import { Tip } from "./Tip";
+import { useNarrow, useUi } from "./ui";
 
 const CONNECTION: Record<ConnectionState, { dot: string; text: string }> = localized(() => ({
   connecting: { dot: "bg-ink-3", text: t("topBar.connectingToProject") },
@@ -84,8 +86,25 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
   const status = CONNECTION[connection];
   const canEdit = connection === "live" && !empty && !sample;
   const onCanvas = !empty && ui.view === "canvas";
+  const narrow = useNarrow();
   const goalLabel = intent ? t("topBar.editProjectGoal") : t("projectGoal.setProjectGoal");
   const switchLanguage = () => setLanguage(getLanguage() === "zh" ? "en" : "zh");
+  const [confirm, confirmDialog] = useConfirm();
+  // Hand-placed cards are lost on reset, so ask first; with nothing moved there is nothing to lose.
+  const resetLayout = async () => {
+    const api = canvas.current;
+    if (!api) return;
+    if (api.hasManualLayout()) {
+      const ok = await confirm({
+        title: t("topBar.resetLayoutConfirmTitle"),
+        description: t("topBar.resetLayoutConfirmBody"),
+        confirmLabel: t("topBar.resetLayout"),
+        cancelLabel: t("topBar.keepLayout"),
+      });
+      if (!ok) return;
+    }
+    canvas.current?.resetLayout();
+  };
 
   return (
     <header className="flex min-h-12 shrink-0 items-center gap-x-3 gap-y-1 border-b border-line bg-surface/80 px-4 py-1.5 backdrop-blur-sm max-md:gap-x-2 max-md:px-3 md:flex-wrap">
@@ -115,16 +134,13 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           <span className="max-md:sr-only">{status.text}</span>
         </span>
         {/* Wide screens: every action in the bar. Phones: the same actions behind "More". */}
+        {confirmDialog}
         <div className="flex flex-wrap items-center gap-1 max-md:hidden">
-          <button
-            type="button"
-            className="btn h-8 min-h-0 px-2 font-medium"
-            aria-label={t("topBar.switchLanguage")}
-            title={t("topBar.switchLanguage")}
-            onClick={switchLanguage}
-          >
-            {t("topBar.otherLanguage")}
-          </button>
+          <Tip content={t("topBar.switchLanguage")} side="bottom">
+            <button type="button" className="btn h-8 min-h-0 px-2 font-medium" aria-label={t("topBar.switchLanguage")} onClick={switchLanguage}>
+              {t("topBar.otherLanguage")}
+            </button>
+          </Tip>
           <BudgetPill />
           {canEdit && (
             <>
@@ -139,18 +155,16 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           )}
           {onCanvas && (
             <>
-              <button type="button" className="icon-btn" aria-label={t("topBar.fitCanvas")} title={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
-                <Maximize size={16} strokeWidth={1.75} />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={t("topBar.resetLayout")}
-                title={t("topBar.resetLayout")}
-                onClick={() => canvas.current?.resetLayout()}
-              >
-                <RotateCcw size={16} strokeWidth={1.75} />
-              </button>
+              <Tip content={t("topBar.fitCanvas")} side="bottom">
+                <button type="button" className="icon-btn" aria-label={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
+                  <Maximize size={16} strokeWidth={1.75} />
+                </button>
+              </Tip>
+              <Tip content={t("topBar.resetLayout")} side="bottom">
+                <button type="button" className="icon-btn" aria-label={t("topBar.resetLayout")} onClick={() => void resetLayout()}>
+                  <RotateCcw size={16} strokeWidth={1.75} />
+                </button>
+              </Tip>
             </>
           )}
         </div>
@@ -161,21 +175,30 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
               ["keel", PRODUCT_LABEL.roadmap, GitCommitHorizontal],
               ["list", t("topBar.list"), LayoutList],
             ] as const
-          ).map(([value, label, Icon]) => (
-            <button
-              key={value}
-              type="button"
-              aria-pressed={ui.view === value}
-              onClick={() => ui.setView(value)}
-              title={label}
-              className={`flex h-7 items-center gap-1 rounded-[6px] px-2 text-body ${
-                ui.view === value ? "bg-ink/[0.07] text-ink" : "text-ink-3 hover:text-ink"
-              }`}
-            >
-              <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
-              <span className="max-md:sr-only">{label}</span>
-            </button>
-          ))}
+          ).map(([value, label, Icon]) => {
+            const button = (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={ui.view === value}
+                onClick={() => ui.setView(value)}
+                className={`flex h-7 items-center gap-1 rounded-[6px] px-2 text-body ${
+                  ui.view === value ? "bg-ink/[0.07] text-ink" : "text-ink-3 hover:text-ink"
+                }`}
+              >
+                <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span className="max-md:sr-only">{label}</span>
+              </button>
+            );
+            // On phones only the icon shows, so name it on hover; on wide screens the word is already there.
+            return narrow ? (
+              <Tip key={value} content={label} side="bottom">
+                {button}
+              </Tip>
+            ) : (
+              button
+            );
+          })}
         </div>
         <MoreMenu
           canvas={canvas}
@@ -183,6 +206,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
           onCanvas={onCanvas}
           goalLabel={goalLabel}
           onSwitchLanguage={switchLanguage}
+          onResetLayout={() => void resetLayout()}
         />
       </div>
     </header>
@@ -199,12 +223,14 @@ function MoreMenu({
   onCanvas,
   goalLabel,
   onSwitchLanguage,
+  onResetLayout,
 }: {
   canvas: RefObject<CanvasApi | null>;
   canEdit: boolean;
   onCanvas: boolean;
   goalLabel: string;
   onSwitchLanguage: () => void;
+  onResetLayout: () => void;
 }) {
   const ui = useUi();
   const budget = useBudgetDisplay();
@@ -217,7 +243,6 @@ function MoreMenu({
         ref={trigger}
         className="icon-btn relative md:hidden"
         aria-label={exhausted ? `${t("topBar.more")}${t("common.separator")}${budget.label}` : t("topBar.more")}
-        title={t("topBar.more")}
       >
         <MoreHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
         {(exhausted || warn) && (
@@ -269,7 +294,7 @@ function MoreMenu({
                   <Maximize size={15} strokeWidth={1.75} aria-hidden="true" />
                   {t("topBar.fitCanvas")}
                 </Menu.Item>
-                <Menu.Item className={MENU_ITEM} onClick={() => canvas.current?.resetLayout()}>
+                <Menu.Item className={MENU_ITEM} onClick={onResetLayout}>
                   <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
                   {t("topBar.resetLayout")}
                 </Menu.Item>

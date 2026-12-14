@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api } from "../lib/api";
 import { actorName } from "../lib/labels";
 import { society } from "../store/society";
+import { useConfirm } from "../ui/ConfirmDialog";
 
 import { report } from "./run-errors";
 
@@ -21,12 +22,23 @@ export function Notice({ tone, icon, children }: { tone: "attention" | "danger";
 
 export function CancelButton({ runId, disabled }: { runId: string; disabled: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [confirm, dialog] = useConfirm();
   return (
+    <>
+    {dialog}
     <button
       type="button"
-      className="btn h-7 min-h-0 px-2 text-body"
+      className="btn btn-sm px-2 text-body"
       disabled={busy || disabled}
       onClick={async () => {
+        const ok = await confirm({
+          title: t("taskActions.cancelRunConfirmTitle"),
+          description: t("taskActions.cancelRunConfirmBody"),
+          confirmLabel: t("taskActions.cancelRun"),
+          cancelLabel: t("taskActions.keepRunning"),
+          tone: "danger",
+        });
+        if (!ok) return;
         setBusy(true);
         try {
           await api.cancelRun(runId);
@@ -42,6 +54,7 @@ export function CancelButton({ runId, disabled }: { runId: string; disabled: boo
       <Square size={12} aria-hidden="true" />
       {busy ? t("taskActions.cancelling") : t("taskActions.cancelRun")}
     </button>
+    </>
   );
 }
 
