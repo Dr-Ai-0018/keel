@@ -1,6 +1,7 @@
 import {
   readFileOverlaps,
   readWorkingFiles,
+  type BoardItem,
   type FileOverlap,
   type WorkingFile,
   type WorkingFiles,
@@ -13,6 +14,7 @@ import type { WorktreeService } from "./worktree.ts";
 export const FILE_CHECK_INTERVAL_MS = 5_000;
 
 const SECRETARY = "tianqing-secretary";
+const NOTE_FILE_LIMIT = 5;
 
 interface Watch {
   itemId: string;
@@ -34,9 +36,15 @@ function sameOverlaps(left: FileOverlap[], right: FileOverlap[]): boolean {
   return key(left) === key(right);
 }
 
+export function overlapNote(otherTitle: string, files: string[]): string {
+  const shown = files.slice(0, NOTE_FILE_LIMIT).join("、");
+  const more = files.length > NOTE_FILE_LIMIT ? ` 等 ${files.length} 个文件` : "";
+  return `和「${otherTitle}」都改了 ${shown}${more}，合并时可能冲突。`;
+}
+
 /**
  * Keeps track of which files each card's working copy changed while a member runs on it,
- * and which open cards changed the same files.
+ * and warns when two open cards change the same file.
  */
 export class FileRadar {
   private readonly watches = new Map<string, Watch>();
@@ -176,13 +184,24 @@ export class FileRadar {
       next.set(a.item.id, overlaps);
     }
 
+    const newPairs: Array<[BoardItem, BoardItem, string[]]> = [];
     for (const item of items) {
       const before = readFileOverlaps(item);
       const after = next.get(item.id) ?? [];
       if (before.length === 0 && after.length === 0) continue;
+      for (const overlap of after) {
+        if (item.id < overlap.itemId && !before.some((old) => old.itemId === overlap.itemId)) {
+          const other = items.find((candidate) => candidate.id === overlap.itemId);
+          if (other) newPairs.push([item, other, overlap.files]);
+        }
+      }
       if (!sameOverlaps(before, after)) {
         this.board.amendItem({ itemId: item.id, actor: SECRETARY, reason: "files:overlap", payloadPatch: { fileOverlaps: after } });
       }
+    }
+    for (const [a, b, files] of newPairs) {
+      this.board.flagHighlight(a.id, SECRETARY, overlapNote(b.title, files));
+      this.board.flagHighlight(b.id, SECRETARY, overlapNote(a.title, files));
     }
   }
 

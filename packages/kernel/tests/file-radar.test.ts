@@ -208,6 +208,12 @@ function radarSetup(context: test.TestContext, interval = 60_000) {
   return { kernel, radar, ...copies };
 }
 
+function highlights(kernel: KeelKernel, itemId: string): string[] {
+  return kernel.board.listEvents(0, 10_000)
+    .filter((event) => event.refId === itemId && event.kind === "highlight.flagged")
+    .map((event) => String(event.payload.note));
+}
+
 test("two open cards changing the same files see each other", async (context) => {
   const { kernel, radar, files } = radarSetup(context);
   const a = task(kernel, "Login page");
@@ -253,6 +259,53 @@ test("overlaps go away when the shared files are dropped, or the other card is f
   kernel.board.appendEvent("tianqing-secretary", "worktree.merged", { itemId: c.id }, c.id);
   assert.equal(readWorkingFiles(kernel.board.getItem(c.id)!), null);
   assert.deepEqual(readFileOverlaps(kernel.board.getItem(a.id)!), []);
+});
+
+test("a new overlap raises one reminder on each card, and only once", async (context) => {
+  const { kernel, radar, files } = radarSetup(context);
+  const a = task(kernel, "Login page");
+  const b = task(kernel, "Signup page");
+  radar.watch(a.id, "run_a");
+  radar.watch(b.id, "run_b");
+  files.set(a.id, ["src/a.ts", "src/b.ts"]);
+  files.set(b.id, ["src/a.ts", "src/b.ts"]);
+  await radar.refreshNow("run_a");
+  await radar.refreshNow("run_b");
+  assert.deepEqual(highlights(kernel, a.id), ["和「Signup page」都改了 src/a.ts、src/b.ts，合并时可能冲突。"]);
+  assert.deepEqual(highlights(kernel, b.id), ["和「Login page」都改了 src/a.ts、src/b.ts，合并时可能冲突。"]);
+
+  // More shared files: same pair, no new reminder.
+  files.set(a.id, ["src/a.ts", "src/b.ts", "src/c.ts"]);
+  files.set(b.id, ["src/a.ts", "src/b.ts", "src/c.ts"]);
+  await radar.refreshNow("run_a");
+  await radar.refreshNow("run_b");
+  assert.equal(highlights(kernel, a.id).length, 1);
+  assert.equal(highlights(kernel, b.id).length, 1);
+
+  // Gone and back again counts as new.
+  files.set(b.id, ["other.ts"]);
+  await radar.refreshNow("run_b");
+  files.set(b.id, ["src/c.ts"]);
+  await radar.refreshNow("run_b");
+  assert.equal(highlights(kernel, a.id).length, 2);
+  assert.equal(highlights(kernel, b.id).length, 2);
+  // Nothing was paused or reassigned.
+  assert.equal(kernel.board.getItem(a.id)!.status, "active");
+  assert.equal(kernel.board.listEvents(0, 10_000).filter((event) => event.kind === "task.blocked").length, 0);
+});
+
+test("a long list of shared files is shortened in the reminder", async (context) => {
+  const { kernel, radar, files } = radarSetup(context);
+  const a = task(kernel, "A");
+  const b = task(kernel, "B");
+  radar.watch(a.id, "run_a");
+  radar.watch(b.id, "run_b");
+  const many = ["1.ts", "2.ts", "3.ts", "4.ts", "5.ts", "6.ts", "7.ts"];
+  files.set(a.id, many);
+  files.set(b.id, many);
+  await radar.refreshNow("run_a");
+  await radar.refreshNow("run_b");
+  assert.deepEqual(highlights(kernel, a.id), ["和「B」都改了 1.ts、2.ts、3.ts、4.ts、5.ts 等 7 个文件，合并时可能冲突。"]);
 });
 
 test("checks stop when the run ends or the kernel closes, and a failed check is skipped", async (context) => {
