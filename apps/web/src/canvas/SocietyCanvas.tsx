@@ -352,6 +352,30 @@ export function SocietyCanvas({
     return () => onReady(null);
   }, [flow, onReady, rectOf, framing]);
 
+  // Every text React Flow reads out, so nothing falls back to its built-in English.
+  const ariaLabels = useMemo(() => {
+    const direction: Record<string, string> = {
+      up: t("societyCanvas.moveUp"),
+      down: t("societyCanvas.moveDown"),
+      left: t("societyCanvas.moveLeft"),
+      right: t("societyCanvas.moveRight"),
+    };
+    return {
+      "node.a11yDescription.default": t("societyCanvas.nodeHelpNoMove"),
+      "node.a11yDescription.keyboardDisabled": t("societyCanvas.nodeHelp"),
+      "node.a11yDescription.ariaLiveMessage": ({ direction: d, x, y }: { direction: string; x: number; y: number }) =>
+        t("societyCanvas.nodeMoved", { value1: direction[d] ?? d, value2: Math.round(x), value3: Math.round(y) }),
+      "edge.a11yDescription.default": t("societyCanvas.edgeHelp"),
+      "controls.ariaLabel": t("societyCanvas.canvasControls"),
+      "controls.zoomIn.ariaLabel": t("societyCanvas.zoomIn"),
+      "controls.zoomOut.ariaLabel": t("societyCanvas.zoomOut"),
+      "controls.fitView.ariaLabel": t("topBar.fitCanvas"),
+      "minimap.ariaLabel": t("societyCanvas.minimap"),
+      "handle.ariaLabel": t("societyCanvas.handle"),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [language]);
+
   const onKeyDown = useCallback(
     (event: React.KeyboardEvent) => {
       if (event.key !== "Enter") return;
@@ -386,12 +410,7 @@ export function SocietyCanvas({
           zoomOnDoubleClick={false}
           elevateNodesOnSelect={false}
           aria-label={t("societyCanvas.projectCanvas")}
-          ariaLabelConfig={{
-            "controls.zoomIn.ariaLabel": t("societyCanvas.zoomIn"),
-            "controls.zoomOut.ariaLabel": t("societyCanvas.zoomOut"),
-            "node.a11yDescription.default": t("societyCanvas.nodeHelp"),
-            "edge.a11yDescription.default": t("societyCanvas.edgeHelp"),
-          }}
+          ariaLabelConfig={ariaLabels}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
           <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
