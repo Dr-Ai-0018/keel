@@ -10,6 +10,7 @@ import { dayKey, tallyOn, type MemberTally } from "../../store/member-tally";
 import { useSociety } from "../../store/society";
 import { useScene } from "../scene";
 import { activityOf, type Activity } from "./activity";
+import { BREATHE_PERIOD, phaseFromId } from "../../lib/phase";
 
 /** Beyond this many, the rest fold into "+N" until asked for. */
 const SHOWN = 6;
@@ -109,7 +110,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
       >
         {agentInitials(agent)}
         {DOT[activity.kind] && (
-          <span className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${DOT[activity.kind]}`} />
+          <span className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${DOT[activity.kind]}`} style={{ animationDelay: phaseFromId(agent.id, BREATHE_PERIOD) }} />
         )}
       </span>
     );

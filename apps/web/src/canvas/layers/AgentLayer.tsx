@@ -13,6 +13,7 @@ import { MemberTipContent, Tip } from "../../app/Tip";
 import { dayKey } from "../../store/member-tally";
 import type { Rect, Spot } from "./spots";
 import { WALK_EASE, arcBetween, idleRhythm, walkSeconds } from "./walk";
+import { BREATHE_PERIOD, phaseFromId } from "../../lib/phase";
 
 const SIZE = 36;
 const MIN_ON_SCREEN = 24;
@@ -123,6 +124,7 @@ const Walker = memo(function Walker({ agent, spot, label, name, status, today, r
           <span
             aria-hidden="true"
             className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${error && !running ? "bg-danger" : "bg-write keel-breathe"}`}
+            style={{ animationDelay: phaseFromId(agent.id, BREATHE_PERIOD) }}
           />
         )}
       </motion.span>

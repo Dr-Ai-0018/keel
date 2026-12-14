@@ -7,7 +7,7 @@ import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { cardStatus } from "../../loop/status";
 import { NODE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
-import { Beacon, Chip, SideHandles, ZONE_ICON } from "./parts";
+import { Beacon, Chip, SideHandles, WorkGlow, ZONE_ICON } from "./parts";
 import { FileBubbles } from "./FileBubbles";
 
 export type ItemNodeType = Node<NodeData, "item">;
@@ -29,12 +29,14 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
   );
 }
 
-function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
+function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: NodeProps<ItemNodeType>) {
   const { item } = data;
   const { level, attention, needs, blockedReasons, agentsById, latestRuns } = useScene();
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
-  const chip = cardStatus(item, latestRuns.get(item.id));
+  const latestRun = latestRuns.get(item.id);
+  const chip = cardStatus(item, latestRun);
+  const working = latestRun?.state === "running";
   const briefing = attention.get(item.id);
   const waitingOnYou = needs.get(item.id);
   const faded = item.status === "superseded" || item.status === "archived";
@@ -53,6 +55,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
       } ${selected && !stuck ? "border-ink-3" : ""}`}
       style={{ width: NODE_W }}
     >
+      {working && !faded && <WorkGlow x={positionAbsoluteX} y={positionAbsoluteY} />}
       {waitingOnYou && <Beacon tone={waitingOnYou} />}
       <SideHandles />
       <div className="flex flex-wrap items-center gap-1.5 text-label text-ink-3">

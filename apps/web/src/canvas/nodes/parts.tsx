@@ -1,6 +1,7 @@
 import { Handle, Position } from "@xyflow/react";
 import { Compass, GitFork, Lightbulb, ListTodo, Package, Vote, type LucideIcon } from "lucide-react";
 import type { ZoneKey } from "../../lib/labels";
+import { phaseFromPlace } from "../../lib/phase";
 
 export const ZONE_ICON: Record<ZoneKey, LucideIcon> = {
   intent: Compass,
@@ -53,13 +54,25 @@ export function Chip({ tone = "neutral", children }: { tone?: ChipTone; children
   );
 }
 
-/** Attention ring for items the secretary has surfaced. */
+/** A still ring around a card that waits on you; only cards someone is working on move. */
 export function Beacon({ tone = "attention" }: { tone?: "attention" | "danger" }) {
-  const color = tone === "danger" ? "border-danger/60" : "border-attention-line";
+  const color = tone === "danger" ? "border-danger/50" : "border-attention-line";
+  return <span aria-hidden="true" className={`pointer-events-none absolute -inset-[6px] rounded-[15px] border-2 ${color}`} />;
+}
+
+const WORK_PERIOD = 4.2;
+
+/**
+ * A soft glow that breathes around a card a member is working on right now. The phase comes from
+ * where the card sits, so several live cards light up one after another instead of all at once.
+ */
+export function WorkGlow({ x, y }: { x: number; y: number }) {
   return (
     <span
       aria-hidden="true"
-      className={`keel-beacon pointer-events-none absolute -inset-[7px] rounded-[16px] border-2 ${color}`}
+      data-working=""
+      className="keel-work pointer-events-none absolute -inset-[3px] rounded-[calc(var(--radius-card)+3px)]"
+      style={{ animationDelay: phaseFromPlace(x, y, WORK_PERIOD) }}
     />
   );
 }

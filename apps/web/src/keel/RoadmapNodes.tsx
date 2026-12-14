@@ -7,6 +7,7 @@ import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
 import { type LLane, type LStage, type LVertebra } from "./layout";
 import { type KeelNode } from "./model";
+import { BREATHE_PERIOD, phaseFromId } from "../lib/phase";
 
 const NODE_SIZE = [22, 18, 15, 12, 11];
 /** Bones grow out of the spine one after another, then their twigs, then the names. */
@@ -273,7 +274,7 @@ function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highl
       >
         {size >= 18 ? (node.ownerLabel ?? initialsOf(node.owner)) : null}
         {node.state === "running" && (
-          <span aria-hidden="true" className="keel-breathe absolute -inset-[5px] rounded-full border-2" style={{ borderColor: `color-mix(in srgb, ${color} 35%, transparent)` }} />
+          <span aria-hidden="true" className="keel-breathe absolute -inset-[5px] rounded-full border-2" style={{ borderColor: `color-mix(in srgb, ${color} 35%, transparent)`, animationDelay: phaseFromId(node.id, BREATHE_PERIOD) }} />
         )}
       </span>
     );

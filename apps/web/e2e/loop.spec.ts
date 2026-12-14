@@ -256,6 +256,36 @@ test("review guard: reviewing a card that is not awaiting review is a readable 4
   await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
 });
 
+test("only cards a member is working on breathe, each a little after the other; the rest stay still", async ({ page }) => {
+  await open(page, "/?loop=mock&tick=5000");
+  const stamp = Date.now();
+  let drawer = await createCard(page, `呼吸一 ${stamp}`);
+  await assign(drawer, "Claude");
+  await expect(drawer.getByRole("status")).toContainText("Claude 运行中");
+  drawer = await createCard(page, `呼吸二 ${stamp}`);
+  await assign(drawer, "Codex");
+  await expect(drawer.getByRole("status")).toContainText("Codex 运行中");
+  await page.keyboard.press("Escape");
+
+  const glows = page.locator(".react-flow__node-item [data-working]");
+  await expect(glows).toHaveCount(2);
+  const motion = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll(".react-flow__node-item")];
+    const moving = (card: Element) =>
+      [card, ...card.querySelectorAll("*")].filter((el) => getComputedStyle(el).animationName !== "none" && getComputedStyle(el).animationPlayState === "running");
+    return {
+      glows: [...document.querySelectorAll(".react-flow__node-item [data-working]")].map((el) => ({ name: getComputedStyle(el).animationName, delay: getComputedStyle(el).animationDelay })),
+      stillCardsMoving: cards.filter((card) => !card.querySelector("[data-working]")).flatMap(moving).length,
+    };
+  });
+  expect(motion.glows.map((g) => g.name)).toEqual(["keel-work", "keel-work"]);
+  expect(new Set(motion.glows.map((g) => g.delay)).size).toBe(2);
+  expect(motion.stillCardsMoving).toBe(0);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await glows.first().evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+});
+
 test("a kernel without the loop routes: controls grey out with a hint, nothing breaks", async ({ page }) => {
   await open(page, "/?loop=mock&legacy=1");
   // Creating still works (existing route); the drawer then says the loop is not there yet.
