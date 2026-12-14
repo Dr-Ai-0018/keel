@@ -105,7 +105,7 @@ node experiments/smoke.mjs
 | 有效邮件 | 成员邮件中，有后续接收方文件合并且明确归因到该邮件的比例。预留 `worktree.merged.causedByMailSeqs` 作为证据约定，当前内核未提供。读过邮件或改过同一张卡只能证明先后关系。 |
 | 成员自行解决分歧 | 成员名下的 `divergence.resolved`、且没有人工拍板、`resolutionPath: "human"`、复核升级或合并冲突上诉给人的分歧数，除以全部 `divergence.opened`，按分歧 ID 去重。C2 上诉后由成员整合并合回也不算自行解决。出现 `divergence.resolved` 或 reason 为 `conflict:auto_wake_owner`、`conflict:no_escalation`、`conflict:escalated_to_human` 的 `item.amended` 即视为可观测；成员未自行解决（包括 C3 全卡住）时为 0%，旧账本没有这些事件时仍为 `null`。 |
 
-报告中的「内核未提供」对应缺少事件、用量或归因字段，「无样本」表示分母为零。正式实验按计划每种条件至少 3 轮，真实校准和涌现阈值由可迪与用户在开跑前确认。
+报告中的「内核未提供」对应缺少事件、用量或归因字段，「无样本」表示分母为零。正式实验按计划每种条件至少 3 轮，真实校准和涌现阈值在开跑前与用户确认。
 
 **类型表开跑前锁定，正式实验期间不改。** LedgerLite 的类型字段以 `projects/ledgerlite/tasks.json` 为准，新轮从 `out/tasks.json` 的快照取值。重生成缺少 `type` 的旧轮报告时，仅给题目内容与模板一致的卡临时补上类型，旧快照保留原样。
 
@@ -119,7 +119,7 @@ node experiments/smoke.mjs
 
 `node experiments/profiles.mjs --runs <实验运行根目录> [--prices <价格文件>]` 汇总根目录下所有真实轮次（跳过 mock 轮），按"成员 × 卡片类型"算出完成数、一次通过率、被打回原因、干活耗时与花费、审活时的通过／打回／升级，写入 `<根目录>/profiles/profiles.json` 和 `profiles.md`。原始轮次目录只读不改，画像随时可重算。作废轮写进 `<根目录>/profiles/excluded.json`（`name` + `reason`）即不计入。真实轮次跑完后实验台会自动重算画像。
 
-## EXP-2 协议（`--protocol 2`）
+## 第二版协议（`--protocol 2`）
 
 - 互审前内核先跑卡片验收命令（`preReviewCheck`），不过直接打回，过了才派模型互审；互审默认看改动，可读其他文件但不许改代码；同等空闲时优先派便宜的审活成员（`reviewerCostRank`）。
 - 模拟用户遇到复核升级时先跑验收：过了采纳，不过按复核意见修改。
