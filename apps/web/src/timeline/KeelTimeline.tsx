@@ -79,6 +79,7 @@ export function KeelTimeline() {
       .reverse();
   }, [events, filter, target]);
   const latest = visible[0];
+  const latestCard = latest?.refId && items.has(latest.refId) ? latest.refId : null;
 
   return (
     <section aria-label={PRODUCT_LABEL.activity} className="shrink-0 border-t border-line bg-surface">
@@ -100,12 +101,23 @@ export function KeelTimeline() {
             <span className="shrink-0">{t("keelTimeline.clearFilter")}</span>
           </button>
         )}
-        {!open && latest && (
+        {!open && latest && (latestCard ? (
+          // On the canvas this flies to the card; in the other views it opens it.
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate rounded-[6px] px-1 text-left text-body text-ink-3 hover:bg-ink/[0.04] hover:text-ink-2"
+            title={t("keelTimeline.goToCard")}
+            onClick={(event) => (ui.view === "canvas" ? ui.focusItem(latestCard) : ui.openItem(latestCard, { returnFocus: event.currentTarget }))}
+          >
+            <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
+            {describeEvent(latest, items, agents)}
+          </button>
+        ) : (
           <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
             <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
             {describeEvent(latest, items, agents)}
           </p>
-        )}
+        ))}
         {!open && needs.count > 0 && (
           <button
             type="button"

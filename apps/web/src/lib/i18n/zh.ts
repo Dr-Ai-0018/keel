@@ -693,6 +693,7 @@ export const zh = {
   "keelTimeline.clearFilter": " · 清除筛选",
   "keelTimeline.needsYou": "需要你 {value1}",
   "keelTimeline.needsYouOpenAssistant": "有 {value1} 件事需要你处理，打开调度助手",
+  "keelTimeline.goToCard": "跳到这张卡",
   "keelTimeline.filterActivity": "筛选事件",
   "keelTimeline.noActivityInThisCategoryYet": "这一类事件还没有发生。",
   "listView.loadingProject": "正在加载项目…",

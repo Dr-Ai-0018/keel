@@ -695,6 +695,7 @@ export const en = {
   "keelTimeline.clearFilter": " · Clear filter",
   "keelTimeline.needsYou": "Needs you: {value1}",
   "keelTimeline.needsYouOpenAssistant": "{value1} things need you. Open the scheduling assistant",
+  "keelTimeline.goToCard": "Go to this card",
   "keelTimeline.filterActivity": "Filter activity",
   "keelTimeline.noActivityInThisCategoryYet": "No activity in this category yet.",
   "listView.loadingProject": "Loading project…",
