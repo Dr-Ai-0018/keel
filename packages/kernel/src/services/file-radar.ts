@@ -1,4 +1,10 @@
-import { readWorkingFiles, type WorkingFile, type WorkingFiles } from "@keel/shared";
+import {
+  readFileOverlaps,
+  readWorkingFiles,
+  type FileOverlap,
+  type WorkingFile,
+  type WorkingFiles,
+} from "@keel/shared";
 import type { BlackboardService } from "./blackboard.ts";
 import type { KernelEventBus } from "./event-bus.ts";
 import type { WorktreeService } from "./worktree.ts";
@@ -22,7 +28,16 @@ function sameFiles(left: WorkingFile[], right: WorkingFile[]): boolean {
     left.every((file, index) => file.path === right[index]!.path && file.change === right[index]!.change);
 }
 
-/** Keeps track of which files each card's working copy changed while a member runs on it. */
+function sameOverlaps(left: FileOverlap[], right: FileOverlap[]): boolean {
+  const key = (list: FileOverlap[]) =>
+    JSON.stringify([...list].sort((a, b) => a.itemId.localeCompare(b.itemId)).map((o) => [o.itemId, o.title, o.files]));
+  return key(left) === key(right);
+}
+
+/**
+ * Keeps track of which files each card's working copy changed while a member runs on it,
+ * and which open cards changed the same files.
+ */
 export class FileRadar {
   private readonly watches = new Map<string, Watch>();
   private readonly unsubscribers: Array<() => void> = [];
@@ -42,6 +57,10 @@ export class FileRadar {
     this.unsubscribers.push(
       bus.subscribe("worktree.merged", forget),
       bus.subscribe("worktree.removed", forget),
+      bus.subscribe("item.amended", (event) => {
+        const changes = event.payload.changes as Record<string, unknown> | undefined;
+        if (changes && "status" in changes) this.safely(() => this.updateOverlaps());
+      }),
     );
   }
 
@@ -115,6 +134,7 @@ export class FileRadar {
       const filesChanged = !previous || !sameFiles(previous.files, files);
       if (!filesChanged && previous.live === live && previous.runId === watch.runId) return;
       this.writeFiles(item.id, { files, live, runId: watch.runId, updatedAt: new Date().toISOString() });
+      if (filesChanged) this.updateOverlaps();
     });
   }
 
@@ -129,9 +149,41 @@ export class FileRadar {
     }
     this.safely(() => {
       const item = this.board.getItem(itemId);
-      if (!item || !readWorkingFiles(item)) return;
-      this.board.amendItem({ itemId, actor: SECRETARY, reason: "files:cleared", payloadPatch: { workingFiles: null } });
+      if (!item || (!readWorkingFiles(item) && readFileOverlaps(item).length === 0)) return;
+      this.board.amendItem({
+        itemId, actor: SECRETARY, reason: "files:cleared", payloadPatch: { workingFiles: null, fileOverlaps: [] },
+      });
+      this.updateOverlaps();
     });
+  }
+
+  /** Compare every open card's changed files and keep `fileOverlaps` on each card current. */
+  private updateOverlaps(): void {
+    if (this.disposed) return;
+    const items = this.board.listItems();
+    const open = items
+      .filter((item) => item.status === "active")
+      .map((item) => ({ item, paths: new Set((readWorkingFiles(item)?.files ?? []).map((file) => file.path)) }))
+      .filter((entry) => entry.paths.size > 0);
+    const next = new Map<string, FileOverlap[]>();
+    for (const a of open) {
+      const overlaps: FileOverlap[] = [];
+      for (const b of open) {
+        if (a === b) continue;
+        const shared = [...a.paths].filter((file) => b.paths.has(file)).sort();
+        if (shared.length) overlaps.push({ itemId: b.item.id, title: b.item.title, files: shared });
+      }
+      next.set(a.item.id, overlaps);
+    }
+
+    for (const item of items) {
+      const before = readFileOverlaps(item);
+      const after = next.get(item.id) ?? [];
+      if (before.length === 0 && after.length === 0) continue;
+      if (!sameOverlaps(before, after)) {
+        this.board.amendItem({ itemId: item.id, actor: SECRETARY, reason: "files:overlap", payloadPatch: { fileOverlaps: after } });
+      }
+    }
   }
 
   /** File tracking only informs; a failure here must never interrupt a run or a merge. */

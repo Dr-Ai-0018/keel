@@ -5,7 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
 import type { AddressInfo } from "node:net";
-import { readWorkingFiles, type BoardItem, type WorkingFile } from "@keel/shared";
+import { readFileOverlaps, readWorkingFiles, type BoardItem, type WorkingFile } from "@keel/shared";
 import { createKernel, type KeelKernel } from "../src/kernel.ts";
 import { createHttpServer } from "../src/api/server.ts";
 import { FileRadar } from "../src/services/file-radar.ts";
@@ -207,6 +207,53 @@ function radarSetup(context: test.TestContext, interval = 60_000) {
   });
   return { kernel, radar, ...copies };
 }
+
+test("two open cards changing the same files see each other", async (context) => {
+  const { kernel, radar, files } = radarSetup(context);
+  const a = task(kernel, "Login page");
+  const b = task(kernel, "Signup page");
+  const c = task(kernel, "Docs");
+  radar.watch(a.id, "run_a");
+  radar.watch(b.id, "run_b");
+  radar.watch(c.id, "run_c");
+  files.set(a.id, ["src/a.ts", "src/b.ts", "src/only-a.ts"]);
+  files.set(b.id, ["src/b.ts", "src/a.ts"]);
+  files.set(c.id, ["README.md"]);
+  for (const runId of ["run_a", "run_b", "run_c"]) await radar.refreshNow(runId);
+
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(a.id)!), [{ itemId: b.id, title: "Signup page", files: ["src/a.ts", "src/b.ts"] }]);
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(b.id)!), [{ itemId: a.id, title: "Login page", files: ["src/a.ts", "src/b.ts"] }]);
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(c.id)!), []);
+});
+
+test("overlaps go away when the shared files are dropped, or the other card is finished or merged", async (context) => {
+  const { kernel, radar, files } = radarSetup(context);
+  const a = task(kernel, "A");
+  const b = task(kernel, "B");
+  const c = task(kernel, "C");
+  for (const [item, runId] of [[a, "run_a"], [b, "run_b"], [c, "run_c"]] as const) radar.watch(item.id, runId);
+  files.set(a.id, ["x.ts"]);
+  files.set(b.id, ["x.ts"]);
+  files.set(c.id, ["x.ts"]);
+  for (const runId of ["run_a", "run_b", "run_c"]) await radar.refreshNow(runId);
+  assert.equal(readFileOverlaps(kernel.board.getItem(a.id)!).length, 2);
+
+  files.set(c.id, ["y.ts"]);
+  await radar.refreshNow("run_c");
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(a.id)!).map((o) => o.itemId), [b.id]);
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(c.id)!), []);
+
+  kernel.board.amendItem({ itemId: b.id, actor: "human-owner", status: "resolved" });
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(a.id)!), []);
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(b.id)!), []);
+
+  files.set(c.id, ["x.ts"]);
+  await radar.refreshNow("run_c");
+  assert.equal(readFileOverlaps(kernel.board.getItem(a.id)!).length, 1);
+  kernel.board.appendEvent("tianqing-secretary", "worktree.merged", { itemId: c.id }, c.id);
+  assert.equal(readWorkingFiles(kernel.board.getItem(c.id)!), null);
+  assert.deepEqual(readFileOverlaps(kernel.board.getItem(a.id)!), []);
+});
 
 test("checks stop when the run ends or the kernel closes, and a failed check is skipped", async (context) => {
   const { kernel, radar, files, calls, fail } = radarSetup(context, 5);
