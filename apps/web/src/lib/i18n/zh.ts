@@ -714,6 +714,7 @@ export const zh = {
   "doneStack.fold": "收起",
   "doneStack.openLabel": "已完成 {value1} 张任务，点开查看",
   "doneStack.foldLabel": "收起已完成的 {value1} 张任务",
+  "relationEdge.lines": "{value1} 条",
   "itemNode.approvals": " 支持",
   "itemNode.readyForYourReviewAfterAMajorityApproves": "过半后交你审议",
   "itemNode.taskLocked": "任务已锁定",

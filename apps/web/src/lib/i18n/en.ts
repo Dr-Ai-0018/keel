@@ -716,6 +716,7 @@ export const en = {
   "doneStack.fold": "Fold away",
   "doneStack.openLabel": "{value1} finished tasks, show them",
   "doneStack.foldLabel": "Fold away the {value1} finished tasks",
+  "relationEdge.lines": "{value1} links",
   "itemNode.approvals": " approvals",
   "itemNode.readyForYourReviewAfterAMajorityApproves": "Ready for your review after a majority approves",
   "itemNode.taskLocked": "Task locked",

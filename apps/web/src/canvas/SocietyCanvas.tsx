@@ -234,15 +234,31 @@ export function SocietyCanvas({
   }, [items]);
 
   const edges = useMemo<RelationEdgeType[]>(() => {
-    const result: RelationEdgeType[] = [];
+    const result = new Map<string, RelationEdgeType>();
     const activeIntent = itemList.find((item) => item.zone === "intent" && item.status === "active");
-    const add = (source: string, target: string, relation: RelationKind, tier: "primary" | "secondary") => {
-      const a = rectOf(source) ?? (layout[source] && items.get(source) ? { ...layout[source]!, ...nodeSize(items.get(source)!) } : null);
-      const b = rectOf(target) ?? (layout[target] && items.get(target) ? { ...layout[target]!, ...nodeSize(items.get(target)!) } : null);
+    const stackAt = layout[DONE_STACK_ID];
+    // A finished card folded into the pile draws its lines from the pile.
+    const shownAs = (id: string) => (layout[id] ? id : stackAt && items.get(id) && isDoneTask(items.get(id)!) ? DONE_STACK_ID : null);
+    const rectFor = (id: string) =>
+      rectOf(id) ??
+      (id === DONE_STACK_ID && stackAt ? { ...stackAt, w: NODE_W, h: NODE_H } : layout[id] && items.get(id) ? { ...layout[id]!, ...nodeSize(items.get(id)!) } : null);
+    const add = (fromId: string, toId: string, relation: RelationKind, tier: "primary" | "secondary") => {
+      const source = shownAs(fromId);
+      const target = shownAs(toId);
+      if (!source || !target || source === target) return;
+      const id = `${relation}:${source}->${target}`;
+      // Several lines between the pile and one card become one line with a count.
+      const same = result.get(id);
+      if (same) {
+        same.data = { ...same.data!, count: (same.data!.count ?? 1) + 1 };
+        return;
+      }
+      const a = rectFor(source);
+      const b = rectFor(target);
       if (!a || !b) return;
       const [from, to] = facingSides(a, b);
-      result.push({
-        id: `${relation}:${source}->${target}`,
+      result.set(id, {
+        id,
         source,
         target,
         sourceHandle: `s-${from}`,
@@ -271,7 +287,7 @@ export function SocietyCanvas({
         add(activeIntent.id, item.id, item.status === "active" ? "contests" : "derives", "primary");
       }
     }
-    return result;
+    return [...result.values()];
     // node measurements change sides only marginally; recompute with layout & items
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemList, items, layout, nodes.length, focusId]);

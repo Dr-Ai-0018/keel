@@ -3,6 +3,7 @@ import { CheckCheck, ChevronDown, ChevronUp } from "lucide-react";
 import { memo } from "react";
 import { formatNumber, t, useLanguage } from "../../lib/i18n";
 import { NODE_H, NODE_W } from "../layout";
+import { SideHandles } from "./parts";
 
 export type DoneStackNodeType = Node<{ count: number; open: boolean; onToggle: () => void }, "doneStack">;
 
@@ -12,6 +13,8 @@ function DoneStackNodeImpl({ data }: NodeProps<DoneStackNodeType>) {
   const { count, open, onToggle } = data;
   return (
     <div className="relative" style={{ width: NODE_W, height: NODE_H }}>
+      {/* Lines from the finished cards start here while they are folded away. */}
+      <SideHandles />
       {!open && (
         <>
           <span aria-hidden="true" className="absolute inset-0 translate-x-2 translate-y-2 rounded-[var(--radius-card)] border border-line bg-surface-muted" />

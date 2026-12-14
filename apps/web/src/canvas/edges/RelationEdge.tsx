@@ -1,10 +1,17 @@
 import { memo } from "react";
-import { BaseEdge, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, type Edge, type EdgeProps } from "@xyflow/react";
+import { formatNumber, t } from "../../lib/i18n";
 
 export type RelationKind = "derives" | "supersedes" | "contests";
 
-/** primary: anchored on the intent or a version/decision chain; secondary: item-to-item derivation. */
-export type RelationEdgeType = Edge<{ relation: RelationKind; tier: "primary" | "secondary"; emphasis: "rest" | "focus" | "dim" }, "relation">;
+/**
+ * primary: anchored on the intent or a version/decision chain; secondary: item-to-item derivation.
+ * count: how many lines this one stands for (lines from the folded pile of finished cards).
+ */
+export type RelationEdgeType = Edge<
+  { relation: RelationKind; tier: "primary" | "secondary"; emphasis: "rest" | "focus" | "dim"; count?: number },
+  "relation"
+>;
 
 const STYLE: Record<RelationKind, { stroke: string; dash?: string; width: number }> = {
   derives: { stroke: "var(--color-line-strong)", width: 1.25 },
@@ -13,25 +20,38 @@ const STYLE: Record<RelationKind, { stroke: string; dash?: string; width: number
 };
 
 function RelationEdgeImpl({ id, data, markerEnd, ...position }: EdgeProps<RelationEdgeType>) {
-  const [path] = getBezierPath({ ...position, curvature: 0.32 });
+  const [path, labelX, labelY] = getBezierPath({ ...position, curvature: 0.32 });
   const style = STYLE[data?.relation ?? "derives"];
   const emphasis = data?.emphasis ?? "rest";
   const opacity = emphasis === "focus" ? 1 : emphasis === "dim" ? 0.18 : data?.tier === "secondary" ? 0.42 : 0.9;
   const stroke = emphasis === "focus" && data?.relation === "derives" ? "var(--color-ink-2)" : style.stroke;
+  const count = data?.count ?? 1;
   return (
-    <BaseEdge
-      id={id}
-      path={path}
-      markerEnd={markerEnd}
-      style={{
-        stroke,
-        strokeWidth: emphasis === "focus" ? style.width + 0.5 : style.width,
-        strokeDasharray: style.dash,
-        opacity,
-        transition: "opacity 160ms ease, stroke 160ms ease",
-      }}
-      interactionWidth={0}
-    />
+    <>
+      <BaseEdge
+        id={id}
+        path={path}
+        markerEnd={markerEnd}
+        style={{
+          stroke,
+          strokeWidth: (emphasis === "focus" ? style.width + 0.5 : style.width) + (count > 1 ? 0.75 : 0),
+          strokeDasharray: style.dash,
+          opacity,
+          transition: "opacity 160ms ease, stroke 160ms ease",
+        }}
+        interactionWidth={0}
+      />
+      {count > 1 && (
+        <EdgeLabelRenderer>
+          <span
+            className="pointer-events-none absolute rounded-full border border-line bg-surface px-1.5 text-meta leading-4 text-ink-2 tabular-nums"
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`, opacity: emphasis === "dim" ? 0.3 : 1 }}
+          >
+            {t("relationEdge.lines", { value1: formatNumber(count) })}
+          </span>
+        </EdgeLabelRenderer>
+      )}
+    </>
   );
 }
 
