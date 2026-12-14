@@ -141,6 +141,7 @@ export const en = {
   "societyCanvas.backToProgress": "Back to current progress",
   "societyCanvas.minimap": "Minimap",
   "keelRail.inProgress": "In progress",
+  "divergenceNode.proposedBy": "Proposed by {value1}",
   "divergenceNode.resolved": "Resolved",
   "status.superseded": "Superseded",
   "status.archived": "Archived",

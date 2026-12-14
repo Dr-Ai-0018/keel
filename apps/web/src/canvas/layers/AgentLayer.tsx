@@ -8,7 +8,9 @@ import { actorName, agentColor, agentInitials } from "../../lib/labels";
 import { useSociety } from "../../store/society";
 import { useScene } from "../scene";
 import { activityOf } from "./activity";
-import { statusText } from "./MemberBar";
+import { statusText, todayText } from "./MemberBar";
+import { MemberTipContent, Tip } from "../../app/Tip";
+import { dayKey } from "../../store/member-tally";
 import type { Rect, Spot } from "./spots";
 import { WALK_EASE, arcBetween, idleRhythm, walkSeconds } from "./walk";
 
@@ -21,6 +23,10 @@ interface WalkerProps {
   agent: AgentDescriptor;
   spot: Spot;
   label: string;
+  /** Hover hint: full name, what the member is doing, how today has gone. */
+  name: string;
+  status: string;
+  today: string;
   running: boolean;
   error: boolean;
   queued: number;
@@ -36,7 +42,7 @@ interface WalkerProps {
  * round the cards, quick at first and slowing as it arrives; at rest it sways a little.
  * Positions go straight to motion values, so walking never re-renders React.
  */
-const Walker = memo(function Walker({ agent, spot, label, running, error, queued, showName, grow, cards, onOpen }: WalkerProps) {
+const Walker = memo(function Walker({ agent, spot, label, name, status, today, running, error, queued, showName, grow, cards, onOpen }: WalkerProps) {
   const reduce = useReducedMotion();
   const x = useMotionValue(spot.x - SIZE / 2);
   const y = useMotionValue(spot.y - SIZE / 2);
@@ -86,12 +92,12 @@ const Walker = memo(function Walker({ agent, spot, label, running, error, queued
           : "border";
 
   return (
+    <Tip content={<MemberTipContent name={name} status={status} today={today} />}>
     <motion.button
       type="button"
       data-agent={agent.id}
       data-mode={spot.mode}
       aria-label={t("agentLayer.openMemberDetails", { value1: label })}
-      title={label}
       onClick={(event) => onOpen(event.currentTarget)}
       className="group nodrag nopan pointer-events-auto absolute top-0 left-0 flex flex-col items-center focus-visible:outline-none"
       style={{ width: SIZE, zIndex: 10, x, y }}
@@ -126,6 +132,7 @@ const Walker = memo(function Walker({ agent, spot, label, running, error, queued
         </span>
       )}
     </motion.button>
+    </Tip>
   );
 });
 
@@ -133,6 +140,8 @@ const Walker = memo(function Walker({ agent, spot, label, running, error, queued
 export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor[]; spots: Map<string, Spot>; cards: () => Rect[] }) {
   const { level, running, items, queues } = useScene();
   const runs = useSociety((s) => s.runs);
+  const tally = useSociety((s) => s.memberTally);
+  const day = dayKey(Date.now());
   const ui = useUi();
   const title = (id: string) => items.get(id)?.title ?? id;
   // However far out the canvas is zoomed, a member stays at least MIN_ON_SCREEN pixels across.
@@ -146,14 +155,17 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
         if (!spot) return null;
         const queued = queues.get(agent.id) ?? 0;
         const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
-        const status = statusText(activityOf(agent, items, running, runs), title);
-        const label = `${t("memberBar.nameStatus", { value1: name, value2: status })}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
+        const status = `${statusText(activityOf(agent, items, running, runs), title)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
+        const label = t("memberBar.nameStatus", { value1: name, value2: status });
         return (
           <Walker
             key={agent.id}
             agent={agent}
             spot={spot}
             label={label}
+            name={name}
+            status={status}
+            today={todayText(tally, agent.id, day)}
             running={Boolean(running[agent.id])}
             error={agent.status === "error"}
             queued={queued}

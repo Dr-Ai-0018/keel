@@ -1,4 +1,5 @@
 import { readFileOverlaps, readWorkingFiles, type BoardItem } from "@keel/shared";
+import { Tip } from "../../app/Tip";
 import { t } from "../../lib/i18n";
 
 const SHOWN = 3;
@@ -25,15 +26,15 @@ export function FileBubbles({ item }: { item: BoardItem }) {
       {shown.map((f) => {
         const hot = overlapping.has(f.path);
         return (
+          <Tip key={f.path} content={hot ? t("workingFiles.bubbleOverlapTitle", { value1: f.path }) : <span className="font-mono break-all">{f.path}</span>}>
           <li
-            key={f.path}
-            title={hot ? t("workingFiles.bubbleOverlapTitle", { value1: f.path }) : f.path}
             className={`max-w-[150px] truncate rounded-full px-2 py-px font-mono text-meta leading-[18px] ${
               hot ? "bg-attention-soft text-attention ring-1 ring-attention-line" : "bg-write-soft text-write"
             } ${files.live ? "keel-file-live" : ""}`}
           >
             {baseName(f.path)}
           </li>
+          </Tip>
         );
       })}
       {rest > 0 && <li className="px-1 text-meta text-ink-3">+{rest}</li>}

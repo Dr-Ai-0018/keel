@@ -3,6 +3,7 @@ import type { DivergencePayload } from "@keel/shared";
 import type { Node, NodeProps } from "@xyflow/react";
 import { GitFork, Scale } from "lucide-react";
 import { memo } from "react";
+import { Tip } from "../../app/Tip";
 import { useUi } from "../../app/ui";
 import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
 import { DIVERGENCE_W } from "../layout";
@@ -53,14 +54,15 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
             const isChosen = chosen?.id === option.id;
             return (
               <li key={option.id} className="flex items-center gap-2 text-body text-ink-2">
-                <span
-                  className={`grid size-5 shrink-0 place-items-center rounded-full border text-meta font-medium ${
-                    isChosen ? "border-decision bg-decision text-white" : "border-line-strong bg-surface text-ink-2"
-                  }`}
-                  title={actorName(option.proposedBy)}
-                >
-                  {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
-                </span>
+                <Tip content={t("divergenceNode.proposedBy", { value1: actorName(option.proposedBy) })}>
+                  <span
+                    className={`grid size-5 shrink-0 place-items-center rounded-full border text-meta font-medium ${
+                      isChosen ? "border-decision bg-decision text-white" : "border-line-strong bg-surface text-ink-2"
+                    }`}
+                  >
+                    {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
+                  </span>
+                </Tip>
                 <span className={`truncate ${isChosen ? "font-medium text-ink" : ""}`}>{option.label}</span>
               </li>
             );

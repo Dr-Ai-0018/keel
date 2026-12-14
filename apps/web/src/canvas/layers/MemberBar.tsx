@@ -2,10 +2,11 @@ import type { AgentDescriptor } from "@keel/shared";
 import { Panel } from "@xyflow/react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { useState } from "react";
+import { MemberTipContent, Tip } from "../../app/Tip";
 import { useNarrow } from "../../app/ui";
 import { t } from "../../lib/i18n";
 import { actorName, agentColor, agentInitials } from "../../lib/labels";
-import { dayKey, tallyOn } from "../../store/member-tally";
+import { dayKey, tallyOn, type MemberTally } from "../../store/member-tally";
 import { useSociety } from "../../store/society";
 import { useScene } from "../scene";
 import { activityOf, type Activity } from "./activity";
@@ -42,6 +43,14 @@ export function statusText(activity: Activity, title: (id: string) => string): s
     case "idle":
       return t("memberBar.idle");
   }
+}
+
+/** How a member's day has gone so far: done, reviewed, sent back. */
+export function todayText(tally: MemberTally, agentId: string, today: string): string {
+  const day = tallyOn(tally, agentId, today);
+  return day.done + day.reviewed + day.sentBack > 0
+    ? t("memberBar.today", { value1: day.done, value2: day.reviewed, value3: day.sentBack })
+    : t("memberBar.todayNone");
 }
 
 const DOT: Partial<Record<Activity["kind"], string>> = {
@@ -90,11 +99,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
     const stuck = activity.kind === "blocked";
     const queued = queues.get(agent.id) ?? 0;
     const status = `${statusText(activity, title)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
-    const day = tallyOn(tally, agent.id, today);
-    const stats =
-      day.done + day.reviewed + day.sentBack > 0
-        ? t("memberBar.today", { value1: day.done, value2: day.reviewed, value3: day.sentBack })
-        : t("memberBar.todayNone");
+    const stats = todayText(tally, agent.id, today);
     const name = nameOf(agent);
     const avatar = (
       <span
@@ -110,11 +115,11 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
     );
     return (
       <li key={agent.id}>
+        <Tip side={compact ? "top" : "right"} content={<MemberTipContent name={name} status={status} today={stats} />}>
         <button
           type="button"
           data-member={agent.id}
           aria-label={t("memberBar.locate", { value1: name, value2: status, value3: stats })}
-          title={compact ? t("memberBar.nameStatus", { value1: name, value2: status }) : undefined}
           onClick={() => onPick(agent.id, activity)}
           className={`flex w-full items-center text-left focus-visible:outline-2 focus-visible:outline-intent ${
             stuck ? "bg-danger-soft ring-1 ring-danger/40 hover:bg-danger-soft/70" : "hover:bg-ink/[0.04]"
@@ -129,6 +134,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
             </span>
           )}
         </button>
+        </Tip>
       </li>
     );
   });

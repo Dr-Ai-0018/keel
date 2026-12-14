@@ -153,6 +153,20 @@ test("the member bar stays in the corner, says what each member is doing and bri
   await expect(bar).toBeInViewport({ ratio: 0.999 });
   await expect(bar).toContainText("Codex");
   await expect(bar.getByText(/^今天/).first()).toBeVisible();
+  // Hovering a member, in the bar or on the canvas, shows who, what and how today went.
+  const tip = page.locator("[data-tip]");
+  const first = bar.locator("[data-member]").first();
+  await expect(first).not.toHaveAttribute("title");
+  await first.hover();
+  await expect(tip).toContainText(/今天/);
+  await expect(tip).toContainText((await first.getAttribute("aria-label"))!.split("：")[0]!);
+  await page.mouse.move(800, 30);
+  await expect(tip).toHaveCount(0);
+  const token = page.locator("[data-agent]").first();
+  await expect(token).not.toHaveAttribute("title");
+  await token.hover({ force: true });
+  await expect(tip).toContainText(/今天/);
+  await page.mouse.move(800, 30);
   const viewport = page.locator(".react-flow__viewport");
   const before = await viewport.getAttribute("style");
   // Moving the canvas does not move the bar.
