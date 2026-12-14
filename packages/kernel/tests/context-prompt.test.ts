@@ -52,6 +52,7 @@ test("a member sees readable task facts instead of the card's internal data", as
   for (const hidden of ["Payload", "rejectionCount", "deadbeef1234", "pendingEscalation", "selfClaim"]) {
     assert.ok(!first!.includes(hidden), `prompt should not contain ${hidden}`);
   }
+  assert.ok(first!.includes("Say what you changed, why you changed it that way, and what is still unresolved"));
   assert.ok(second!.includes("Attempt: 2 (1 earlier run on this task)"));
   assert.ok(second!.includes("Review: none; your submission is merged directly."));
 });

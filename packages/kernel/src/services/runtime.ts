@@ -790,6 +790,7 @@ export class RuntimeService {
         '- Flag blocker: keel block "<reason>"',
         '- Propose subtask: keel subtask "<title>" ["<details>"]',
         '- Submit for review: keel submit "<summary>"',
+        "Your submit summary is what the next person on this task reads first. Say what you changed, why you changed it that way, and what is still unresolved (write \"nothing\" if so).",
         'Fallback: If you cannot run CLI commands, append a ```keel-result {"submit":"..."}``` JSON block at the very end of your final reply.',
       ].join("\n");
     }
