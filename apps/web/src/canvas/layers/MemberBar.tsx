@@ -1,0 +1,163 @@
+import type { AgentDescriptor } from "@keel/shared";
+import { Panel } from "@xyflow/react";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import { useState } from "react";
+import { useNarrow } from "../../app/ui";
+import { t } from "../../lib/i18n";
+import { actorName, agentColor, agentInitials } from "../../lib/labels";
+import { dayKey, tallyOn } from "../../store/member-tally";
+import { useSociety } from "../../store/society";
+import { useScene } from "../scene";
+import { activityOf, type Activity } from "./activity";
+
+/** Beyond this many, the rest fold into "+N" until asked for. */
+const SHOWN = 6;
+const COMPACT_KEY = "keel.memberBar.compact";
+
+function nameOf(agent: AgentDescriptor): string {
+  return actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
+}
+
+function statusText(activity: Activity, title: (id: string) => string): string {
+  switch (activity.kind) {
+    case "reviewing":
+      return activity.ownerId
+        ? t("memberBar.reviewing", { value1: actorName(activity.ownerId), value2: title(activity.itemId) })
+        : t("memberBar.reviewingCard", { value1: title(activity.itemId) });
+    case "working":
+      return t("memberBar.working", { value1: title(activity.itemId) });
+    case "reading":
+      return t("memberBar.reading", { value1: title(activity.itemId) });
+    case "submitted":
+      return t("memberBar.submitted", { value1: title(activity.itemId) });
+    case "holding":
+      return t("memberBar.holding", { value1: title(activity.itemId) });
+    case "running":
+      return t("memberBar.running");
+    case "error":
+      return t("memberBar.error");
+    case "idle":
+      return t("memberBar.idle");
+  }
+}
+
+const DOT: Partial<Record<Activity["kind"], string>> = {
+  working: "bg-write keel-breathe",
+  reviewing: "bg-decision keel-breathe",
+  reading: "bg-read keel-breathe",
+  running: "bg-read keel-breathe",
+  submitted: "bg-attention",
+  holding: "bg-write",
+  error: "bg-danger",
+};
+
+/**
+ * Who is on the project and what each is doing, pinned to the corner of the screen:
+ * it stays the same size and in the same place however the canvas is moved.
+ */
+export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onPick: (agentId: string, activity: Activity) => void }) {
+  const { items, running, queues } = useScene();
+  const runs = useSociety((s) => s.runs);
+  const tally = useSociety((s) => s.memberTally);
+  const narrow = useNarrow();
+  const [compactChoice, setCompactChoice] = useState<boolean | null>(() => {
+    const saved = localStorage.getItem(COMPACT_KEY);
+    return saved === null ? null : saved === "1";
+  });
+  const compact = compactChoice ?? narrow;
+  const [showAll, setShowAll] = useState(false);
+  if (members.length === 0) return null;
+
+  const today = dayKey(Date.now());
+  const title = (id: string) => items.get(id)?.title ?? id;
+  const shown = showAll ? members : members.slice(0, SHOWN);
+  const hidden = members.length - shown.length;
+  const toggleCompact = () => {
+    const next = !compact;
+    localStorage.setItem(COMPACT_KEY, next ? "1" : "0");
+    setCompactChoice(next);
+  };
+
+  const rows = shown.map((agent) => {
+    const activity = activityOf(agent, items, running, runs);
+    const queued = queues.get(agent.id) ?? 0;
+    const status = `${statusText(activity, title)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
+    const day = tallyOn(tally, agent.id, today);
+    const stats =
+      day.done + day.reviewed + day.sentBack > 0
+        ? t("memberBar.today", { value1: day.done, value2: day.reviewed, value3: day.sentBack })
+        : t("memberBar.todayNone");
+    const name = nameOf(agent);
+    const avatar = (
+      <span
+        className="relative grid size-7 shrink-0 place-items-center rounded-full border-2 bg-surface text-meta font-semibold text-ink"
+        style={{ borderColor: agentColor(agent.id) }}
+        aria-hidden="true"
+      >
+        {agentInitials(agent)}
+        {DOT[activity.kind] && (
+          <span className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${DOT[activity.kind]}`} />
+        )}
+      </span>
+    );
+    return (
+      <li key={agent.id}>
+        <button
+          type="button"
+          data-member={agent.id}
+          aria-label={t("memberBar.locate", { value1: name, value2: status, value3: stats })}
+          title={compact ? t("memberBar.nameStatus", { value1: name, value2: status }) : undefined}
+          onClick={() => onPick(agent.id, activity)}
+          className={`flex w-full items-center rounded-[8px] text-left hover:bg-ink/[0.04] focus-visible:outline-2 focus-visible:outline-intent ${compact ? "p-1" : "gap-2.5 px-2 py-1.5"}`}
+        >
+          {avatar}
+          {!compact && (
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-body leading-tight font-medium text-ink">{name}</span>
+              <span className="block truncate text-label leading-snug text-ink-2">{status}</span>
+              <span className="block truncate text-meta leading-snug text-ink-3 tabular-nums">{stats}</span>
+            </span>
+          )}
+        </button>
+      </li>
+    );
+  });
+
+  return (
+    <Panel position="bottom-left" className="!m-3">
+      <section
+        aria-label={t("listView.members")}
+        className={`panel flex max-h-[calc(100vh-220px)] shadow-[var(--shadow-float)] ${compact ? "max-w-[calc(100vw-24px)] flex-row items-center rounded-full px-1 py-1" : "w-[264px] flex-col p-1.5"}`}
+      >
+        <div className={`flex items-center ${compact ? "order-last" : "px-2 pt-0.5 pb-1"}`}>
+          {!compact && <h2 className="flex-1 text-label font-medium text-ink-3">{t("listView.members")}</h2>}
+          <button
+            type="button"
+            className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-ink/5 hover:text-ink"
+            aria-label={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
+            title={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
+            aria-expanded={!compact}
+            onClick={toggleCompact}
+          >
+            {compact ? <PanelLeftOpen size={15} strokeWidth={1.75} aria-hidden="true" /> : <PanelLeftClose size={15} strokeWidth={1.75} aria-hidden="true" />}
+          </button>
+        </div>
+        <ul className={`min-h-0 overscroll-contain ${compact ? "flex min-w-0 items-center gap-0.5 overflow-x-auto" : "flex flex-col overflow-y-auto"}`}>
+          {rows}
+          {(hidden > 0 || showAll) && members.length > SHOWN && (
+            <li>
+              <button
+                type="button"
+                className={`rounded-full text-label font-medium text-ink-2 hover:bg-ink/5 hover:text-ink ${compact ? "grid size-9 place-items-center" : "w-full px-2 py-1.5 text-left"}`}
+                aria-label={showAll ? t("secretaryDock.collapse") : t("memberBar.showMore", { value1: hidden })}
+                onClick={() => setShowAll((v) => !v)}
+              >
+                {showAll ? t("secretaryDock.collapse") : `+${hidden}`}
+              </button>
+            </li>
+          )}
+        </ul>
+      </section>
+    </Panel>
+  );
+}

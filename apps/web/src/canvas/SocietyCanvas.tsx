@@ -23,6 +23,8 @@ import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { useSociety } from "../store/society";
 import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
 import { AgentLayer } from "./layers/AgentLayer";
+import { cardOf, type Activity } from "./layers/activity";
+import { MemberBar } from "./layers/MemberBar";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
@@ -302,6 +304,19 @@ export function SocietyCanvas({
     },
   };
 
+  /** From the member bar: bring the card the member is at into view, or the member itself when idle. */
+  const pickMember = useCallback(
+    (agentId: string, activity: Activity) => {
+      const card = cardOf(activity);
+      const rect = card ? rectOf(card) : null;
+      const spot = spots.get(agentId);
+      const target = rect ? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 } : spot;
+      if (!target) return;
+      void flow.setCenter(target.x, target.y, { zoom: Math.max(flow.getZoom(), 0.9), duration: prefersReducedMotion() ? 0 : 650 });
+    },
+    [rectOf, spots, flow],
+  );
+
   const attention = useMemo(() => {
     const map = new Map<string, SecretaryBriefing>();
     for (const briefing of briefings) if (briefing.status === "open") map.set(briefing.refItemId, briefing);
@@ -413,7 +428,7 @@ export function SocietyCanvas({
           ariaLabelConfig={ariaLabels}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
-          <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
+          <Controls position="top-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
 
           </Controls>
           {/* On a phone the map would cover a third of the ground; zoom and pan do its job. */}
@@ -428,6 +443,7 @@ export function SocietyCanvas({
             style={MINIMAP_STYLE}
           />}
           <AgentLayer members={members} spots={spots} />
+          <MemberBar members={members} onPick={pickMember} />
           <PulseLayer resolver={resolver} />
           {children}
         </ReactFlow>

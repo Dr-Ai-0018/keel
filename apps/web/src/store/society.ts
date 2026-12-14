@@ -7,6 +7,7 @@ import { LOOP_EVENT_KINDS } from "../lib/loop-types";
 import { openStream, type StreamLike } from "../lib/transport";
 import { applyKeelEvents, type KeelBoard } from "../keel/source";
 import { foldRuns, type LedgerRun } from "./loop-runs";
+import { foldTally, type MemberTally } from "./member-tally";
 
 export type ConnectionState = "connecting" | "live" | "reconnecting" | "offline";
 
@@ -34,6 +35,8 @@ export interface SocietyState {
   running: Record<string, AgentRun>;
   /** Every run the ledger has mentioned, by runId (core loop). */
   runs: Record<string, LedgerRun>;
+  /** Per member and day: cards finished, reviews given, work sent back. */
+  memberTally: MemberTally;
   loopSupport: LoopSupport;
 
   autonomyLedger: AutonomyLedger;
@@ -127,6 +130,7 @@ export class SocietyStore {
     lastSeq: 0,
     running: {},
     runs: {},
+    memberTally: {},
     loopSupport: "unknown",
     autonomyLedger: EMPTY_AUTONOMY,
     autonomy: null,
@@ -271,6 +275,7 @@ export class SocietyStore {
         lastSeq,
         running: deriveRunning(history),
         runs: foldRuns(history),
+        memberTally: foldTally(history),
         autonomyLedger: foldAutonomy(history),
       });
       if (structure && [...structure.keys()].some((itemId) => !board.has(itemId))) this.scheduleBoard();
@@ -325,7 +330,7 @@ export class SocietyStore {
           this.catchingUp = false;
           this.bootstrapped = false;
           this.pending = [];
-          this.set({ lastSeq: 0, events: [], decisionRounds: new Map(), running: {}, runs: {}, autonomyLedger: EMPTY_AUTONOMY });
+          this.set({ lastSeq: 0, events: [], decisionRounds: new Map(), running: {}, runs: {}, memberTally: {}, autonomyLedger: EMPTY_AUTONOMY });
           await this.bootstrap();
           return;
         }
@@ -372,6 +377,7 @@ export class SocietyStore {
       decisionRounds: decisionRounds(fresh, this.state.decisionRounds),
       running: deriveRunning(fresh, this.state.running),
       runs: foldRuns(fresh, this.state.runs),
+      memberTally: foldTally(fresh, this.state.memberTally),
       autonomyLedger: foldAutonomy(fresh, this.state.autonomyLedger),
       connection: "live",
     });

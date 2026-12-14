@@ -34,6 +34,27 @@ test("the canvas opens with readable tasks and the project goal before fitting e
   await expect(page.locator('[data-id="rest-area"]')).toBeInViewport(fullyVisible);
 });
 
+test("the member bar stays in the corner, says what each member is doing and brings one into view", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  const bar = page.locator('section[aria-label="成员"]');
+  await expect(bar).toBeInViewport({ ratio: 0.999 });
+  await expect(bar).toContainText("Codex");
+  await expect(bar.getByText(/^今天/).first()).toBeVisible();
+  const viewport = page.locator(".react-flow__viewport");
+  const before = await viewport.getAttribute("style");
+  // Moving the canvas does not move the bar.
+  const box = (await bar.boundingBox())!;
+  await page.mouse.move(800, 450);
+  await page.mouse.down();
+  await page.mouse.move(600, 300, { steps: 4 });
+  await page.mouse.up();
+  expect((await bar.boundingBox())!.y).toBeCloseTo(box.y, 0);
+  await bar.locator("[data-member]").first().click();
+  await expect.poll(() => viewport.getAttribute("style")).not.toBe(before);
+});
+
 test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {
   await page.goto("/");
   await waitLive(page);
