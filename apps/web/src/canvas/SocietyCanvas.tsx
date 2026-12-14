@@ -21,6 +21,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { useNeedsYou } from "../loop/needs-you";
+import { useTaskStages } from "../loop/stages";
 import { useSociety } from "../store/society";
 import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
 import { AgentLayer } from "./layers/AgentLayer";
@@ -48,7 +49,7 @@ import { ItemNode } from "./nodes/ItemNode";
 import type { Side } from "./nodes/parts";
 import { DoneStackNode, type DoneStackNodeType } from "./nodes/DoneStackNode";
 import { RestNode, type RestNodeType } from "./nodes/RestNode";
-import { RANK, isBlocked, taskRank } from "./rank";
+import { STAGE_RANK, isBlocked } from "./rank";
 import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
 import { SceneContext, zoomLevelOf, type NodeData, type TaskProgress, type ZoomLevel } from "./scene";
 
@@ -124,12 +125,10 @@ export function SocietyCanvas({
   const latestRuns = useLatestRuns();
   const needs = useNeedsYou();
   const [doneOpen, setDoneOpen] = useState(false);
-  const ranks = useMemo(
-    () => new Map(itemList.map((item) => [item.id, taskRank(item, latestRuns.get(item.id), needs.byItem)])),
-    [itemList, latestRuns, needs.byItem],
-  );
+  const stages = useTaskStages();
+  const ranks = useMemo(() => new Map([...stages.byItem].map(([id, stage]) => [id, STAGE_RANK[stage]])), [stages]);
   const layout = useMemo(
-    () => computeLayout(itemList, manual, { rank: (item) => ranks.get(item.id) ?? RANK.unclaimed, foldDone: !doneOpen }),
+    () => computeLayout(itemList, manual, { rank: (item) => ranks.get(item.id) ?? STAGE_RANK.unclaimed, foldDone: !doneOpen }),
     [itemList, manual, ranks, doneOpen],
   );
   const doneCount = useMemo(() => itemList.filter(isDoneTask).length, [itemList]);
@@ -407,12 +406,12 @@ export function SocietyCanvas({
     return {
       done: doneCount,
       total: tasks.length,
-      inProgress: tasks.filter((item) => ranks.get(item.id) === RANK.inProgress).length,
+      inProgress: stages.underway,
       blocked: order(tasks.filter(isBlocked).map((item) => item.id)),
       waiting: order([...needs.byItem.keys()].filter((id) => items.has(id))),
       needsYou: needs.count,
     };
-  }, [itemList, items, ranks, doneCount, needs]);
+  }, [itemList, items, ranks, stages, doneCount, needs]);
   const scene = useMemo(
     () => ({ level, attention, needs: needs.byItem, progress, agentsById, running, items, latestRuns, queues }),
     [level, attention, needs.byItem, progress, agentsById, running, items, latestRuns, queues, language],

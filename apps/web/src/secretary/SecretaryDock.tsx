@@ -8,6 +8,7 @@ import { api } from "../lib/api";
 import { briefingText, budgetReasonText } from "../lib/autonomy";
 import { PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
 import { useNeedsYou } from "../loop/needs-you";
+import { useTaskStages } from "../loop/stages";
 import { society, useSociety } from "../store/society";
 
 const KIND = localized(() => ({
@@ -43,7 +44,8 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
   const narrow = useNarrow();
 
   const { briefings: open, inbox, count: pending } = useNeedsYou();
-  const owned = useMemo(() => [...items.values()].filter((item) => item.owner && item.status === "active").length, [items]);
+  // Same "in progress" as the goal card: someone on it and nothing waiting on you.
+  const owned = useTaskStages().underway;
   const busy = Object.keys(running).length;
   const shown = expanded ? open : open.slice(0, 3);
 
