@@ -6,6 +6,7 @@ import { isActiveRun, isMain, repoDir } from "./common.mjs";
 import { defaultMembers, loadExperimentAgents, secretaryId, warnMissingClaudeConfig, writeAgents } from "./members.mjs";
 import { actualModelLabel, modelRows, modelWarning, printModelConfigs, readModelConfigs } from "./models.mjs";
 import { launchKernel, readEvents } from "./run.mjs";
+import { loadPrices, summarizeRunCosts } from "./usage.mjs";
 
 const cap = 3;
 const timeoutMs = 10 * 60_000;
@@ -35,6 +36,7 @@ export function submissionKind(run, events, callbackSubmits) {
 }
 
 const number = (value) => Number.isFinite(value) && value >= 0;
+let prices = null;
 function readUsage(run, events) {
   const finished = events.findLast((event) => event.kind === "run.finished" && event.payload.runId === run.runId);
   const usage = { ...run.usage, ...finished?.payload.usage };
@@ -43,8 +45,16 @@ function readUsage(run, events) {
     hasUsage: Object.keys(usage).length > 0,
     tokens: hasTokens ? usage.inputTokens + usage.outputTokens + (usage.cacheCreationTokens ?? 0)
       + (usage.inputTokensIncludesCache ? 0 : usage.cachedInputTokens ?? 0) : null,
-    cost: number(usage.totalCostUsd) ? usage.totalCostUsd : null,
+    cost: number(usage.totalCostUsd) ? usage.totalCostUsd : estimatedCost(run, events),
+    costEstimated: !number(usage.totalCostUsd) && estimatedCost(run, events) != null,
   };
+}
+
+// 只报 token 的成员按价目表估算美元，免得因"用量缺账"停下。
+function estimatedCost(run, events) {
+  if (!prices) return null;
+  const { estimatedCostUsd } = summarizeRunCosts(events, [run], prices);
+  return estimatedCostUsd;
 }
 
 async function hasIntroduction(cwd, filename) {
@@ -161,7 +171,7 @@ function report(rows, brain, { dryRun, known, unknown, reason, configs }) {
   const outcome = (row) => row.attempted ? row.passed ? "通过" : "未通过" : "未运行";
   const kernel = (row) => row.kernelPid ? `${row.shutdown ?? "未确认"}（PID ${row.kernelPid}）` : "—";
   const identities = [...rows, brain].map((row) => modelRows([row.id], configs, row.events)[0]);
-  const reportRows = rows.map((row, index) => `| ${row.id} | ${identities[index].expected} | ${actualModelLabel(identities[index])} | ${outcome(row)} | ${row.writeback ?? "—"} | ${row.attempted ? (row.hasUsage ? `有（${row.tokens ?? "未报 token"}）` : "未取得") : "—"} | ${row.cost ?? "—"} | ${seconds(row)} | ${kernel(row)} | ${row.note ?? "—"} |`);
+  const reportRows = rows.map((row, index) => `| ${row.id} | ${identities[index].expected} | ${actualModelLabel(identities[index])} | ${outcome(row)} | ${row.writeback ?? "—"} | ${row.attempted ? (row.hasUsage ? `有（${row.tokens ?? "未报 token"}）` : "未取得") : "—"} | ${row.cost == null ? "—" : row.costEstimated ? `≈${row.cost.toFixed(4)}` : row.cost} | ${seconds(row)} | ${kernel(row)} | ${row.note ?? "—"} |`);
   const brainIdentity = identities.at(-1);
   const warning = modelWarning(identities);
   const total = dryRun ? "0 USD（mock）" : unknown ? `未知（内核可核算部分 ${known.toFixed(6)} USD）`
@@ -183,17 +193,23 @@ function report(rows, brain, { dryRun, known, unknown, reason, configs }) {
 async function main(args) {
   const { values } = parseArgs({ args, options: {
     help: { type: "boolean" }, mock: { type: "boolean" }, "spend-cap-confirmed": { type: "boolean" },
+    agents: { type: "string" },
   } });
   if (values.help) {
-    console.log("node experiments/smoke.mjs [--mock | --spend-cap-confirmed]");
+    console.log("node experiments/smoke.mjs [--mock | --spend-cap-confirmed] [--agents <逗号分隔的成员>]");
     return;
   }
   const dryRun = Boolean(values.mock);
+  if (!dryRun) prices = await loadPrices(process.env.KEEL_EXP_PRICES || new URL("./trials/prices.json", import.meta.url));
   const confirmed = Boolean(values["spend-cap-confirmed"]);
   const out = path.join(path.dirname(repoDir), "keel-exp-runs");
   await mkdir(out, { recursive: true });
   const dir = await mkdtemp(path.join(out, dryRun ? "smoke-mock-" : "smoke-"));
-  const rows = defaultMembers.map((id) => ({ id }));
+  const members = values.agents?.split(",").map((id) => id.trim()) ?? defaultMembers;
+  if (!members.length || new Set(members).size !== members.length || members.some((id) => !defaultMembers.includes(id))) {
+    throw new Error(`成员只能从这些里选：${defaultMembers.join(",")}`);
+  }
+  const rows = members.map((id) => ({ id }));
   const brain = { id: secretaryId };
   let known = 0;
   let unknown = false;
@@ -211,10 +227,10 @@ async function main(args) {
   }
   try {
     if (!reason) {
-      if (!dryRun) warnMissingClaudeConfig(defaultMembers);
-      agents = await loadExperimentAgents({ dryRun, agentIds: defaultMembers, secretary: true });
+      if (!dryRun) warnMissingClaudeConfig(members);
+      agents = await loadExperimentAgents({ dryRun, agentIds: members, secretary: true });
       configs = await readModelConfigs(agents);
-      printModelConfigs([...defaultMembers, secretaryId], configs, dryRun);
+      printModelConfigs([...members, secretaryId], configs, dryRun);
     }
     for (const row of rows) {
       if (reason) break;
