@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import type { BoardItem, ItemAutonomy, WorkingFile, WorktreeConfig } from "@keel/shared";
 import { DEFAULT_WORKTREE_CONFIG } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
@@ -600,7 +601,8 @@ export class WorktreeService {
     }
     const scratchDir = path.join(this.resolveWorktreeBaseDir(repoRoot), "_scratch");
     await fs.promises.mkdir(scratchDir, { recursive: true });
-    const scratchPath = path.join(scratchDir, `${sanitizeSegment(label)}-${Date.now().toString(36)}`);
+    // Keep the folder name short: tools run inside it can hit the Windows path length limit.
+    const scratchPath = path.join(scratchDir, `${sanitizeSegment(label).charAt(0) || "x"}-${randomBytes(4).toString("hex")}`);
     const added = await runGit(repoRoot, ["worktree", "add", "--detach", scratchPath, ref]);
     if (added.status !== 0) {
       return null;
