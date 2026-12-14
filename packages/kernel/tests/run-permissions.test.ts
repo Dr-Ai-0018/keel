@@ -130,3 +130,38 @@ test("review tokens allow progress and review but cannot block or change a task"
   assert.equal(kernel.board.getItem(item.id)?.ownerState, "done");
   assert.ok(!kernel.board.listEvents().some((e) => e.kind === "task.blocked"));
 });
+
+test("a run token can read its own runs but not another member's run", async (t) => {
+  const statuses: number[] = [];
+  let baseUrl = "";
+  let otherRunId = "";
+  const kernel = createKernel({ dbPath: ":memory:" }, {
+    autoWake: false,
+    mockHandler: async (agent, packet, options) => {
+      if (agent.id !== "author") return "done";
+      for (const runId of [packet.runId, otherRunId]) {
+        const res = await fetch(`${baseUrl}/api/runs/${runId}`, { headers: { Authorization: `Bearer ${options.envOverrides?.KEEL_RUN_TOKEN}` } });
+        await res.text();
+        statuses.push(res.status);
+      }
+      return "done";
+    },
+  });
+  kernel.worktree.updateConfig({ enabled: false });
+  kernel.db.exec("DELETE FROM agents");
+  for (const id of ["author", "reviewer"]) {
+    kernel.runtime.registerAgent({ id, name: id, role: "member", adapter: "mock", status: "idle", capabilities: [] });
+  }
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+  });
+  otherRunId = kernel.runtime.enqueueRun("reviewer", "private notes").runId;
+  await kernel.runtime.waitIdle();
+  await kernel.runtime.invokeAgent("author", "look around");
+  assert.deepEqual(statuses, [200, 403]);
+  assert.equal((await fetch(`${baseUrl}/api/runs/${otherRunId}`)).status, 200);
+});
