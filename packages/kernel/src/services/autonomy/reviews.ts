@@ -946,14 +946,17 @@ export class ReviewService {
   resumeBudgetRevisions(): void {
     const { board, runtime, budget, config } = this.context;
     for (const item of board.listItems({ zone: "tasks", status: "active" })) {
-      const source = item.payload.budgetWait as RevisionSource | undefined;
+      // A wait that asked for a specific depth is stored as { source, effort }.
+      const wait = item.payload.budgetWait as RevisionSource | { source: RevisionSource; effort: RunEffort } | undefined;
+      const source = wait && typeof wait === "object" && "source" in wait ? wait.source : wait;
+      const effort = wait && typeof wait === "object" && "effort" in wait ? wait.effort : undefined;
       if (!source || !item.owner || item.ownerState !== "waiting" || !board.isLeafTaskClaimable(item)) continue;
       if (!config.enabled && source !== "human") continue;
       if (budget.isExhausted()) break;
       const agent = runtime.getAgent(item.owner);
       if (!agent || agent.unavailable) continue;
       const review = item.payload.lastReview as { comment: string };
-      const runId = this.rerunAfterChanges(item, item.owner, review.comment, source);
+      const runId = this.rerunAfterChanges(item, item.owner, review.comment, source, effort);
       if (runId) board.restoreOwnership(item.id, item.owner, item.owner, "editing", "budget-restored");
     }
   }
@@ -969,7 +972,7 @@ export class ReviewService {
     if (this.context.budget.isExhausted()) {
       const { board } = this.context;
       const actor = "tianqing-secretary";
-      board.amendItem({ itemId: item.id, actor, payloadPatch: { budgetWait: source } });
+      board.amendItem({ itemId: item.id, actor, payloadPatch: { budgetWait: effort ? { source, effort } : source } });
       board.restoreOwnership(item.id, previousOwner, previousOwner, "waiting", "budget-exhausted");
       board.flagHighlight(item.id, actor, "预算用完，等待处理。预算恢复后，原负责人会继续修改。");
       return undefined;

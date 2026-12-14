@@ -140,6 +140,27 @@ test("with the budget used up a failed check goes straight to a person", async (
   assert.match(decisions()[0]!.summary, /自动验收没通过 1 次，预算已用完，不再加码/);
 });
 
+test("a deeper retry that waits for budget keeps its depth when the budget comes back", async (context) => {
+  const { kernel, runs, task, until } = setup(context, ["local", "reviewer"], () => "still working");
+  const item = task();
+  kernel.board.claimOwner(item.id, "local", "editing");
+  kernel.board.submitItem(item.id, "local", "draft");
+  const reviewed = kernel.board.reviewItem(item.id, "changes", "check failed", "tianqing-secretary", { check: true });
+  let exhausted = true;
+  context.mock.method(kernel.budget, "isExhausted", () => exhausted);
+  const runId = kernel.autonomy.reviews.rerunAfterChanges(
+    reviewed.item, reviewed.previousOwner, "check failed", { reviewerId: "tianqing-secretary" }, "max");
+  assert.equal(runId, undefined);
+  assert.equal(kernel.board.getItem(item.id)?.ownerState, "waiting");
+
+  exhausted = false;
+  kernel.autonomy.reviews.resumeBudgetRevisions();
+  await until(() => runs.length === 1);
+  assert.deepEqual(runs.map((run) => [run.agent, run.effort]), [["local", "max"]]);
+  assert.match(runs[0]!.prompt, /check failed/);
+  assert.equal(kernel.board.getItem(item.id)?.payload.budgetWait, undefined);
+});
+
 test("a fallback member that cannot start leaves the decision to a person", async (context) => {
   const { kernel, task, until, decisions, ladder } = setup(context, ["local", "codex-member"]);
   const enqueue = kernel.runtime.enqueueRun.bind(kernel.runtime);
