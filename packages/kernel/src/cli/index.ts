@@ -79,6 +79,28 @@ function parseFlags(args: string[]): { flags: Record<string, string>; positional
   return { flags, positional };
 }
 
+interface RunListEntry {
+  runId: string;
+  agentId: string;
+  purpose: string;
+  state: string;
+  startedAt: string;
+  summary: string | null;
+  error?: string | null;
+}
+
+/** One line per run, oldest first: id, member, purpose, state, start time, one-line result. */
+function formatRunList(runs: RunListEntry[]): string {
+  return [...runs]
+    .sort((left, right) => left.startedAt.localeCompare(right.startedAt))
+    .map((run) => {
+      const result = (run.summary || run.error || "").replace(/\s+/g, " ").trim();
+      const short = result.length > 120 ? `${result.slice(0, 119)}…` : result;
+      return [run.runId, run.agentId, run.purpose, run.state, run.startedAt.slice(0, 19).replace("T", " "), short || "-"].join("  ");
+    })
+    .join("\n");
+}
+
 async function main(): Promise<void> {
   if (!command || command === "--help" || command === "-h") {
     console.log(
@@ -89,6 +111,8 @@ async function main(): Promise<void> {
         "  keel board [zone]",
         "  keel intent <title> <summary>",
         "  keel task",
+        "  keel runs                  (runs on the current task)",
+        "  keel run <runId>           (full output of one run)",
         "  keel progress <text>",
         "  keel artifact add <pathOrText> | --title <t> --kind <diff|doc|test|note> [--body <b>] [--path <p>]",
         "  keel mail <to> <message>   (inside run) | keel mail <from> <to> <subject> <body>",
@@ -139,6 +163,33 @@ async function main(): Promise<void> {
     const boardData = (await request("GET", "/api/board")) as { items?: Array<{ id: string }> };
     const item = boardData.items?.find((i) => i.id === itemId) ?? null;
     console.log(JSON.stringify({ run: runData.run, item }, null, 2));
+    return;
+  }
+  if (command === "runs") {
+    const own = (await request("GET", `/api/runs/${encodeURIComponent(requireRunId())}`)) as { run?: { itemId?: string | null } };
+    const itemId = own.run?.itemId;
+    if (!itemId) {
+      console.log("This run is not attached to a task.");
+      return;
+    }
+    const { runs } = (await request("GET", `/api/runs?itemId=${encodeURIComponent(itemId)}&limit=200`)) as {
+      runs: RunListEntry[];
+    };
+    console.log(runs.length === 0 ? "No runs on this task yet." : formatRunList(runs));
+    return;
+  }
+  if (command === "run") {
+    const runId = rest[0];
+    if (!runId) {
+      throw new Error("Usage: keel run <runId>");
+    }
+    const { run } = (await request("GET", `/api/runs/${encodeURIComponent(runId)}`)) as {
+      run: RunListEntry & { output?: string; error?: string | null };
+    };
+    console.log(formatRunList([run]));
+    if (run.error) console.log(`Error: ${run.error}`);
+    console.log("");
+    console.log(run.output || "(no output recorded)");
     return;
   }
   if (command === "progress") {

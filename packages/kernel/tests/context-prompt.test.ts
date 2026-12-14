@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
 import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
 import { createKernel } from "../src/kernel.ts";
+import { createHttpServer } from "../src/api/server.ts";
 import { formatContextPrompt } from "../src/adapters/cli-harness.ts";
+
+const execFileAsync = promisify(execFile);
+const cliEntry = path.resolve(import.meta.dirname, "../src/cli/index.ts");
 
 function setup(t: TestContext, reply: (prompt: string) => string = () => "done") {
   const prompts: string[] = [];
@@ -86,4 +94,45 @@ test("a member sees the last five submissions, change requests and failed checks
   assert.ok(history[5]!.includes("reviewer requested changes: Totals are still off by one."));
   assert.ok(history[5]!.endsWith("…"));
   assert.ok(prompt.includes(`# Previous Review Feedback (Changes Requested)\n${longComment}`));
+});
+
+test("keel runs lists the runs on the current task and keel run prints one run in full", async (t) => {
+  const outputs: string[] = [];
+  let firstRunId = "";
+  const kernel = createKernel({ dbPath: ":memory:" }, {
+    autoWake: false,
+    mockHandler: async (agent, packet, options) => {
+      if (agent.id === "reviewer") return `Reviewer notes line one\nline two ${"x".repeat(200)}`;
+      assert.ok(formatContextPrompt(packet).includes("keel runs, then keel run <runId>"));
+      const env = { ...process.env, ...options.envOverrides };
+      for (const args of [["runs"], ["run", firstRunId]]) {
+        outputs.push((await execFileAsync(process.execPath, [cliEntry, ...args], { env, encoding: "utf8" })).stdout);
+      }
+      return "author output";
+    },
+  });
+  kernel.worktree.updateConfig({ enabled: false });
+  kernel.db.exec("DELETE FROM agents");
+  for (const id of ["author", "reviewer"]) {
+    kernel.runtime.registerAgent({ id, name: id, role: "member", adapter: "mock", status: "idle", capabilities: [] });
+  }
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  kernel.runtime.setKeelUrl(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+  t.after(async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    kernel.close();
+  });
+  const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Look back", summary: "", author: "human-owner" });
+  const other = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Elsewhere", summary: "", author: "human-owner" });
+  firstRunId = (await kernel.runtime.invokeAgent("reviewer", "check", { sliceId: item.id, purpose: "task" })).runId;
+  await kernel.runtime.invokeAgent("reviewer", "unrelated", { sliceId: other.id, purpose: "task" });
+  const authorRun = await kernel.runtime.invokeAgent("author", "work", { sliceId: item.id, purpose: "task" });
+
+  const listed = outputs[0]!.trim().split("\n");
+  assert.equal(listed.length, 2);
+  assert.match(listed[0]!, new RegExp(`^${firstRunId}  reviewer  task  finished  \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d  Reviewer notes line one line two x+…$`));
+  assert.match(listed[1]!, new RegExp(`^${authorRun.runId}  author  task  running  `));
+  assert.ok(outputs[1]!.startsWith(`${firstRunId}  reviewer  task  finished`));
+  assert.ok(outputs[1]!.includes(`\n\nReviewer notes line one\nline two ${"x".repeat(200)}`));
 });
