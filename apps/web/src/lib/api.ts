@@ -65,6 +65,8 @@ const CODE_TEXT: Record<string, string> = localized(() => ({
   WORKTREE_MERGE_BLOCKED: t("api.mergeBlockedByMainCheckout"),
   AGENT_RETIRED: t("api.memberRemovedFromConfig"),
   HUMAN_TOKEN_REQUIRED: t("api.kernelDidNotRecognizeYou"),
+  FILE_NOT_CHANGED: t("api.fileNoLongerChanged"),
+  WORKTREE_MISSING: t("api.worktreeGone"),
 }));
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */

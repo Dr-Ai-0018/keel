@@ -227,6 +227,8 @@ export const zh = {
   "api.budgetExhaustedRaiseTheLimitOrResetUsage": "预算已耗尽。请在「自治与预算」中调高上限或重新计数后分配任务",
   "api.mergeBlockedByMainCheckout": "主目录里有未提交的改动挡住了合并。先提交或暂存这些改动，再重试。",
   "api.memberRemovedFromConfig": "这位成员已不在当前配置里，请换一位成员。",
+  "api.fileNoLongerChanged": "这个文件已经不在改动列表里了，刷新后再看。",
+  "api.worktreeGone": "这张卡的工作副本已经不在了，看不到改动。",
   "api.kernelDidNotRecognizeYou": "内核没认出是你本人：请确认内核已启动，再重启网页服务。",
   "api.theWorkingCopyCouldNotMergeIntoThe": "工作副本合并到主分支时发生冲突。请在任务详情的「工作副本」中查看冲突文件并处理分歧",
   "api.thisConnectionDoesNotSupportThisAction": "当前连接不支持此操作",
