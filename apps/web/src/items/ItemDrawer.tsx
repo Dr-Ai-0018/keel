@@ -6,7 +6,7 @@ import { useUi } from "../app/ui";
 import { ZONE_ICON } from "../canvas/nodes/parts";
 import { api } from "../lib/api";
 import { briefingText } from "../lib/autonomy";
-import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, ZONE_META, actorName, describeEvent, relativeTime, zoneOf } from "../lib/labels";
+import { OWNER_STATE_LABEL, SOVEREIGN_LABEL, actorName, kindLabel, describeEvent, relativeTime, zoneOf } from "../lib/labels";
 import { awaitingReview } from "../lib/loop-types";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
 import { useLatestRuns } from "../loop/hooks";
@@ -53,7 +53,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       eyebrow={
         <>
           <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
-          {item.kind === "milestone" ? t("createItemSheet.milestone") : ZONE_META[zone].label}
+          {kindLabel(item, "label")}
         </>
       }
       title={item.title}

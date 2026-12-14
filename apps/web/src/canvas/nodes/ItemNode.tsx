@@ -2,7 +2,7 @@ import { t } from "../../lib/i18n";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
 import { memo } from "react";
-import { ZONE_META, actorName, zoneOf } from "../../lib/labels";
+import { actorName, kindLabel, zoneOf } from "../../lib/labels";
 import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { cardStatus } from "../../loop/status";
 import { NODE_W } from "../layout";
@@ -49,7 +49,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
       <SideHandles />
       <div className="flex items-center gap-1.5 text-label text-ink-3">
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
-        <span>{ZONE_META[zone].noun}</span>
+        <span>{kindLabel(item)}</span>
         {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label={t("itemNode.taskLocked")} />}
         <span className="ml-auto flex items-center gap-1">
           {item.zone === "tasks" && <SelfClaimMark item={item} compact />}

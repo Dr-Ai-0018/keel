@@ -135,6 +135,12 @@ export function zoneOf(item: Pick<BoardItem, "zone">): ZoneKey {
   return (item.zone in ZONE_META ? item.zone : "tasks") as ZoneKey;
 }
 
+/** What a card is, as its header names it: a milestone is named as one, anything else by its zone. */
+export function kindLabel(item: Pick<BoardItem, "zone" | "kind">, form: "label" | "noun" = "noun"): string {
+  if (item.kind === "milestone") return PRODUCT_LABEL.milestone;
+  return ZONE_META[zoneOf(item)][form];
+}
+
 export const OWNER_STATE_LABEL: Record<OwnerState, string> = localized(() => ({
   idle: t("labels.unassigned"),
   editing: t("labels.editing"),
@@ -280,8 +286,14 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       if (p.purpose === "review") return t("labels.completedAReview", { value1: who, value2: title ? t("common.quote", { text: title }) : "" });
       if (p.purpose === "swarm_offer") return t("labels.checkedTheClaimInvitation", { value1: who });
       if (p.purpose === "recommend") return t("labels.assistantProvidedRecommendations");
-      if (p.state === "finished" && p.submitted === false) return t("labels.runEndedTaskBlocked", { value1: who });
-      return p.submitted === false ? t("labels.runEndedWithoutASubmission", { value1: who, value2: title ? t("common.quote", { text: title }) : "" }) : t("labels.completedARun", { value1: who });
+      // A member that stopped on a block says so; the kernel also files task.blocked with the reason.
+      if (p.blocked === true) return t("labels.runEndedTaskBlocked", { value1: who });
+      // "unsubmitted" is a run that had to submit and did not. Other runs without a submission
+      // (woken by mail, reading the goal) never had to submit: they simply finished.
+      if (p.state === "unsubmitted" || (p.state === undefined && p.submitted === false)) {
+        return t("labels.runEndedWithoutASubmission", { value1: who, value2: title ? t("common.quote", { text: title }) : "" });
+      }
+      return t("labels.completedARun", { value1: who });
     default:
       return `${who} · ${event.kind}`;
   }
