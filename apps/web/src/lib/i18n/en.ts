@@ -138,6 +138,7 @@ export const en = {
   "societyCanvas.pressEnterForDetails": "{value1}, click or press Enter for details",
   "societyCanvas.projectCanvas": "Project canvas",
   "societyCanvas.canvasControls": "Canvas controls",
+  "societyCanvas.backToProgress": "Back to current progress",
   "societyCanvas.minimap": "Minimap",
   "keelRail.inProgress": "In progress",
   "divergenceNode.resolved": "Resolved",

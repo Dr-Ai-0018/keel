@@ -136,6 +136,7 @@ export const zh = {
   "societyCanvas.pressEnterForDetails": "{value1}，单击或按回车查看详情",
   "societyCanvas.projectCanvas": "项目画布",
   "societyCanvas.canvasControls": "画布控制",
+  "societyCanvas.backToProgress": "回到当前进展",
   "societyCanvas.minimap": "全局小地图",
   "keelRail.inProgress": "进行中",
   "divergenceNode.resolved": "已解决",

@@ -44,6 +44,89 @@ test("the canvas opens with readable tasks and the project goal before fitting e
   expect(Math.min(...widths)).toBeGreaterThanOrEqual(23.5);
 });
 
+/** Whether a whole element is inside the canvas and clear of the member bar and the assistant. */
+async function inClearView(page: Page, selector: string): Promise<boolean[]> {
+  return page.evaluate((sel) => {
+    const pane = document.querySelector(".react-flow")!.getBoundingClientRect();
+    const covers = [document.querySelector("section[data-member-bar]"), document.querySelector('aside[aria-label="调度助手"]')]
+      .map((el) => el?.getBoundingClientRect())
+      .filter((r): r is DOMRect => !!r && r.width > 0);
+    return [...document.querySelectorAll(sel)].map((el) => {
+      const r = el.getBoundingClientRect();
+      const inside = r.left >= pane.left - 1 && r.right <= pane.right + 1 && r.top >= pane.top - 1 && r.bottom <= pane.bottom + 1;
+      const hidden = covers.some((c) => r.left < c.right && r.right > c.left && r.top < c.bottom && r.bottom > c.top);
+      return inside && !hidden;
+    });
+  }, selector);
+}
+
+/** The task card nearest the goal: stuck or waiting on you first, so the one that matters most. */
+async function nearestTask(page: Page): Promise<string> {
+  const id = await page.evaluate(() => {
+    const area = document.querySelector('[data-id="territory:tasks"]')!.getBoundingClientRect();
+    const goal = document.querySelector(".react-flow__node-intent")!.getBoundingClientRect();
+    const centre = (r: DOMRect) => [r.left + r.width / 2, r.top + r.height / 2] as const;
+    const [gx, gy] = centre(goal);
+    let best: [number, string] | null = null;
+    for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node-item")) {
+      const [x, y] = centre(el.getBoundingClientRect());
+      if (x < area.left || x > area.right || y < area.top || y > area.bottom) continue;
+      const d = Math.hypot(x - gx, y - gy);
+      if (!best || d < best[0]) best = [d, el.dataset.id!];
+    }
+    return best?.[1] ?? "";
+  });
+  expect(id).not.toBe("");
+  return `.react-flow__node[data-id="${id}"]`;
+}
+
+test("the first view keeps the goal and what waits on you, follows the window until moved, and comes back on request", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  const viewport = page.locator(".react-flow__viewport");
+  await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+  await expect.poll(() => inClearView(page, '[data-id="rest-area"]')).toEqual([true]);
+  const first = await nearestTask(page);
+  expect(await inClearView(page, first)).toEqual([true]);
+
+  // From a wide window to a phone: framed again, the goal and the most pressing card still whole.
+  const wide = await viewport.getAttribute("style");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => viewport.getAttribute("style")).not.toBe(wide);
+  await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+  expect(await inClearView(page, first)).toEqual([true]);
+
+  // Once the person moves the view, a resize leaves it alone.
+  await page.mouse.move(200, 400);
+  await page.mouse.down();
+  await page.mouse.move(260, 460, { steps: 4 });
+  await page.mouse.up();
+  const moved = await viewport.getAttribute("style");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(400);
+  expect(await viewport.getAttribute("style")).toBe(moved);
+
+  await page.getByRole("button", { name: "回到当前进展" }).click();
+  await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+  expect(await inClearView(page, first)).toEqual([true]);
+});
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 } });
+  test("the canvas opens on the goal and the most pressing card", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/");
+    await waitLive(page);
+    await page.getByRole("banner").getByRole("button", { name: "画布" }).click();
+    await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+    expect(await inClearView(page, await nearestTask(page))).toEqual([true]);
+    // Not shrunk past reading.
+    const zoom = Number(/scale\(([\d.]+)\)/.exec((await page.locator(".react-flow__viewport").getAttribute("style")) ?? "")![1]);
+    expect(zoom).toBeGreaterThanOrEqual(0.45);
+  });
+});
+
 test("the member bar stays in the corner, says what each member is doing and brings one into view", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");

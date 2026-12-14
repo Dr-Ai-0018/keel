@@ -5,6 +5,7 @@ import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/sha
 import {
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
   MarkerType,
   MiniMap,
@@ -18,6 +19,7 @@ import {
   type NodeTypes,
   type Viewport,
 } from "@xyflow/react";
+import { LocateFixed } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
@@ -72,12 +74,15 @@ function isCard(node: AnyFlowNode): node is ItemFlowNode {
   return node.type === "item" || node.type === "intent" || node.type === "divergence";
 }
 
-const MIN_INITIAL_ZOOM = 0.8;
+/** Zoom range of the first view: below the floor card text gets too small to read. */
+const HOME_ZOOM = { wide: [0.6, 1], narrow: [0.45, 0.9] } as const;
 const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
 
 export interface CanvasApi {
   flyTo(itemId: string, opts?: { zoom?: number; offsetY?: number }): void;
   overview(): void;
+  /** Back to the first view: the goal and what needs attention. */
+  home(): void;
   resetLayout(): void;
   /** Current flow-space rectangle of an item, measured when available. */
   rectOf(itemId: string): { x: number; y: number; w: number; h: number } | null;
@@ -297,8 +302,7 @@ export function SocietyCanvas({
   const paneRef = useRef<HTMLDivElement>(null);
   /** Zoomed far out, the words that matter (status, why it is stuck) are scaled back up to stay readable. */
   const keyScale = useCallback((zoom: number) => {
-    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));
-  }, []);
+    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));  }, []);
   /**
    * The room taken by what floats over the ground: the assistant in the top-right corner
    * and the member bar in the bottom-left. Each gives up whichever strip costs less
@@ -309,7 +313,12 @@ export function SocietyCanvas({
     const pane = paneRef.current;
     if (!pane) return out;
     const p = pane.getBoundingClientRect();
-    const floating = [ui.secretaryAnchor.current?.closest("aside"), pane.querySelector("[data-member-bar]")];
+    const floating = [
+      ui.secretaryAnchor.current?.closest("aside"),
+      pane.querySelector("[data-member-bar]"),
+      pane.querySelector(".react-flow__controls"),
+      pane.querySelector(".react-flow__minimap"),
+    ];
     for (const el of floating) {
       const d = el?.getBoundingClientRect();
       if (!d?.width) continue;
@@ -317,7 +326,9 @@ export function SocietyCanvas({
       const onBottom = d.top + d.height / 2 > p.top + p.height / 2;
       const column = (onRight ? p.right - d.left : d.right - p.left) + 16;
       const band = (onBottom ? p.bottom - d.top : d.bottom - p.top) + 16;
-      if ((p.width - column) * p.height >= p.width * (p.height - band)) {
+      // On a phone width is what runs short: give up height only.
+      const preferBand = p.height > p.width * 1.3;
+      if (!preferBand && (p.width - column) * p.height >= p.width * (p.height - band)) {
         const side = onRight ? "right" : "left";
         out[side] = Math.max(out[side], column);
       } else {
@@ -335,46 +346,119 @@ export function SocietyCanvas({
     return { padding: { top: px("top"), bottom: px("bottom"), left: px("left"), right: px("right") }, maxZoom: 0.9 };
   }, [insets]);
 
+  /**
+   * The first view: the goal whole, then what is stuck or waiting on you, the idle members,
+   * work under way, unclaimed work, open divergences. Zoom never drops below a readable
+   * floor; whatever does not fit at that floor is left for panning, last in the list first.
+   */
+  const homeViewport = useCallback((): Viewport | null => {
+    const pane = paneRef.current;
+    if (!pane || !pane.clientWidth || !pane.clientHeight) return null;
+    const all = nodesRef.current;
+    const cards = all.filter(isCard);
+    if (!cards.length) return null;
+    const box = (node: AnyFlowNode) => {
+      const size = isCard(node) ? nodeSize(node.data.item) : { w: 0, h: 0 };
+      return { x: node.position.x, y: node.position.y, w: node.measured?.width ?? size.w, h: node.measured?.height ?? size.h };
+    };
+    const goal = cards.find((node) => node.type === "intent");
+    const tier = (node: ItemFlowNode): number => {
+      const { item } = node.data;
+      if (item.zone === "divergences") return item.status === "active" ? 5 : -1;
+      if (item.zone !== "tasks") return -1;
+      const stage = stages.byItem.get(item.id);
+      return stage === "needsYou" ? 1 : stage === "underway" ? 3 : stage === "unclaimed" ? 4 : -1;
+    };
+    const near = (r: { x: number; y: number; w: number; h: number }) => Math.hypot(r.x + r.w / 2, r.y + r.h / 2);
+    const wanted: Array<{ tier: number; rect: ReturnType<typeof box> }> = [];
+    for (const node of cards) if (node !== goal && tier(node) > 0) wanted.push({ tier: tier(node), rect: box(node) });
+    const rest = all.find((node) => node.type === "rest") as RestNodeType | undefined;
+    if (rest) wanted.push({ tier: 2, rect: { ...rest.position, w: rest.data.w, h: rest.data.h } });
+    wanted.sort((a, b) => a.tier - b.tier || near(a.rect) - near(b.rect));
+    // Without a goal, frame the cards nearest the middle instead.
+    const first = goal ? box(goal) : wanted.shift()?.rect ?? box(cards[0]!);
+
+    const width = pane.clientWidth;
+    const height = pane.clientHeight;
+    const edge = narrow ? 16 : 32;
+    // Keep clear of the assistant, the member bar, the zoom buttons and the map.
+    const room = insets();
+    const left = Math.max(edge, room.left);
+    const right = Math.max(edge, room.right);
+    const top = Math.max(edge, room.top);
+    const bottom = Math.max(edge, room.bottom);
+    const roomW = Math.max(1, width - left - right);
+    const roomH = Math.max(1, height - top - bottom);
+    const [minZoom, maxZoom] = narrow ? HOME_ZOOM.narrow : HOME_ZOOM.wide;
+
+    let frame = { x0: first.x, y0: first.y, x1: first.x + first.w, y1: first.y + first.h };
+    for (const { rect } of wanted) {
+      const next = {
+        x0: Math.min(frame.x0, rect.x),
+        y0: Math.min(frame.y0, rect.y),
+        x1: Math.max(frame.x1, rect.x + rect.w),
+        y1: Math.max(frame.y1, rect.y + rect.h),
+      };
+      if ((next.x1 - next.x0) * minZoom <= roomW && (next.y1 - next.y0) * minZoom <= roomH) frame = next;
+    }
+    const frameW = frame.x1 - frame.x0;
+    const frameH = frame.y1 - frame.y0;
+    const zoom = Math.max(minZoom, Math.min(maxZoom, roomW / frameW, roomH / frameH));
+    // Centred in the free room; if even the goal alone is too big, its top-left corner stays in view.
+    const x = frameW * zoom <= roomW ? left + (roomW - frameW * zoom) / 2 - frame.x0 * zoom : left - frame.x0 * zoom;
+    const y = frameH * zoom <= roomH ? top + (roomH - frameH * zoom) / 2 - frame.y0 * zoom : top - frame.y0 * zoom;
+    return { x, y, zoom };
+  }, [insets, narrow, stages]);
+
+  /** Set once the person pans or zooms; until then the view follows the window. */
+  const moved = useRef(false);
+  const homeFrame = useCallback(
+    (animate: boolean) => {
+      const viewport = homeViewport();
+      if (!viewport) return;
+      moved.current = false;
+      keyScale(viewport.zoom);
+      void flow.setViewport(viewport, { duration: animate && !prefersReducedMotion() ? 650 : 0 });
+    },
+    [homeViewport, flow, keyScale],
+  );
+
   const fitted = useRef(false);
   useEffect(() => {
-    const pane = paneRef.current;
-    if (fitted.current || !pane || !flow.viewportInitialized) return;
+    if (fitted.current || !paneRef.current || !flow.viewportInitialized) return;
     const cards = nodes.filter(isCard);
     if (!cards.length || cards.some((node) => !node.measured?.width || !node.measured.height)) return;
-    const goal = cards.find((node) => node.type === "intent");
-    const focus = cards.filter((node) => node === goal || node.data.item.zone === "tasks");
-    // The rest area sits beside the goal: framed with it, so idle members are in the first view.
-    const rest = nodes.find((node) => node.type === "rest");
-    const bounds = flow.getNodesBounds([...(focus.length ? focus : cards), ...(rest ? [rest] : [])]);
     const frame = requestAnimationFrame(() => {
-      const { clientWidth: width, clientHeight: height } = pane;
-      const edge = 40;
-      // Keep clear of the assistant and the member bar, not just the window edge.
-      const room = insets();
-      const left = Math.max(edge, room.left);
-      const right = Math.max(edge, room.right);
-      const top = Math.max(edge, room.top);
-      const bottom = Math.max(edge, room.bottom);
-      const fitZoom = Math.min((width - left - right) / bounds.width, (height - top - bottom) / bounds.height);
-      const zoom = Math.max(MIN_INITIAL_ZOOM, Math.min(0.9, fitZoom));
-      let x = left + (width - left - right) / 2 - (bounds.x + bounds.width / 2) * zoom;
-      let y = top + (height - top - bottom) / 2 - (bounds.y + bounds.height / 2) * zoom;
-      if (goal) {
-        // Keep the goal and the rest area beside it whole; on a narrow screen only the goal fits.
-        const both = rest ? flow.getNodesBounds([goal, rest]) : null;
-        const rect = both && both.width * zoom <= width - left - right ? both : flow.getNodesBounds([goal]);
-        const rectRight = (rect.x + rect.width) * zoom;
-        x = Math.max(left - rect.x * zoom, Math.min(x, width - right - rectRight));
-        const aboveMap = !narrow && x + rectRight > width - MINIMAP_STYLE.width - edge;
-        const floor = height - Math.max(bottom, aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin + edge : 0);
-        y = Math.max(top - rect.y * zoom, Math.min(y, floor - (rect.y + rect.height) * zoom));
-      }
       fitted.current = true;
-      keyScale(zoom);
-      void flow.setViewport({ x, y, zoom });
+      homeFrame(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [nodes, flow, insets, narrow, keyScale]);
+  }, [nodes, flow, homeFrame]);
+
+  // The window changed size (a wide screen turned narrow, a panel opened): frame again,
+  // unless the person has already moved the view themselves.
+  const homeFrameRef = useRef(homeFrame);
+  homeFrameRef.current = homeFrame;
+  useEffect(() => {
+    const pane = paneRef.current;
+    if (!pane) return;
+    let frame = 0;
+    let last = { w: pane.clientWidth, h: pane.clientHeight };
+    const observer = new ResizeObserver(() => {
+      const now = { w: pane.clientWidth, h: pane.clientHeight };
+      if (now.w === last.w && now.h === last.h) return;
+      last = now;
+      if (!fitted.current || moved.current) return;
+      cancelAnimationFrame(frame);
+      // Wait a frame so the narrow-screen layout (bars, panels) has settled.
+      frame = requestAnimationFrame(() => requestAnimationFrame(() => homeFrameRef.current(false)));
+    });
+    observer.observe(pane);
+    return () => {
+      observer.disconnect();
+      cancelAnimationFrame(frame);
+    };
+  }, []);
 
   const members = useMemo(() => membersOf(agents), [agents]);
   const runs = useSociety((s) => s.runs);
@@ -408,6 +492,7 @@ export function SocietyCanvas({
       const spot = spots.get(agentId);
       const target = rect ? { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 } : spot;
       if (!target) return;
+      moved.current = true;
       void flow.setCenter(target.x, target.y, { zoom: Math.max(flow.getZoom(), 0.9), duration: prefersReducedMotion() ? 0 : 650 });
     },
     [rectOf, spots, flow],
@@ -475,11 +560,16 @@ export function SocietyCanvas({
       flyTo(itemId, opts) {
         const rect = rectOf(itemId);
         if (!rect) return;
+        moved.current = true;
         const zoom = opts?.zoom ?? Math.max(flow.getZoom(), 1);
         void flow.setCenter(rect.x + rect.w / 2, rect.y + rect.h / 2 + (opts?.offsetY ?? 0), { zoom, duration: duration() });
       },
       overview() {
+        moved.current = true;
         void flow.fitView({ ...framing(), duration: duration() });
+      },
+      home() {
+        homeFrame(true);
       },
       resetLayout() {
         saveManualPositions({});
@@ -488,7 +578,7 @@ export function SocietyCanvas({
       rectOf,
     });
     return () => onReady(null);
-  }, [flow, onReady, rectOf, framing]);
+  }, [flow, onReady, rectOf, framing, homeFrame]);
 
   // Every text React Flow reads out, so nothing falls back to its built-in English.
   const ariaLabels = useMemo(() => {
@@ -534,6 +624,10 @@ export function SocietyCanvas({
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onMove={onMove}
+          onMoveStart={(event) => {
+            // Only the person's own pan or zoom carries an event; ours do not.
+            if (event) moved.current = true;
+          }}
           onNodeDragStop={onNodeDragStop}
           onNodeMouseEnter={(_, node) => isCard(node) && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
@@ -556,7 +650,10 @@ export function SocietyCanvas({
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
           <Controls position="top-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
-
+            <ControlButton onClick={() => homeFrame(true)} aria-label={t("societyCanvas.backToProgress")} title={t("societyCanvas.backToProgress")}>
+              {/* React Flow fills its button icons; this one is drawn in outline. */}
+              <LocateFixed size={14} strokeWidth={2} aria-hidden="true" style={{ fill: "none", maxWidth: 14, maxHeight: 14 }} />
+            </ControlButton>
           </Controls>
           {/* On a phone the map would cover a third of the ground; zoom and pan do its job. */}
           {!narrow && <MiniMap
