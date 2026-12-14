@@ -19,6 +19,7 @@ import { submissionRef, type BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
+import { storedRunText } from "./run-output.ts";
 import { AdapterEnvironmentError, cooldownMs, invokeAdapter, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
 import { supportsEffort } from "../adapters/effort.ts";
@@ -290,7 +291,7 @@ export class RuntimeService {
          (id, agent_id, slice_id, session_id, purpose, status, skip_review, prompt, started_at)
          VALUES (?, ?, ?, NULL, 'recommend', 'running', 0, ?, ?)`,
       )
-      .run(runId, agent.id, itemId ?? null, prompt, startedAt);
+      .run(runId, agent.id, itemId ?? null, storedRunText(prompt), startedAt);
 
     this.board.appendEvent(
       agent.id,
@@ -337,7 +338,8 @@ export class RuntimeService {
         true,
       );
       const usageJson = normalizedUsage ? JSON.stringify(normalizedUsage) : null;
-      const summary = truncateSummary(res.output, 400);
+      const storedOutput = storedRunText(res.output);
+      const summary = truncateSummary(storedOutput, 400);
       this.db
         .prepare(
           `UPDATE runs
@@ -346,7 +348,7 @@ export class RuntimeService {
         )
         .run(
           res.sessionId ?? null,
-          res.output,
+          storedOutput,
           summary,
           usageJson,
           durationMs,
@@ -956,7 +958,7 @@ export class RuntimeService {
         options.resumeSessionId ?? null,
         purpose,
         options.skipReview ? 1 : 0,
-        prompt,
+        storedRunText(prompt),
         startedAt,
         options.effort ?? null,
         effortNote,
@@ -1310,9 +1312,10 @@ export class RuntimeService {
     }
 
     const durationMs = Date.now() - startMs;
+    const storedOutput = storedRunText(result.output);
     const summary = tokenCtx.submitSummary
       ? truncateSummary(tokenCtx.submitSummary, 400)
-      : truncateSummary(result.output, 400);
+      : truncateSummary(storedOutput, 400);
     const requireSub = options.requireSubmission === true && Boolean(options.sliceId);
     const isUnsubmitted = requireSub && !tokenCtx.submitted && !tokenCtx.blocked;
     const finalState: RunState = isUnsubmitted ? "unsubmitted" : "finished";
@@ -1336,7 +1339,7 @@ export class RuntimeService {
       .run(
         finalState,
         resolvedSessionId ?? null,
-        result.output,
+        storedOutput,
         summary,
         resultBlock ? JSON.stringify(resultBlock) : null,
         usageJson,

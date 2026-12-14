@@ -1,4 +1,20 @@
+import { redactHostSecrets } from "../infrastructure/process-runner.ts";
 import type { BlackboardService } from "./blackboard.ts";
+
+/** Longest prompt or output text kept in the run record, in characters. */
+export const MAX_STORED_RUN_TEXT = 200_000;
+
+/**
+ * Hide host secrets and keep the beginning and end of long text, so a run record
+ * never stores keys or grows without limit.
+ */
+export function storedRunText(text: string, maxLength = MAX_STORED_RUN_TEXT): string {
+  const redacted = redactHostSecrets(text);
+  if (redacted.length <= maxLength) return redacted;
+  const half = Math.floor(maxLength / 2);
+  const omitted = redacted.length - half * 2;
+  return `${redacted.slice(0, half)}\n\n…中间省略了 ${omitted} 字…\n\n${redacted.slice(-half)}`;
+}
 
 /** Flush periodically for live readers, and cap buffered text during fast output. */
 export class RunOutputBuffer {
