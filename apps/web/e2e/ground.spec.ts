@@ -15,6 +15,14 @@ async function waitLive(page: Page) {
 }
 
 test("the canvas opens with readable tasks and the project goal before fitting everything on demand", async ({ page }) => {
+  // The browser reports a ResizeObserver loop only as a window error event; count those.
+  await page.addInitScript(() => {
+    const seen: string[] = [];
+    (window as unknown as { __resizeLoops: string[] }).__resizeLoops = seen;
+    window.addEventListener("error", (event) => {
+      if (String(event.message).includes("ResizeObserver loop")) seen.push(event.message);
+    });
+  });
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await waitLive(page);
@@ -51,20 +59,28 @@ test("the canvas opens with readable tasks and the project goal before fitting e
     return n;
   });
   expect(overlaps).toBe(0);
-  // The goal's enlarged progress line makes it taller; the earlier goals below it move down to match.
-  const underGoal = await page.locator(".react-flow__node").evaluateAll((els) => {
-    const goal = document.querySelector(".react-flow__node-intent")!.getBoundingClientRect();
-    return els
-      .filter((el) => el.querySelector(".keel-node") && !el.classList.contains("react-flow__node-intent"))
-      .map((el) => el.getBoundingClientRect())
-      .filter((r) => r.left < goal.right && r.right > goal.left && r.top < goal.bottom && r.bottom > goal.top).length;
-  });
-  expect(underGoal).toBe(0);
+  // The goal's enlarged progress line makes it taller; the layout leaves room, so it covers nothing.
+  const underGoal = () =>
+    page.locator(".react-flow__node").evaluateAll((els) => {
+      const goal = document.querySelector(".react-flow__node-intent")!.getBoundingClientRect();
+      return els
+        .filter((el) => el.querySelector(".keel-node") && !el.classList.contains("react-flow__node-intent"))
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => r.left < goal.right && r.right > goal.left && r.top < goal.bottom && r.bottom > goal.top).length;
+    });
+  expect(await underGoal()).toBe(0);
   // Zoomed all the way out, members are still big enough to tell apart.
   const tokens = page.locator("[data-agent] > span");
   await expect(tokens.first()).toBeVisible();
   const widths = await tokens.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
   expect(Math.min(...widths)).toBeGreaterThanOrEqual(23.5);
+  // At the smallest zoom everything on the goal is at its largest; still nothing under it.
+  await page.mouse.move(700, 450);
+  for (let i = 0; i < 8; i += 1) await page.mouse.wheel(0, 400);
+  await expect.poll(zoomNow).toBeLessThanOrEqual(0.21);
+  expect(await underGoal()).toBe(0);
+  // Measuring cards never feeds back into moving them within one frame.
+  expect(await page.evaluate(() => (window as unknown as { __resizeLoops: string[] }).__resizeLoops)).toEqual([]);
 });
 
 /** Whether a whole element is inside the canvas and clear of the member bar and the assistant. */

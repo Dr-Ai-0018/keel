@@ -34,7 +34,7 @@ import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
   DONE_STACK_ID,
-  INTENT_H,
+  OVERVIEW_GOAL_EXTRA,
   NODE_H,
   NODE_W,
   TERRITORIES,
@@ -137,8 +137,13 @@ export function SocietyCanvas({
   const stages = useTaskStages();
   const ranks = useMemo(() => new Map([...stages.byItem].map(([id, stage]) => [id, STAGE_RANK[stage]])), [stages]);
   const layout = useMemo(
-    () => computeLayout(itemList, manual, { rank: (item) => ranks.get(item.id) ?? STAGE_RANK.unclaimed, foldDone: !doneOpen }),
-    [itemList, manual, ranks, doneOpen],
+    () => computeLayout(itemList, manual, {
+        rank: (item) => ranks.get(item.id) ?? STAGE_RANK.unclaimed,
+        foldDone: !doneOpen,
+        // Zoomed far out the goal card is taller (its progress line is scaled up): leave room below it.
+        goalExtra: level === "overview" ? OVERVIEW_GOAL_EXTRA : 0,
+      }),
+    [itemList, manual, ranks, doneOpen, level],
   );
   const doneCount = useMemo(() => itemList.filter(isDoneTask).length, [itemList]);
 
@@ -207,19 +212,6 @@ export function SocietyCanvas({
     };
   }, [memberCount]);
 
-  // Zoomed far out the goal's progress line is scaled up and the card grows taller than
-  // planned; earlier goals below it move down by as much, so it never covers them.
-  const goalHeight = nodes.find((node) => node.type === "intent")?.measured?.height;
-  const goalGrowth = Math.max(0, Math.round((goalHeight ?? INTENT_H) - INTENT_H));
-  const placeOf = useCallback(
-    (item: BoardItem) => {
-      const at = layout[item.id]!;
-      const earlierGoal = item.zone === "intent" && item.status !== "active" && !manual[item.id];
-      return earlierGoal && goalGrowth ? { x: at.x, y: at.y + goalGrowth } : at;
-    },
-    [layout, manual, goalGrowth],
-  );
-
   // Sync store → flow nodes, preserving measured sizes, selection and in-flight drags.
   useEffect(() => {
     setNodes((previous) => {
@@ -232,7 +224,7 @@ export function SocietyCanvas({
             ...(prev ?? {}),
             id: item.id,
             type: nodeTypeOf(item),
-            position: prev?.dragging ? prev.position : placeOf(item),
+            position: prev?.dragging ? prev.position : layout[item.id]!,
             data: { item },
             ariaLabel: t("societyCanvas.pressEnterForDetails", { value1: item.title }),
             zIndex: item.zone === "intent" ? 2 : 1,
@@ -240,7 +232,7 @@ export function SocietyCanvas({
         });
       return [...territoryNodes, restNode, ...(stackNode ? [stackNode] : []), ...itemNodes];
     });
-  }, [itemList, layout, placeOf, territoryNodes, restNode, stackNode, setNodes]);
+  }, [itemList, layout, territoryNodes, restNode, stackNode, setNodes]);
 
   const rectOf = useCallback((id: string) => {
     const node = nodesRef.current.find((candidate) => candidate.id === id);

@@ -13,7 +13,10 @@ export type IntentNodeType = Node<NodeData, "intent">;
 /** The human's original idea: the anchor every slice derives from. Never rewritten, only superseded. */
 function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
   const { item } = data;
-  const { items } = useScene();
+  const { items, level } = useScene();
+  // Zoomed far out the description and byline are too small to read; leaving them out keeps
+  // the card's height within what the layout leaves room for.
+  const far = level === "overview";
   const versions = [...items.values()].filter((other) => other.zone === "intent").length;
 
   return (
@@ -30,10 +33,12 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
         <span className="ml-auto font-normal text-ink-3 tabular-nums">v{formatNumber(versions)}</span>
       </div>
       <div className="keel-goal-title mt-1.5 text-title leading-snug font-semibold text-ink">{item.title}</div>
-      {item.summary && <p className="mt-1.5 line-clamp-3 text-body leading-relaxed text-ink-2">{item.summary}</p>}
-      <div className="mt-2.5 text-label text-ink-3">
-        {t("intentNode.setBy", { author: actorName(item.author), time: relativeTime(item.createdAt) })}
-      </div>
+      {!far && item.summary && <p className="mt-1.5 line-clamp-3 text-body leading-relaxed text-ink-2">{item.summary}</p>}
+      {!far && (
+        <div className="mt-2.5 text-label text-ink-3">
+          {t("intentNode.setBy", { author: actorName(item.author), time: relativeTime(item.createdAt) })}
+        </div>
+      )}
       <ProgressLine />
     </div>
   );
@@ -62,7 +67,7 @@ function ProgressLine() {
     );
 
   return (
-    <div className="keel-key mt-2 flex flex-wrap items-center gap-x-1.5 border-t border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
+    <div className="keel-key mt-2 flex flex-wrap items-center gap-x-1.5 border-t whitespace-nowrap border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
       <span>{t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) })}</span>
       <span aria-hidden="true">·</span>
       <span>{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>
