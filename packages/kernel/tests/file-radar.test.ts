@@ -7,7 +7,7 @@ import test from "node:test";
 import type { AddressInfo } from "node:net";
 import { readFileOverlaps, readWorkingFiles, type BoardItem, type WorkingFile } from "@keel/shared";
 import { createKernel, type KeelKernel } from "../src/kernel.ts";
-import { createHttpServer } from "../src/api/server.ts";
+import { createHttpServer, MAX_FILE_DIFF_CHARS } from "../src/api/server.ts";
 import { FileRadar } from "../src/services/file-radar.ts";
 import type { WorktreeService } from "../src/services/worktree.ts";
 import type { MockHandler } from "../src/adapters/mock.ts";
@@ -332,6 +332,49 @@ test("checks stop when the run ends or the kernel closes, and a failed check is 
   const afterDispose = calls();
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(calls(), afterDispose);
+});
+
+test("the board can read one changed file's diff", async (context) => {
+  const { kernel } = setup(context, async (_agent, _packet, options) => {
+    editEverything(options.cwd!);
+    fs.writeFileSync(path.join(options.cwd!, "big.txt"), "x".repeat(MAX_FILE_DIFF_CHARS + 10_000));
+    return "done";
+  });
+  const item = task(kernel);
+  kernel.runtime.assignItem(item.id, "writer");
+  await kernel.runtime.waitIdle();
+  const server = createHttpServer(kernel);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  context.after(() => { server.close(); });
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/board/items/${item.id}/files/diff`;
+  const get = async (file: string) => {
+    const response = await fetch(`${base}?path=${encodeURIComponent(file)}`);
+    return { status: response.status, body: await response.json() as { path?: string; diff?: string; code?: string } };
+  };
+
+  const readme = await get("README.md");
+  assert.equal(readme.status, 200);
+  assert.equal(readme.body.path, "README.md");
+  assert.match(readme.body.diff!, /^\+line2$/m);
+
+  const committed = await get("committed.txt");
+  assert.match(committed.body.diff!, /^\+on the card branch$/m);
+
+  const untracked = await get("notes/draft.txt");
+  assert.match(untracked.body.diff!, /new file mode/);
+  assert.match(untracked.body.diff!, /^\+draft$/m);
+
+  const deleted = await get("gone.txt");
+  assert.match(deleted.body.diff!, /deleted file mode/);
+  assert.match(deleted.body.diff!, /^-remove me$/m);
+
+  const big = await get("big.txt");
+  assert.ok(big.body.diff!.length < MAX_FILE_DIFF_CHARS + 200);
+  assert.match(big.body.diff!, /改动太长，只显示前 200KB/);
+
+  const unknown = await get("src/not-changed.ts");
+  assert.equal(unknown.status, 404);
+  assert.equal(unknown.body.code, "FILE_NOT_CHANGED");
 });
 
 test("members cannot write the file list or overlaps themselves", async (context) => {

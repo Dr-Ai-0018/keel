@@ -422,6 +422,24 @@ export class WorktreeService {
     return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
+  /**
+   * Unified diff of one file in the card's working copy against where the card branched off.
+   * A file git does not track yet shows as new. Null when the working copy is gone.
+   */
+  async fileDiff(itemId: string, workspaceDir: string, file: WorkingFile, maxChars: number): Promise<string | null> {
+    const info = this.findOrRecoverWorktree(itemId, workspaceDir);
+    if (!info) return null;
+    const result = file.change === "untracked"
+      ? await runGitAsync(info.path, ["diff", "--no-index", "--", "/dev/null", file.path])
+      : await runGitAsync(info.path, ["diff", "-M", "--merge-base", info.targetBranch, "--", file.path]);
+    // --no-index exits with 1 when the files differ.
+    if (result.status !== 0 && !(file.change === "untracked" && result.status === 1)) return null;
+    const diff = result.stdout;
+    return diff.length > maxChars
+      ? `${diff.slice(0, maxChars)}\n…（改动太长，只显示前 ${Math.round(maxChars / 1024)}KB）`
+      : diff;
+  }
+
   rememberSharedBase(item: BoardItem, cwd: string): void {
     if (!Array.isArray(item.payload.allowedPaths) || !item.payload.allowedPaths.length || item.payload.scopeBase) return;
     const head = runGit(cwd, ["rev-parse", "--verify", "HEAD"]);

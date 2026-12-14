@@ -11,11 +11,15 @@ import type {
   SovereignDecisionInput,
   WorktreeConfig,
 } from "@keel/shared";
+import { readWorkingFiles } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
 import type { RunTokenContext } from "../services/runtime.ts";
 import { submissionRef } from "../services/blackboard.ts";
 import { sameToken } from "./human-token.ts";
+
+/** Longest single-file diff the board can fetch; longer ones are cut and say so. */
+export const MAX_FILE_DIFF_CHARS = 200 * 1024;
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -328,6 +332,20 @@ export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions 
           reason: typeof body.reason === "string" ? body.reason : "patch",
         });
         sendJson(req, res, 200, { item });
+        return;
+      }
+
+      const fileDiffMatch = pathname.match(/^\/api\/(?:board\/)?items\/([^/]+)\/files\/diff$/);
+      if (method === "GET" && fileDiffMatch) {
+        const itemId = decodeURIComponent(fileDiffMatch[1] ?? "");
+        const item = kernel.board.getItem(itemId);
+        if (!item) throw new KernelError("找不到这张卡片。", 404, "ITEM_NOT_FOUND");
+        const wanted = (url.searchParams.get("path") ?? "").replaceAll("\\", "/");
+        const file = readWorkingFiles(item)?.files.find((entry) => entry.path === wanted);
+        if (!file) throw new KernelError("这张卡片没有改过这个文件。", 404, "FILE_NOT_CHANGED");
+        const diff = await kernel.worktree.fileDiff(itemId, kernel.runtime.getWorkspaceDir(), file, MAX_FILE_DIFF_CHARS);
+        if (diff === null) throw new KernelError("这张卡片的工作副本已经不在了，看不到改动。", 404, "WORKTREE_MISSING");
+        sendJson(req, res, 200, { path: file.path, diff });
         return;
       }
 
