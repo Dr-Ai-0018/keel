@@ -25,18 +25,19 @@ export async function invokeAdapter(adapter: AgentAdapter, ...args: Parameters<A
 
 export function environmentIssue(error: unknown): EnvironmentIssue | undefined {
   const message = error instanceof Error ? error.message : String(error);
-  const text = message.trim().split(/\r?\n/, 1)[0]!
-    .replace(/^(?:Codex|Claude|agy|Grok|DSH|Pi) CLI protocol failure \(exit=(?:-?\d+|null)\):\s*/i, "")
-    .replace(/^(?:api )?error:\s*/i, "");
+  const line = message.trim().split(/\r?\n/, 1)[0]!;
+  const protocol = /^(?:Codex|Claude|agy|Grok|DSH|Pi) CLI protocol failure \(exit=(?:-?\d+|null)\):\s*(.*)$/i.exec(line);
+  const text = (protocol?.[1] ?? line).replace(/^(?:api )?error:\s*/i, "");
   if (/^The ['"][^'"]+['"] model is not supported when using Codex with a ChatGPT account/i.test(text)) return "config";
   if (/^(?:MISSING_CREDENTIALS?\b|(?:no|missing|invalid) (?:[\w]+_)?api[_ -]?key\b|missing credentials?|缺少密钥)/i.test(text)) return "key";
   if (/^(?:failed to authenticate\b|not (?:logged|signed) in\b|(?:login|sign[ -]?in|authentication|authorization) (?:required|failed)|please (?:log in|sign in|run .*login)|unauthorized\b|invalid (?:credentials|token)|token (?:has )?expired|未登录|登录失效)/i.test(text)) return "login";
-  if (/^(?:spawn .+ ENOENT$|command not found$|unable to locate .*executable|refusing shell shim for )/i.test(text)) return "command";
+  if (!protocol && /^(?:spawn .+ ENOENT$|command not found$|unable to locate .*executable|refusing shell shim for )/i.test(text)) return "command";
   const status = /^(?:HTTP(?:\/\d(?:\.\d)?)?\s+|(?:unexpected )?status[:= ]+)(\d{3})\b/i.exec(text)?.[1]
     ?? /^(\d{3})(?=$|[: ]+?(?:unauthorized|too many requests|rate limit|internal server error|bad gateway|service unavailable|gateway timeout|request timeout)\b)/i.exec(text)?.[1];
   if (status === "401") return "login";
   if (status === "429" || /^(?:rate[ _-]?limit|too many requests)/i.test(text)) return "rateLimit";
-  if (/^(?:(?:connect|getaddrinfo|read|write) )?(?:ECONNREFUSED|ENOTFOUND|ECONNRESET|EAI_AGAIN)\b/i.test(text)) return "network";
+  if (/^(?:(?:connect|getaddrinfo) )?(?:ECONNREFUSED|ENOTFOUND|EAI_AGAIN)\b/i.test(text)) return "network";
+  if (protocol && /^(?:(?:read|write) )?ECONNRESET\b/i.test(text)) return "network";
   if (status === "408" || status === "504" || /^(?:(?:connect )?ETIMEDOUT\b|(?:server|model|request|response|gateway|upstream|network|connection) (?:timed? out|timeout)|timed? out waiting for (?:the )?(?:server|model|response|upstream)|服务端超时)/i.test(text)) return "timeout";
   if (status === "500" || status === "502" || status === "503" || /^(?:internal[ _-](?:server[ _-])?error|bad gateway|service unavailable|服务器内部错误)/i.test(text)) return "server";
 }

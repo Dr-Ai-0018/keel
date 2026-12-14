@@ -620,6 +620,10 @@ export class BlackboardService {
       },
     };
 
+    delete nextPayload.reviewFailures;
+    delete nextPayload.environmentFailures;
+    delete nextPayload.reviewStalled;
+
     if (options.mergeFailed) {
       // Conflict handling may already have queued the owner to fix the merge.
       this.db.prepare("UPDATE board_items SET payload = ?, updated_at = ? WHERE id = ?")

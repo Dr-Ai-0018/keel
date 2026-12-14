@@ -33,6 +33,12 @@ test("task diagnostics do not pause a member even when a CLI forwards them", () 
   }
 });
 
+test("an interrupted task read is not a service outage without a CLI diagnostic", () => {
+  assert.equal(environmentIssue(new Error("read ECONNRESET")), undefined);
+  assert.equal(environmentIssue(cliFailure("Grok", { exitCode: 1, stderr: "read ECONNRESET" }, null, "empty output")), "network");
+  assert.equal(environmentIssue(new Error("Codex CLI protocol failure (exit=1): spawn npm ENOENT")), undefined);
+});
+
 test("only protocol errors carry service diagnostics, not tool results", () => {
   const event = (parsed: Record<string, unknown>) => ({ raw: JSON.stringify(parsed), parsed });
   assert.equal(parseClaudeEvents([event({ type: "result", is_error: true, result: login })]).reportedError, login);

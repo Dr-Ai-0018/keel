@@ -442,7 +442,7 @@ export class ReviewService {
     const exclude = new Set(failedReviewers);
     if (firstReviewer) exclude.add(firstReviewer);
     const retried = this.requestPeerReview(fresh, authorId, summary, this.context.resolveItemAutonomy(fresh).reviewer,
-      { exclude, spotCheck: Boolean(firstReviewer) });
+      { exclude, spotCheck: Boolean(firstReviewer), waiting: true });
     if (!retried.peerReviewRunId) {
       this.stallReview(fresh, `找不到其他成员接手审核（${reason}）。`);
     }
@@ -469,10 +469,11 @@ export class ReviewService {
     this.context.board.amendItem({
       itemId: item.id,
       actor: "tianqing-secretary",
-      payloadPatch: { reviewStalled: true },
+      payloadPatch: { reviewStalled: true, reviewWait: null },
       reason: "peer-review:stalled",
     });
     this.context.board.appendEvent("tianqing-secretary", "review.stalled", { itemId: item.id, reason }, item.id);
+    this.context.board.flagHighlight(item.id, "tianqing-secretary", `审核已暂停：${reason}`);
   }
 
   submitPeerReview(

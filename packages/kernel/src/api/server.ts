@@ -12,6 +12,7 @@ import type {
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
 import type { RunTokenContext } from "../services/runtime.ts";
+import { submissionRef } from "../services/blackboard.ts";
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -325,8 +326,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const comment = typeof body.comment === "string" ? body.comment : "";
         const existingItem = kernel.board.getItem(itemId);
         if (existingItem) {
-          const version = (existingItem.payload.lastSubmission as { version?: number } | undefined)?.version ?? 0;
-          kernel.autonomy.reviews.checkVersion(existingItem, body.version ?? (version <= 1 ? version : undefined), "human-owner");
+          const version = body.version === undefined ? submissionRef(existingItem).version : body.version;
+          kernel.autonomy.reviews.checkVersion(existingItem, version, "human-owner");
         }
         if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
           const merge = kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());

@@ -193,6 +193,28 @@ test("a spot check with only former authors available stays open for human revie
   assert.equal(kernel.board.latestItemEvent(item.id, "review.requested"), null);
 });
 
+test("a new submission starts a fresh failure window for its author and reviewer", async context => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => { throw new Error("Not signed in"); } });
+  member("author");
+  member("peer");
+  kernel.autonomy.updateConfig({ enabled: true, defaultReview: "peer", conflictEscalation: [] });
+  const item = task();
+  kernel.board.submitItem(item.id, "author", "first");
+  const failures = { login: Date.now() };
+  kernel.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: {
+    environmentFailures: failures, reviewFailures: failures, reviewStalled: true, reviewWait: true,
+  } });
+  const next = kernel.board.submitItem(item.id, "author", "second").item;
+  assert.ok(!next.payload.environmentFailures);
+  assert.ok(!next.payload.reviewFailures);
+  assert.ok(!next.payload.reviewStalled);
+  assert.ok(!next.payload.reviewWait);
+  kernel.autonomy.reviews.resumeReview(next);
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.board.getItem(item.id)?.payload.reviewWait, true);
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.stalled"), null);
+});
+
 test("a failed reviewer does not cause the author to lose the task", async (context) => {
   const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
     if (agent.id === "reviewer") throw new Error("review unavailable");
@@ -208,6 +230,10 @@ test("a failed reviewer does not cause the author to lose the task", async (cont
   assert.equal(stalled.owner, "author");
   assert.equal(stalled.ownerState, "reviewing");
   assert.equal(stalled.payload.reviewStalled, true);
+  assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 0);
+  const notice = kernel.secretary.listBriefings("open").find(entry => entry.refItemId === item.id && entry.triggerKind === "highlight.flagged");
+  assert.match(notice?.summary ?? "", /审核.*暂停/);
+  assert.match(notice?.summary ?? "", /review unavailable/);
   assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
 });
 
