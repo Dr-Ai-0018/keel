@@ -99,6 +99,53 @@ export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.Pro
   return merged;
 }
 
+/**
+ * Variables an acceptance command may see: enough for shells, package managers and
+ * language toolchains to start, but no keys, tokens or provider settings from the host.
+ */
+const ACCEPTANCE_ENV_KEYS = new Set([
+  "PATH", "PATHEXT", "SYSTEMROOT", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "OS",
+  "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA",
+  "PROGRAMDATA", "PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES",
+  "COMMONPROGRAMFILES(X86)", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE",
+  "USER", "USERNAME", "LOGNAME", "SHELL", "TERM", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TZ",
+  "PNPM_HOME", "COREPACK_HOME", "NVM_DIR", "NVM_HOME", "NVM_SYMLINK", "VOLTA_HOME",
+  "JAVA_HOME", "GOPATH", "GOROOT", "CARGO_HOME", "RUSTUP_HOME",
+]);
+
+export function buildAcceptanceEnv(): NodeJS.ProcessEnv {
+  const dotEnvKeys = getDotEnvLoadedKeys();
+  const env: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value === undefined || dotEnvKeys.has(key) || isHostSessionEnvKey(key)) continue;
+    if (ACCEPTANCE_ENV_KEYS.has(key.toUpperCase())) env[key] = value;
+  }
+  return {
+    ...env,
+    CI: "1",
+    PYTHONUTF8: "1",
+    PYTHONIOENCODING: "utf-8",
+    NO_COLOR: "1",
+    GIT_TERMINAL_PROMPT: "0",
+    GCM_INTERACTIVE: "Never",
+    NPM_CONFIG_UPDATE_NOTIFIER: "false",
+  };
+}
+
+const SECRET_KEY_RE = /KEY|TOKEN|SECRET|PASSW|CREDENTIAL|AUTH|COOKIE|SESSION/i;
+
+/** Replace values of the host's secret-looking variables before text is saved or shown. */
+export function redactHostSecrets(text: string): string {
+  const dotEnvKeys = getDotEnvLoadedKeys();
+  const values = Object.entries(process.env)
+    .filter(([key, value]) => value && value.length >= 8 && (dotEnvKeys.has(key) || SECRET_KEY_RE.test(key)))
+    .map(([, value]) => value!)
+    .sort((a, b) => b.length - a.length);
+  let result = text;
+  for (const value of values) result = result.split(value).join("[已隐藏]");
+  return result;
+}
+
 export function terminateProcessTree(pid: number | undefined): void {
   if (!pid || pid <= 0) {
     return;
@@ -132,9 +179,12 @@ export function runAcceptanceCommand(
   cwd: string,
   timeoutMs: number,
 ): Promise<{ passed: boolean; exitCode: number | null; output: string }> {
-  return new Promise((resolve) => {
+  return new Promise((done) => {
+    const resolve = (result: { passed: boolean; exitCode: number | null; output: string }): void =>
+      done({ ...result, output: redactHostSecrets(result.output) });
+    // The command runs code the member just wrote, so it gets a minimal environment.
     const child = spawn(command, {
-      cwd, shell: true, windowsHide: true, detached: process.platform !== "win32",
+      cwd, shell: true, windowsHide: true, detached: process.platform !== "win32", env: buildAcceptanceEnv(),
     });
     let output = "";
     const append = (chunk: unknown): void => {
