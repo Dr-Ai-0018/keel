@@ -88,6 +88,152 @@
   button {
     cursor: pointer;
   }
+  ::selection {
+    background: color-mix(in srgb, var(--color-intent) 18%, transparent);
+    color: inherit;
+  }
+
+  /* Thin scrollbars everywhere: faint at rest, darker on hover, no arrow buttons. */
+  :root {
+    --scrollbar-thumb: color-mix(in srgb, var(--color-ink) 16%, transparent);
+    --scrollbar-thumb-hover: color-mix(in srgb, var(--color-ink) 34%, transparent);
+  }
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--scrollbar-thumb);
+    background-clip: padding-box;
+    border: 3px solid transparent;
+    border-radius: 999px;
+  }
+  ::-webkit-scrollbar-thumb:hover,
+  ::-webkit-scrollbar-thumb:active {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+  /* Firefox has no ::-webkit-scrollbar; Chromium would drop the rules above if it saw these. */
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) transparent;
+    }
+    *:hover {
+      scrollbar-color: var(--scrollbar-thumb-hover) transparent;
+    }
+  }
+
+  /* Check boxes and radio buttons drawn in the project's colors. */
+  input[type="checkbox"],
+  input[type="radio"] {
+    appearance: none;
+    flex-shrink: 0;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    display: inline-grid;
+    place-content: center;
+    border: 1.5px solid var(--color-line-strong);
+    background: var(--color-surface);
+    cursor: pointer;
+    transition:
+      background-color 120ms,
+      border-color 120ms;
+    vertical-align: -3px;
+  }
+  input[type="checkbox"] {
+    border-radius: 4px;
+  }
+  input[type="radio"] {
+    border-radius: 999px;
+  }
+  input[type="checkbox"]:hover:not(:disabled),
+  input[type="radio"]:hover:not(:disabled) {
+    border-color: var(--color-ink-3);
+  }
+  input[type="checkbox"]:checked {
+    border-color: var(--color-intent);
+    background: var(--color-intent)
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E")
+      center / 12px no-repeat;
+  }
+  input[type="radio"]:checked {
+    border-color: var(--color-intent);
+    box-shadow: inset 0 0 0 3.5px var(--color-surface);
+    background: var(--color-intent);
+  }
+  input[type="checkbox"]:focus-visible,
+  input[type="radio"]:focus-visible {
+    outline-offset: 2px;
+  }
+  input[type="checkbox"]:disabled,
+  input[type="radio"]:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
+  /* Sliders and progress pick up the main color instead of the browser's blue. */
+  input[type="range"],
+  progress {
+    accent-color: var(--color-intent);
+  }
+
+  /* Number fields without the spinner arrows; people type the number. */
+  input[type="number"] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+  input[type="number"]::-webkit-inner-spin-button,
+  input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  /* The browser's autofill paints fields pale blue or yellow; keep them white. */
+  input:-webkit-autofill,
+  input:-webkit-autofill:hover,
+  input:-webkit-autofill:focus,
+  textarea:-webkit-autofill,
+  select:-webkit-autofill {
+    -webkit-text-fill-color: var(--color-ink);
+    caret-color: var(--color-ink);
+    box-shadow: 0 0 0 1000px var(--color-surface) inset;
+    transition: background-color 9999s;
+  }
+
+  /* Fold-out sections: a small chevron that turns, not the browser's solid triangle. */
+  summary {
+    list-style: none;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::before {
+    content: "";
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+    background-color: currentColor;
+    opacity: 0.7;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.5 2.5L8 6l-3.5 3.5'/%3E%3C/svg%3E")
+      center / contain no-repeat;
+    transition: transform 150ms var(--ease-out-soft);
+  }
+  details[open] > summary::before {
+    transform: rotate(90deg);
+  }
 }
 
 @layer components {
@@ -108,11 +254,34 @@
   .btn:disabled:hover {
     @apply cursor-not-allowed border-line bg-surface-muted text-ink-3;
   }
+  /*
+   * Three kinds of button. Primary: solid, the one thing to do here (one or two per screen).
+   * Plain .btn: secondary, outlined on white. Text: no frame, for "cancel", "mark as read" and
+   * actions repeated down a list. .btn-ghost is the older name for the text button.
+   */
+  .btn-text,
   .btn-ghost {
+    @apply border-transparent bg-transparent text-ink-2;
+  }
+  .btn-text:hover,
+  .btn-ghost:hover {
+    @apply bg-ink/5 border-transparent text-ink;
+  }
+  .btn-text:disabled,
+  .btn-text:disabled:hover,
+  .btn-ghost:disabled,
+  .btn-ghost:disabled:hover {
     @apply border-transparent bg-transparent;
   }
-  .btn-ghost:hover {
-    @apply bg-ink/5 border-transparent;
+  .btn-sm {
+    @apply h-7 px-2.5;
+    min-height: 0;
+  }
+  .btn-danger {
+    @apply border-transparent bg-danger text-white;
+  }
+  .btn-danger:hover {
+    @apply border-transparent bg-danger/90;
   }
   .icon-btn {
     @apply inline-flex size-8 items-center justify-center rounded-[var(--radius-control)] text-ink-2 transition-colors duration-150;
@@ -123,8 +292,28 @@
   .field {
     @apply w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 py-2 text-body text-ink placeholder:text-ink-3;
   }
+  .field {
+    transition: border-color 120ms;
+  }
+  .field:hover:not(:disabled) {
+    @apply border-ink-3;
+  }
   .field:focus-visible {
     outline-offset: 0;
+    border-color: var(--color-intent);
+  }
+  .field:disabled {
+    @apply cursor-not-allowed bg-surface-muted text-ink-3;
+  }
+  /* Drop-downs: the same box as a text field, with a small chevron instead of the system arrow. */
+  select.field {
+    appearance: none;
+    padding-right: 30px;
+    cursor: pointer;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237c7870' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+    background-position: right 10px center;
+    background-size: 12px;
+    background-repeat: no-repeat;
   }
   .panel {
     @apply rounded-[12px] border border-line bg-surface;
