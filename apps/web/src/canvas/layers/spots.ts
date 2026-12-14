@@ -9,7 +9,7 @@ const MEMBER_ORDER = ["codex-member", "claude-member", "agy-member", "grok-membe
 
 export function membersOf(agents: AgentDescriptor[]): AgentDescriptor[] {
   return agents
-    .filter((agent) => agent.role !== "secretary")
+    .filter((agent) => agent.role !== "secretary" && !agent.retired)
     .sort((a, b) => {
       const ia = MEMBER_ORDER.indexOf(a.id);
       const ib = MEMBER_ORDER.indexOf(b.id);

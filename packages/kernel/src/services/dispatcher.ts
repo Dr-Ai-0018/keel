@@ -56,7 +56,7 @@ export class MailAutoWakeDispatcher {
     }
 
     const registered = this.runtime.listAgents().find((a) => a.id === to);
-    if (!registered || registered.role === "secretary") {
+    if (!registered || registered.retired || registered.role === "secretary") {
       return;
     }
 

@@ -71,6 +71,7 @@ export function publicAgent(agent: AgentDescriptor): AgentDescriptor {
     defaultTimeoutMs: agent.defaultTimeoutMs,
     queueLength: agent.queueLength,
     unavailable: agent.unavailable,
+    retired: agent.retired,
   };
 }
 

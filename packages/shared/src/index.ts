@@ -560,6 +560,8 @@ export type EnvironmentIssue = "login" | "key" | "command" | "config" | "rateLim
 
 export interface AgentDescriptor {
   unavailable?: { reason: EnvironmentIssue; until: number };
+  /** No longer in the current member config; kept so older history still shows its name. */
+  retired?: boolean;
   id: string;
   costTier?: 0 | 1 | 2 | 3;
   name: string;

@@ -26,7 +26,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
   const agents = useSociety((s) => s.agents);
   const config = useSociety((s) => s.autonomy);
   const autonomySupport = useSociety((s) => s.autonomySupport);
-  const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
+  const members = useMemo(() => agents.filter((a) => a.role === "member" && !a.retired), [agents]);
   const autonomyId = useId();
   // Only what the human set; untouched fields follow the project defaults.
   const [autonomy, setAutonomy] = useState<ItemAutonomy>({});

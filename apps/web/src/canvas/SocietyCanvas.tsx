@@ -137,7 +137,7 @@ export function SocietyCanvas({
     });
   }, [itemList, layout, manual, language]);
 
-  const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary").length, [agents]);
+  const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary" && !agent.retired).length, [agents]);
   const restNode = useMemo<RestNodeType>(() => {
     const w = Math.max(1, memberCount) * 64 + 48;
     return {

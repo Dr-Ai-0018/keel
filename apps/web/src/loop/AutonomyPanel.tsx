@@ -354,7 +354,7 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
   const agents = useSociety((s) => s.agents);
   const config = useSociety((s) => s.autonomy);
   const support = useSociety((s) => s.autonomySupport);
-  const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
+  const members = useMemo(() => agents.filter((a) => a.role === "member" && !a.retired), [agents]);
   const [saving, setSaving] = useState(false);
   const bodyId = useId();
   const own = readItemAutonomy(item);

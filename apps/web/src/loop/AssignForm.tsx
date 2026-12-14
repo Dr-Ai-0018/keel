@@ -24,7 +24,7 @@ function roundHours(ms: number): number {
 
 export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent: boolean; disabled: boolean }) {
   const agents = useSociety((s) => s.agents);
-  const members = useMemo(() => agents.filter((a) => a.role === "member"), [agents]);
+  const members = useMemo(() => agents.filter((a) => a.role === "member" && !a.retired), [agents]);
   const memberId = useId();
   const timeoutId = useId();
   const [agentId, setAgentId] = useState(() => (item.owner && members.some((m) => m.id === item.owner) ? item.owner : (members[0]?.id ?? "")));

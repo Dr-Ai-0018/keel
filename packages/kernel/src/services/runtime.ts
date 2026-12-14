@@ -403,7 +403,7 @@ export class RuntimeService {
 
   taskMembers(): AgentDescriptor[] {
     return this.listAgents()
-      .filter((agent) => agent.role === "member" && !agent.unavailable && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .filter((agent) => agent.role === "member" && !agent.unavailable && !agent.retired && this.adapters.has(agent.adapter))
       .map((agent) => this.runningAgents.has(agent.id) ? { ...agent, status: "running" as const } : agent)
       .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
@@ -418,6 +418,7 @@ export class RuntimeService {
       return {
         id,
         unavailable: this.unavailable.get(id),
+        retired: this.registrationOrder.has(id) ? undefined : true,
         name: String(row.name),
         costTier: Number(row.cost_tier) as AgentDescriptor["costTier"],
         adapter: String(row.adapter) as AgentDescriptor["adapter"],
@@ -771,6 +772,9 @@ export class RuntimeService {
     if (!agent) {
       throw new KernelError(`Agent not registered: ${agentId}`, 400, "AGENT_NOT_FOUND");
     }
+    if (agent.retired) {
+      throw new KernelError(`Agent is not in the current member config: ${agentId}`, 400, "AGENT_RETIRED");
+    }
     const existingBefore = this.board.getItem(itemId);
     if (!existingBefore) {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
@@ -843,6 +847,9 @@ export class RuntimeService {
     const agent = this.getAgent(agentId);
     if (!agent) {
       throw new KernelError(`Agent not registered: ${agentId}`, 400, "AGENT_NOT_FOUND");
+    }
+    if (agent.retired) {
+      throw new KernelError(`Agent is not in the current member config: ${agentId}`, 400, "AGENT_RETIRED");
     }
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) {
@@ -1051,6 +1058,7 @@ export class RuntimeService {
     const { runId, agentId, prompt, options } = entry;
     const agent = this.getAgent(agentId);
     if (!agent) return this.rejectQueuedRun(entry, `Agent not registered: ${agentId}`);
+    if (agent.retired) return this.rejectQueuedRun(entry, `Agent is not in the current member config: ${agentId}`);
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) return this.rejectQueuedRun(entry, `No adapter registered for ${agent.adapter}`);
 
