@@ -373,9 +373,6 @@
   .field:hover:not(:disabled) {
     @apply border-ink-3;
   }
-  .field:focus-visible {
-    border-color: var(--color-intent);
-  }
   .field:disabled,
   .field[data-disabled] {
     @apply cursor-not-allowed border-line bg-surface-muted text-ink-3;

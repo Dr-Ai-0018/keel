@@ -52,8 +52,8 @@ export function ListView() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[980px] gap-6 px-4 pt-20 pb-5 md:px-6 lg:pr-[344px] xl:pr-6">
+    <div className="h-full overflow-y-auto lg:pr-[344px]">
+      <div className="mx-auto grid max-w-[980px] gap-6 px-4 pt-20 pb-5 md:px-6">
         <div className="min-w-0 space-y-6">
           {intent && (
             <section aria-labelledby="list-intent" className="rounded-[14px] border-[1.5px] border-intent bg-surface p-4">
