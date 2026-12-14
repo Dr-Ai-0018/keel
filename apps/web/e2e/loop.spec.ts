@@ -155,6 +155,7 @@ test("a stuck card moves next to the goal and the goal card, activity bar and as
   const card = page.getByRole("group", { name: `${title}，单击或按回车查看详情` });
   const reason = card.getByText("卡住了：需要先定接口返回体");
   await expect(reason).toBeVisible();
+  await expect(card.getByText("卡住了", { exact: true })).toBeVisible();
   const bar = page.locator("section[data-member-bar]");
   await expect(bar.locator("[data-member]").first()).toContainText("卡住了：「" + title + "」");
 
@@ -168,6 +169,10 @@ test("a stuck card moves next to the goal and the goal card, activity bar and as
     return range.getClientRects()[0]!.height;
   });
   expect(lineHeight).toBeGreaterThanOrEqual(12);
+
+  // The list says it the same way.
+  await page.getByRole("banner").getByRole("button", { name: "列表" }).click();
+  await expect(page.getByText("Claude · 卡住了", { exact: true })).toBeVisible();
 });
 
 test("run history that failed to load offers a retry", async ({ page }) => {
