@@ -50,10 +50,6 @@ function assertValidOwnerState(state: string, fieldName: string): asserts state 
   }
 }
 
-function isPrivilegedReleaser(actor: string): boolean {
-  return actor === "human-owner" || actor === "human" || actor === "tianqing-secretary" || actor.endsWith("-secretary");
-}
-
 export interface CreateItemInput {
   zone: BoardZone;
   kind: string;
@@ -138,6 +134,13 @@ export class BlackboardService {
     this.db = db;
     this.bus = bus;
     this.keelNodes = new KeelNodes(db);
+  }
+
+  /** People, the built-in secretary and agents registered with the secretary role may act on any card. */
+  private isPrivilegedReleaser(actor: string): boolean {
+    if (actor === "human-owner" || actor === "human" || actor === "tianqing-secretary") return true;
+    const row = this.db.prepare("SELECT role FROM agents WHERE id = ?").get(actor) as { role?: string } | undefined;
+    return row?.role === "secretary";
   }
 
   /** Run writes from other services in one transaction; records are broadcast after commit. */
@@ -581,7 +584,7 @@ export class BlackboardService {
     if (!existing) {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
-    if (existing.owner && existing.owner !== actor && !isPrivilegedReleaser(actor)) {
+    if (existing.owner && existing.owner !== actor && !this.isPrivilegedReleaser(actor)) {
       throw new KernelError(
         `Only current owner (${existing.owner}), human, or secretary can release slice ${itemId}.`,
         403,
@@ -603,7 +606,7 @@ export class BlackboardService {
     if (existing.status === "resolved") {
       throw new KernelError(`Slice ${itemId} is already resolved.`, 409, "ITEM_ALREADY_RESOLVED");
     }
-    if (existing.owner && existing.owner !== actor && !isPrivilegedReleaser(actor)) {
+    if (existing.owner && existing.owner !== actor && !this.isPrivilegedReleaser(actor)) {
       throw new KernelError(`Slice ${itemId} is owned by ${existing.owner}, not ${actor}.`, 403, "NOT_SLICE_OWNER");
     }
 

@@ -295,3 +295,14 @@ test("allocation profiles describe the actual run and rejection windows", async 
   assert.match(prompt, /latest 30 task runs/);
   assert.match(prompt, /rejections counts all recorded change requests/);
 });
+
+test("only agents registered as secretaries may release or submit someone else's card", (t) => {
+  const { kernel, item } = setup(t);
+  kernel.runtime.registerAgent({ id: "helper-secretary", name: "helper", role: "member", adapter: "mock", capabilities: [], status: "idle" });
+  kernel.runtime.registerAgent({ id: "notes", name: "notes", role: "secretary", adapter: "mock", capabilities: [], status: "idle" });
+  kernel.board.claimOwner(item.id, "author");
+  assert.throws(() => kernel.board.releaseOwner(item.id, "helper-secretary"), { statusCode: 403 });
+  assert.throws(() => kernel.board.submitItem(item.id, "helper-secretary", "draft"), { statusCode: 403 });
+  assert.equal(kernel.board.getItem(item.id)?.owner, "author");
+  assert.equal(kernel.board.releaseOwner(item.id, "notes", "idle").owner, null);
+});
