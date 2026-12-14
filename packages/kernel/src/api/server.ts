@@ -1,6 +1,7 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import type {
+  AgentDescriptor,
   ArtifactKind,
   AutonomyConfig,
   BudgetLimits,
@@ -52,6 +53,25 @@ async function readJsonBody(req: http.IncomingMessage, maxBytes: number): Promis
     throw new KernelError("Request body must be a JSON object", 400);
   }
   return parsed as Record<string, unknown>;
+}
+
+/**
+ * Fields the workbench may see. Launch settings (env, command, args, cwd) can carry
+ * credentials and host paths, so they stay inside the kernel.
+ */
+export function publicAgent(agent: AgentDescriptor): AgentDescriptor {
+  return {
+    id: agent.id,
+    name: agent.name,
+    adapter: agent.adapter,
+    role: agent.role,
+    capabilities: agent.capabilities,
+    status: agent.status,
+    costTier: agent.costTier,
+    defaultTimeoutMs: agent.defaultTimeoutMs,
+    queueLength: agent.queueLength,
+    unavailable: agent.unavailable,
+  };
 }
 
 function sendJson(req: http.IncomingMessage, res: http.ServerResponse, statusCode: number, data: unknown): void {
@@ -674,7 +694,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
       }
 
       if (method === "GET" && pathname === "/api/agents") {
-        sendJson(req, res, 200, { agents: kernel.runtime.listAgents() });
+        sendJson(req, res, 200, { agents: kernel.runtime.listAgents().map(publicAgent) });
         return;
       }
 
