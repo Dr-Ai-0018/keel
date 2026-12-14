@@ -721,6 +721,8 @@ export const en = {
   "itemNode.approvals": " approvals",
   "itemNode.readyForYourReviewAfterAMajorityApproves": "Ready for your review after a majority approves",
   "itemNode.taskLocked": "Task locked",
+  "itemNode.stuckBecause": "Stuck: {value1}",
+  "itemNode.stuckNoReason": "Stuck; open it to see why",
   "itemNode.createdBy": "Created by {author}",
   "itemNode.assigned": " assigned",
   "restNode.idleMembers": "Idle members",

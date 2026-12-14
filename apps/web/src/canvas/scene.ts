@@ -38,6 +38,8 @@ export interface SceneContextValue {
   attention: Map<string, SecretaryBriefing>;
   /** Cards with something waiting on you, and whether it is stuck (red) or just waiting. */
   needs: Map<string, NeedsTone>;
+  /** Stuck cards and why, in the member's words; empty when nobody said. */
+  blockedReasons: Map<string, string>;
   progress: TaskProgress;
   agentsById: Map<string, AgentDescriptor>;
   running: Record<string, AgentRun>;

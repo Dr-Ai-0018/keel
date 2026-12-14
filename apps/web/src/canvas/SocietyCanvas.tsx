@@ -1,5 +1,6 @@
 import { t, useLanguage } from "../lib/i18n";
 import { ZONE_META } from "../lib/labels";
+import { briefingText } from "../lib/autonomy";
 import { readItemLinks, type BoardItem, type SecretaryBriefing } from "@keel/shared";
 import {
   Background,
@@ -294,6 +295,10 @@ export function SocietyCanvas({
 
   const ui = useUi();
   const paneRef = useRef<HTMLDivElement>(null);
+  /** Zoomed far out, the words that matter (status, why it is stuck) are scaled back up to stay readable. */
+  const keyScale = useCallback((zoom: number) => {
+    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));
+  }, []);
   /**
    * The room taken by what floats over the ground: the assistant in the top-right corner
    * and the member bar in the bottom-left. Each gives up whichever strip costs less
@@ -365,10 +370,11 @@ export function SocietyCanvas({
         y = Math.max(top - rect.y * zoom, Math.min(y, floor - (rect.y + rect.height) * zoom));
       }
       fitted.current = true;
+      keyScale(zoom);
       void flow.setViewport({ x, y, zoom });
     });
     return () => cancelAnimationFrame(frame);
-  }, [nodes, flow, insets, narrow]);
+  }, [nodes, flow, insets, narrow, keyScale]);
 
   const members = useMemo(() => membersOf(agents), [agents]);
   const runs = useSociety((s) => s.runs);
@@ -428,17 +434,31 @@ export function SocietyCanvas({
       needsYou: needs.count,
     };
   }, [itemList, items, ranks, stages, doneCount, needs]);
+  // Why each stuck card is stuck: the member's own words, else what the assistant wrote about it.
+  const events = useSociety((s) => s.events);
+  const blockedReasons = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of itemList) {
+      if (!isBlocked(item)) continue;
+      const said = [...events].reverse().find((e) => e.kind === "task.blocked" && e.refId === item.id)?.payload.reason;
+      const told = attention.get(item.id);
+      const reason = typeof said === "string" && said.trim() ? said.trim() : told?.triggerKind === "task.blocked" ? briefingText(told.summary) : "";
+      map.set(item.id, reason);
+    }
+    return map;
+  }, [itemList, events, attention]);
   const scene = useMemo(
-    () => ({ level, attention, needs: needs.byItem, progress, agentsById, running, items, latestRuns, queues }),
-    [level, attention, needs.byItem, progress, agentsById, running, items, latestRuns, queues, language],
+    () => ({ level, attention, needs: needs.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues }),
+    [level, attention, needs.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, language],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {
+    keyScale(viewport.zoom);
     setLevel((current) => {
       const next = zoomLevelOf(viewport.zoom);
       return next === current ? current : next;
     });
-  }, []);
+  }, [keyScale]);
 
   const onNodeDragStop = useCallback((_: unknown, _node: AnyFlowNode, dragged: AnyFlowNode[]) => {
     setManual((current) => {
@@ -506,7 +526,7 @@ export function SocietyCanvas({
 
   return (
     <SceneContext.Provider value={scene}>
-      <div ref={paneRef} className="h-full w-full" onKeyDown={onKeyDown}>
+      <div ref={paneRef} className="h-full w-full" data-level={level} onKeyDown={onKeyDown}>
         <ReactFlow<AnyFlowNode, Edge>
           nodes={nodes}
           edges={edges as Edge[]}

@@ -62,7 +62,7 @@ function ProgressLine() {
     );
 
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 border-t border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
+    <div className="keel-key mt-2 flex flex-wrap items-center gap-x-1.5 border-t border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
       <span>{t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) })}</span>
       <span aria-hidden="true">·</span>
       <span>{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>

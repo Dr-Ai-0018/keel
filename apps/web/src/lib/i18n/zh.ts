@@ -719,6 +719,8 @@ export const zh = {
   "itemNode.approvals": " 支持",
   "itemNode.readyForYourReviewAfterAMajorityApproves": "过半后交你审议",
   "itemNode.taskLocked": "任务已锁定",
+  "itemNode.stuckBecause": "卡住了：{value1}",
+  "itemNode.stuckNoReason": "卡住了，打开看看原因",
   "itemNode.createdBy": "由 {author} 写下",
   "itemNode.assigned": " 持有",
   "restNode.idleMembers": "空闲成员",

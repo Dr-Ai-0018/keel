@@ -31,35 +31,51 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
 
 function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
   const { item } = data;
-  const { level, attention, needs, agentsById, latestRuns } = useScene();
+  const { level, attention, needs, blockedReasons, agentsById, latestRuns } = useScene();
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
   const chip = cardStatus(item, latestRuns.get(item.id));
   const briefing = attention.get(item.id);
   const waitingOnYou = needs.get(item.id);
   const faded = item.status === "superseded" || item.status === "archived";
+  // Stuck cards stand out at every zoom: red frame, pale red ground, and why.
+  const reason = blockedReasons.get(item.id);
+  const stuck = reason !== undefined;
 
   return (
     <div
       className={`keel-node relative rounded-[var(--radius-card)] border px-3 pt-2.5 pb-3 transition-[border-color,box-shadow] duration-150 ${
-        faded ? "border-dashed border-line-strong bg-surface-muted" : "border-line bg-surface shadow-[var(--shadow-card)]"
-      } ${selected ? "border-ink-3" : ""}`}
+        stuck
+          ? "border-2 border-danger bg-danger-soft shadow-[var(--shadow-card)]"
+          : faded
+            ? "border-dashed border-line-strong bg-surface-muted"
+            : "border-line bg-surface shadow-[var(--shadow-card)]"
+      } ${selected && !stuck ? "border-ink-3" : ""}`}
       style={{ width: NODE_W }}
     >
       {waitingOnYou && <Beacon tone={waitingOnYou} />}
       <SideHandles />
-      <div className="flex items-center gap-1.5 text-label text-ink-3">
+      <div className="flex flex-wrap items-center gap-1.5 text-label text-ink-3">
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
         <span>{kindLabel(item)}</span>
         {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label={t("itemNode.taskLocked")} />}
         <span className="ml-auto flex items-center gap-1">
-          {item.zone === "tasks" && <SelfClaimMark item={item} compact />}
-          {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
+          {item.zone === "tasks" && level !== "overview" && <SelfClaimMark item={item} compact />}
+          {chip && (
+            <span className="keel-key inline-flex">
+              <Chip tone={chip.tone}>{chip.text}</Chip>
+            </span>
+          )}
         </span>
       </div>
       <div className={`mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
         {item.title}
       </div>
+      {stuck && (
+        <p className="keel-key mt-1.5 line-clamp-2 text-label leading-snug font-medium text-danger">
+          {reason ? t("itemNode.stuckBecause", { value1: reason }) : t("itemNode.stuckNoReason")}
+        </p>
+      )}
       {level !== "overview" && item.summary && (
         <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : "line-clamp-2"}`}>
           {item.summary}
@@ -74,7 +90,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
           {item.filePath && <span className="w-full truncate font-mono text-meta">{item.filePath}</span>}
         </div>
       )}
-      {briefing && level !== "overview" && (
+      {briefing && !stuck && level !== "overview" && (
         <div className="mt-2 text-label text-attention">{t("itemNode.assistant")}{briefing.headline}</div>
       )}
     </div>

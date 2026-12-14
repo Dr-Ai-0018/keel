@@ -154,6 +154,10 @@
 .react-flow__node.dragging {
   cursor: grabbing;
 }
+/* Zoomed far out, status, why a card is stuck and the goal's progress are scaled back up (set from the canvas zoom). */
+[data-level="overview"] .keel-key {
+  zoom: var(--key-scale, 1);
+}
 /* A card that changes place (gets stuck, is finished) slides there instead of jumping. */
 .keel-ground .react-flow__node:not(.dragging) {
   transition: transform 450ms cubic-bezier(0.2, 0.7, 0.2, 1);
