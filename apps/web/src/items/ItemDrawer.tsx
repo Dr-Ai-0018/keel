@@ -151,9 +151,9 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         )}
       </dl>
 
-      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">{t("itemDrawer.recentTaskActivity")}</h3>
+      <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">{t("itemDrawer.recentTaskActivity", { value1: kindLabel(item) })}</h3>
       <button type="button" className="mb-2 text-label text-intent underline underline-offset-2" onClick={() => ui.openActivity({ kind: "item", id: itemId })}>
-        {t("itemDrawer.viewThisTaskInActivity")}
+        {t("itemDrawer.viewThisTaskInActivity", { value1: kindLabel(item).toLocaleLowerCase() })}
       </button>
       {history.length === 0 ? (
         <p className="text-body text-ink-3">{t("itemDrawer.noRelatedActivityInTheRecentEventWindow")}</p>
