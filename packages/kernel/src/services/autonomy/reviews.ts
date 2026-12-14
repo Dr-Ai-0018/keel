@@ -14,6 +14,7 @@ import type { RunTokenContext } from "../runtime.ts";
 import { submissionRef } from "../blackboard.ts";
 import { repeatWindowMs } from "../availability.ts";
 import type { AutonomyContext } from "./context.ts";
+import { findEnvironmentProblem } from "./acceptance-environment.ts";
 import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
@@ -326,14 +327,21 @@ export class ReviewService {
     const exit = result.exitCode ?? "超时";
     const lastLine = tail.trim().split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 200) ?? "";
     this.climbAcceptanceLadder(fresh, `${command} 退出码 ${exit}${lastLine ? `：${lastLine}` : ""}`,
-      `自动验收没通过（${command}，退出码 ${exit}）。请修好后重新提交。输出末尾：\n${tail}`);
+      `自动验收没通过（${command}，退出码 ${exit}）。请修好后重新提交。输出末尾：\n${tail}`,
+      findEnvironmentProblem(result.output));
   }
 
   /**
    * A failed acceptance check does not count as a review rejection. The author retries at depth high, then max;
    * the third failure hands the task to a fallback member; a failure after that, or no budget, goes to a person.
+   * A failure caused by the machine rather than the code goes to a person straight away.
    */
-  private climbAcceptanceLadder(item: BoardItem, reason: string, comment: string): void {
+  private climbAcceptanceLadder(
+    item: BoardItem,
+    reason: string,
+    comment: string,
+    environment: { label: string; line: string } | null = null,
+  ): void {
     const actor = "tianqing-secretary";
     const { board, budget } = this.context;
     const author = this.submissionAuthor(item);
@@ -352,6 +360,9 @@ export class ReviewService {
       const stopped = board.amendItem({ itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceLadder: ladder } });
       this.escalateReviewToHuman(stopped, actor, `${why}请决定如何继续。\n${describeAttempts(attempts)}\n\n${comment}`, rejectionCount);
     };
+    if (environment) {
+      return stop(`自动验收没通过，看起来是运行环境的问题（${environment.label}），不是代码的问题，让成员重做也修不好（出错的那一行：${environment.line}）。`);
+    }
     if (ongoing?.handedTo) return stop(`接手的 ${author} 提交后自动验收仍没通过，一共 ${attempts.length} 次。`);
     if (budget.isExhausted()) return stop(`自动验收没通过 ${attempts.length} 次，预算已用完，不再加码。`);
     if (attempts.length >= 3 && !fallback) return stop(`自动验收没通过 ${attempts.length} 次，找不到可以接手的成员。`);

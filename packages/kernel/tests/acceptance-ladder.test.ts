@@ -180,3 +180,15 @@ test("a fallback member that cannot start leaves the decision to a person", asyn
   assert.equal(fresh.ownerState, "waiting");
   assert.equal(ladder(item)?.next, "human");
 });
+
+test("a check that fails because of the machine goes to a person without a deeper retry", async (context) => {
+  const { kernel, runs, task, until, decisions, ladder } = setup(context, ["local", "codex-member"]);
+  const item = task(`node -e "console.log('Error: writing C:/deep/node_modules/.state/x.published'); console.log('系统找不到指定的路径。 (os error 3)'); process.exit(1)"`);
+  kernel.runtime.assignItem(item.id, "local");
+  await until(() => decisions().length > 0);
+  assert.deepEqual(runs.map((run) => run.agent), ["local"]);
+  assert.match(decisions()[0]!.summary, /运行环境的问题（路径太长或目录不存在）/);
+  assert.match(decisions()[0]!.summary, /os error 3/);
+  assert.equal(ladder(item)?.next, "human");
+  assert.equal(kernel.board.getItem(item.id)?.owner, "local");
+});
