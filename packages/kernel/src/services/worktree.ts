@@ -707,17 +707,31 @@ export class WorktreeService {
   }
 
   removeWorktree(itemId: string, workspaceDir: string, reason: "merged" | "abandoned" = "abandoned"): boolean {
-    const info = this.findOrRecoverWorktree(itemId, workspaceDir);
+    // A copy whose folder is gone but whose cleanup failed earlier stays cached so it can be retried.
+    const info = this.findOrRecoverWorktree(itemId, workspaceDir) ?? this.activeWorktrees.get(itemId) ?? null;
     if (!info) {
       return false;
     }
 
+    const failed: string[] = [];
+    const step = (label: string, args: string[]) => {
+      const result = runGit(info.repoRoot, args);
+      if (result.status !== 0) failed.push(`${label}：${(result.stderr || result.stdout || "git 未返回原因").slice(0, 300)}`);
+    };
     if (fs.existsSync(info.path)) {
-      const removed = runGit(info.repoRoot, ["worktree", "remove", ...(reason === "merged" ? [] : ["--force"]), info.path]);
-      if (removed.status !== 0) return false;
+      step("移除工作副本", ["worktree", "remove", ...(reason === "merged" ? [] : ["--force"]), info.path]);
     }
-    runGit(info.repoRoot, ["worktree", "prune"]);
-    runGit(info.repoRoot, ["branch", reason === "merged" ? "-d" : "-D", info.branch]);
+    if (failed.length === 0) {
+      step("清理工作副本登记", ["worktree", "prune"]);
+      if (runGit(info.repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${info.branch}`]).status === 0) {
+        step(`删除分支 ${info.branch}`, ["branch", reason === "merged" ? "-d" : "-D", info.branch]);
+      }
+    }
+    if (failed.length > 0) {
+      this.board.flagHighlight(itemId, "tianqing-secretary",
+        `任务工作副本没有清理干净，请手动检查：\n${failed.join("\n")}`);
+      return false;
+    }
 
     this.activeWorktrees.delete(itemId);
     this.board.appendEvent(

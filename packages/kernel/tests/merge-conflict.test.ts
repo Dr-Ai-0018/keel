@@ -87,3 +87,30 @@ test("a conflict whose owner cannot be woken counts as an attempt and goes to a 
   assert.equal(kernel.board.getItem(divergence.id)?.payload.escalationPath, "human");
   assert.match(String(kernel.board.getItem(divergence.id)?.payload.escalationReason), /member offline/);
 });
+
+test("removing a working copy reports a branch that could not be deleted and can be retried", (context) => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "keel-cleanup-"));
+  context.after(() => {
+    for (const folder of [repo, `${repo}-worktrees`]) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+  });
+  runGit(repo, ["init", "-q", "-b", "main"]);
+  runGit(repo, ["config", "user.name", "Tester"]);
+  runGit(repo, ["config", "user.email", "test@example.org"]);
+  fs.writeFileSync(path.join(repo, "README.md"), "start\n");
+  runGit(repo, ["add", "."]);
+  runGit(repo, ["commit", "-qm", "initial"]);
+  const { kernel, item } = setup(context, repo);
+  const copy = kernel.worktree.ensureWorktree(kernel.board.getItem(item.id)!, repo)!;
+  fs.writeFileSync(path.join(copy.path, "note.txt"), "not merged\n");
+  runGit(copy.path, ["add", "."]);
+  runGit(copy.path, ["commit", "-qm", "unmerged work"]);
+
+  assert.equal(kernel.worktree.removeWorktree(item.id, repo, "merged"), false);
+  assert.equal(kernel.board.latestItemEvent(item.id, "worktree.removed"), null);
+  assert.match(String(kernel.board.latestItemEvent(item.id, "highlight.flagged")?.payload.note), /删除分支/);
+  assert.ok(runGit(repo, ["branch", "--list", copy.branch]));
+
+  assert.equal(kernel.worktree.removeWorktree(item.id, repo, "abandoned"), true);
+  assert.equal(runGit(repo, ["branch", "--list", copy.branch]), "");
+  assert.ok(kernel.board.latestItemEvent(item.id, "worktree.removed"));
+});
