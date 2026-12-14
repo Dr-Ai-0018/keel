@@ -9,6 +9,7 @@ export type Activity =
   | { kind: "working"; itemId: string }
   | { kind: "reading"; itemId: string }
   | { kind: "running" }
+  | { kind: "blocked"; itemId: string }
   | { kind: "submitted"; itemId: string }
   | { kind: "holding"; itemId: string }
   | { kind: "error" }
@@ -30,8 +31,15 @@ export function activityOf(
     return { kind: "reading", itemId: target };
   }
   let held: string | null = null;
-  for (const item of items.values()) if (item.owner === agent.id && item.status === "active") held = item.id;
+  let stuck: string | null = null;
+  for (const item of items.values()) {
+    if (item.owner !== agent.id || item.status !== "active") continue;
+    held = item.id;
+    if (item.ownerState === "waiting") stuck = item.id;
+  }
   if (run) return { kind: "running" };
+  // A stuck card outranks anything else the member holds: it is the one waiting on you.
+  if (stuck) return { kind: "blocked", itemId: stuck };
   if (held) return awaitingReview(items.get(held)!) ? { kind: "submitted", itemId: held } : { kind: "holding", itemId: held };
   if (agent.status === "error") return { kind: "error" };
   return { kind: "idle" };

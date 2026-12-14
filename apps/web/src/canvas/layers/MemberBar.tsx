@@ -29,6 +29,8 @@ export function statusText(activity: Activity, title: (id: string) => string): s
       return t("memberBar.working", { value1: title(activity.itemId) });
     case "reading":
       return t("memberBar.reading", { value1: title(activity.itemId) });
+    case "blocked":
+      return t("memberBar.blocked", { value1: title(activity.itemId) });
     case "submitted":
       return t("memberBar.submitted", { value1: title(activity.itemId) });
     case "holding":
@@ -47,6 +49,7 @@ const DOT: Partial<Record<Activity["kind"], string>> = {
   reviewing: "bg-decision keel-breathe",
   reading: "bg-read keel-breathe",
   running: "bg-read keel-breathe",
+  blocked: "bg-danger",
   submitted: "bg-attention",
   holding: "bg-write",
   error: "bg-danger",
@@ -71,7 +74,10 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
 
   const today = dayKey(Date.now());
   const title = (id: string) => items.get(id)?.title ?? id;
-  const shown = showAll ? members : members.slice(0, SHOWN);
+  const activities = new Map(members.map((agent) => [agent.id, activityOf(agent, items, running, runs)]));
+  // Whoever is stuck comes first, so they are never folded away under "+N".
+  const ordered = [...members].sort((a, b) => Number(activities.get(b.id)!.kind === "blocked") - Number(activities.get(a.id)!.kind === "blocked"));
+  const shown = showAll ? ordered : ordered.slice(0, SHOWN);
   const hidden = members.length - shown.length;
   const toggleCompact = () => {
     const next = !compact;
@@ -80,7 +86,8 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
   };
 
   const rows = shown.map((agent) => {
-    const activity = activityOf(agent, items, running, runs);
+    const activity = activities.get(agent.id)!;
+    const stuck = activity.kind === "blocked";
     const queued = queues.get(agent.id) ?? 0;
     const status = `${statusText(activity, title)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
     const day = tallyOn(tally, agent.id, today);
@@ -109,13 +116,15 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
           aria-label={t("memberBar.locate", { value1: name, value2: status, value3: stats })}
           title={compact ? t("memberBar.nameStatus", { value1: name, value2: status }) : undefined}
           onClick={() => onPick(agent.id, activity)}
-          className={`flex w-full items-center rounded-[8px] text-left hover:bg-ink/[0.04] focus-visible:outline-2 focus-visible:outline-intent ${compact ? "p-1" : "gap-2.5 px-2 py-1.5"}`}
+          className={`flex w-full items-center text-left focus-visible:outline-2 focus-visible:outline-intent ${
+            stuck ? "bg-danger-soft ring-1 ring-danger/40 hover:bg-danger-soft/70" : "hover:bg-ink/[0.04]"
+          } ${compact ? "rounded-full p-1" : "gap-2.5 rounded-[8px] px-2 py-1.5"}`}
         >
           {avatar}
           {!compact && (
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body leading-tight font-medium text-ink">{name}</span>
-              <span className="block truncate text-label leading-snug text-ink-2">{status}</span>
+              <span className={`block truncate text-label leading-snug ${stuck ? "font-medium text-danger" : "text-ink-2"}`}>{status}</span>
               <span className="block truncate text-meta leading-snug text-ink-3 tabular-nums">{stats}</span>
             </span>
           )}

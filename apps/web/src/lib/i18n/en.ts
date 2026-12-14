@@ -120,6 +120,7 @@ export const en = {
   "memberBar.working": "Working on “{value1}”",
   "memberBar.reading": "Reading “{value1}”",
   "memberBar.holding": "Holds “{value1}”",
+  "memberBar.blocked": "Stuck on “{value1}”",
   "memberBar.submitted": "Handed in “{value1}”, awaiting review",
   "memberBar.running": "Woken up, running",
   "memberBar.error": "Hit an error; not taking work",

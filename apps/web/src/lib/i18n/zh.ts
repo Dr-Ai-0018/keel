@@ -118,6 +118,7 @@ export const zh = {
   "memberBar.working": "在做「{value1}」",
   "memberBar.reading": "在看「{value1}」",
   "memberBar.holding": "持有「{value1}」",
+  "memberBar.blocked": "卡住了：「{value1}」",
   "memberBar.submitted": "交了「{value1}」，等审核",
   "memberBar.running": "被唤醒，正在运行",
   "memberBar.error": "出错了，暂停接单",
