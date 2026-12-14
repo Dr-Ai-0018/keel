@@ -1,0 +1,42 @@
+[
+  {
+    "id": "live-output-redact",
+    "title": "实时推送的输出片段也隐藏密钥",
+    "summary": "运行结束写库时，输出已经用 storedRunText 隐藏了密钥（packages/kernel/src/services/run-output.ts），但运行中通过 RunOutputBuffer.flush 推送的 run.output 事件仍是原文，网页实时面板会看到密钥原文。改成推送前也隐藏密钥（复用 redactHostSecrets），注意密钥可能被切在两个片段之间：至少保证同一片段内的密钥被隐藏，并在测试里写清楚跨片段的处理方式。在 packages/kernel/tests/run-record-text.test.ts 补测试。只改允许的文件，不改其他源码，不装新依赖。完成后运行验收命令，通过后用 keel submit 提交。",
+    "allowedPaths": ["packages/kernel/src/services/run-output.ts", "packages/kernel/tests/run-record-text.test.ts"],
+    "acceptanceCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter @keel/kernel typecheck && cd packages/kernel && node --import ./tests/setup.ts --test tests/run-record-text.test.ts",
+    "timeoutMs": 2400000
+  },
+  {
+    "id": "stash-warn-once",
+    "title": "放不回的合并暂存只提示一次",
+    "summary": "内核每次启动都会在 restoreLeftoverStashes（packages/kernel/src/services/worktree.ts）里尝试放回上次合并时暂存的主目录改动；放不回时会给卡片加一条秘书提示。现在每次启动都会重复加同一条提示。改成同一个暂存项（按 hash）放不回时只提示一次，重启后不再重复；放回成功的提示不受影响。在 packages/kernel/tests/worktree-recovery.test.ts 补测试：连续两次启动，同一个放不回的暂存只出现一条提示。只改允许的文件，不装新依赖。完成后运行验收命令，通过后用 keel submit 提交。",
+    "allowedPaths": ["packages/kernel/src/services/worktree.ts", "packages/kernel/tests/worktree-recovery.test.ts"],
+    "acceptanceCommand": "pnpm install --offline --frozen-lockfile && pnpm --filter @keel/kernel typecheck && cd packages/kernel && node --import ./tests/setup.ts --test tests/worktree-recovery.test.ts",
+    "timeoutMs": 2400000
+  },
+  {
+    "id": "rename-source",
+    "title": "改名的文件显示从哪个文件改名",
+    "summary": "卡片的改动文件列表里，改名的文件只显示新路径和“改名”，看不出原来叫什么。在共享类型 WorkingFile（packages/shared/src/index.ts）加可选字段 from（原路径），packages/kernel/src/services/file-radar.ts 解析 git diff --name-status 的改名行时填上；网页 apps/web/src/loop/WorkingFiles.tsx 在改名的文件旁显示“从 原路径 改名”，中英文案分别加在 apps/web/src/lib/i18n/zh.ts 和 en.ts（占位符用单花括号，如 {value1}）。readWorkingFiles 要兼容没有 from 的旧数据。在 packages/kernel/tests/file-radar.test.ts 补改名的测试。只改允许的文件，不装新依赖。完成后运行验收命令，通过后用 keel submit 提交。",
+    "allowedPaths": ["packages/shared/src/index.ts", "packages/kernel/src/services/file-radar.ts", "packages/kernel/tests/file-radar.test.ts", "apps/web/src/loop/WorkingFiles.tsx", "apps/web/src/lib/i18n/zh.ts", "apps/web/src/lib/i18n/en.ts"],
+    "acceptanceCommand": "pnpm install --offline --frozen-lockfile && pnpm typecheck && pnpm --filter @keel/web check:i18n && cd packages/kernel && node --import ./tests/setup.ts --test tests/file-radar.test.ts",
+    "timeoutMs": 2400000
+  },
+  {
+    "id": "readme-radar",
+    "title": "README 补撞车雷达说明",
+    "summary": "在 README.md 的“工作台”一节末尾加一个小节“### 撞车提醒”，用大白话说明：卡片在做时画布上会冒出它正在改的文件；两张还没合入的卡改到同一个文件时文件变橙、秘书提醒一次；只提醒不暂停，抽屉里“改动的文件”可以点开看具体改动。依据 packages/kernel/src/services/file-radar.ts 和 apps/web/src/loop/WorkingFiles.tsx 的真实行为写，不写没实现的功能，不写开发代号。只改 README.md。完成后运行验收命令，通过后用 keel submit 提交。",
+    "allowedPaths": ["README.md"],
+    "acceptanceCommand": "node -e \"const s=require('fs').readFileSync('README.md','utf8');if(!s.includes('### 撞车提醒'))process.exit(1)\"",
+    "timeoutMs": 1800000
+  },
+  {
+    "id": "readme-ladder",
+    "title": "README 补失败加码台阶说明",
+    "summary": "在 README.md 的“工作台”一节末尾加一个小节“### 失败后怎么加码”，用大白话说明：卡片验收或审核没过时，先让同一个成员接着原对话加深思考重做，再不行再加深一档，然后换更强的成员，最后交给人；每一步在卡片上都看得到。依据内核真实实现写（搜索 rerunAfterChanges、acceptance ladder 相关代码），不写没实现的功能，不写开发代号。只改 README.md。完成后运行验收命令，通过后用 keel submit 提交。",
+    "allowedPaths": ["README.md"],
+    "acceptanceCommand": "node -e \"const s=require('fs').readFileSync('README.md','utf8');if(!s.includes('### 失败后怎么加码'))process.exit(1)\"",
+    "timeoutMs": 1800000
+  }
+]
