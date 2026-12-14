@@ -158,9 +158,10 @@
 [data-level="overview"] .keel-key {
   zoom: var(--key-scale, 1);
 }
-/* Card titles too, a little less, so a two-line title still fits the card. */
+/* Card titles too, a little less and on one line, so the card keeps its height and does not cover the next one. */
 [data-level="overview"] .keel-title {
   zoom: var(--title-scale, 1);
+  -webkit-line-clamp: 1;
 }
 /* A card that changes place (gets stuck, is finished) slides there instead of jumping. */
 .keel-ground .react-flow__node:not(.dragging) {

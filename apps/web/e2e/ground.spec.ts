@@ -41,6 +41,16 @@ test("the canvas opens with readable tasks and the project goal before fitting e
   const zoomNow = async () => Number(/scale\(([\d.]+)\)/.exec((await page.locator(".react-flow__viewport").getAttribute("style")) ?? "")![1]);
   expect(await zoomNow()).toBeGreaterThanOrEqual(0.35);
   await expect.poll(titleSize).toBeGreaterThanOrEqual(10);
+  // The bigger titles stay on one line, so no card grows over the next.
+  const overlaps = await page.locator(".react-flow__node-item").evaluateAll((els) => {
+    const r = els.map((el) => el.getBoundingClientRect());
+    let n = 0;
+    for (let i = 0; i < r.length; i += 1)
+      for (let j = i + 1; j < r.length; j += 1)
+        if (r[i]!.left < r[j]!.right && r[i]!.right > r[j]!.left && r[i]!.top < r[j]!.bottom && r[i]!.bottom > r[j]!.top) n += 1;
+    return n;
+  });
+  expect(overlaps).toBe(0);
   // Zoomed all the way out, members are still big enough to tell apart.
   const tokens = page.locator("[data-agent] > span");
   await expect(tokens.first()).toBeVisible();
