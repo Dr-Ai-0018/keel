@@ -1050,13 +1050,9 @@ export class RuntimeService {
   private async executeRun(entry: QueuedRunEntry): Promise<RunResult> {
     const { runId, agentId, prompt, options } = entry;
     const agent = this.getAgent(agentId);
-    if (!agent) {
-      return { runId, agentId, ok: false, output: "", error: `Agent not registered: ${agentId}`, durationMs: 0 };
-    }
+    if (!agent) return this.rejectQueuedRun(entry, `Agent not registered: ${agentId}`);
     const adapter = this.adapters.get(agent.adapter);
-    if (!adapter) {
-      return { runId, agentId, ok: false, output: "", error: `No adapter registered for ${agent.adapter}`, durationMs: 0 };
-    }
+    if (!adapter) return this.rejectQueuedRun(entry, `No adapter registered for ${agent.adapter}`);
 
     const purpose: RunPurpose = options.purpose ?? "task";
     const effectiveResumeSessionId =
@@ -1067,11 +1063,7 @@ export class RuntimeService {
 
     const sessionLockKey = effectiveResumeSessionId ? `${agent.adapter}:${effectiveResumeSessionId}` : null;
     if (sessionLockKey && this.activeSessions.has(sessionLockKey)) {
-      const error = `Session ${sessionLockKey} already has an active run.`;
-      this.db
-        .prepare(`UPDATE runs SET status = 'failed', error = ?, finished_at = ?, duration_ms = 0 WHERE id = ?`)
-        .run(error, new Date().toISOString(), runId);
-      return { runId, agentId, ok: false, output: "", error, durationMs: 0 };
+      return this.rejectQueuedRun(entry, `Session ${sessionLockKey} already has an active run.`);
     }
     if (sessionLockKey) {
       this.activeSessions.add(sessionLockKey);
@@ -1110,6 +1102,29 @@ export class RuntimeService {
       this.abortControllers.delete(runId);
       if (sessionLockKey) this.activeSessions.delete(sessionLockKey);
     }
+  }
+
+  /**
+   * A queued run that cannot start still closes its record, releases its budget reservation
+   * and reports the failure, so retries, hand-offs and review recovery run as for any failure.
+   */
+  private rejectQueuedRun(entry: QueuedRunEntry, error: string): RunResult {
+    const { runId, agentId, options } = entry;
+    const purpose: RunPurpose = options.purpose ?? "task";
+    this.db
+      .prepare(`UPDATE runs SET status = 'failed', error = ?, finished_at = ?, duration_ms = 0 WHERE id = ?`)
+      .run(error, new Date().toISOString(), runId);
+    this.budget?.settle(runId);
+    this.board.appendEvent(
+      agentId,
+      "run.finished",
+      {
+        runId, ok: false, purpose, state: "failed", sessionId: null, error, durationMs: 0,
+        summary: error.slice(0, 400), submitted: false, notStarted: true,
+      },
+      options.sliceId ?? null,
+    );
+    return { runId, agentId, ok: false, output: "", error, durationMs: 0 };
   }
 
   private activateRun(entry: QueuedRunEntry, purpose: RunPurpose) {
