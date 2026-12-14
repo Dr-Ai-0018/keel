@@ -152,7 +152,7 @@ test("a self-claimable card is marked on the canvas and the list; with autonomy 
   await expect(node).toContainText("可主动认领");
   await expect(node.getByTitle(/项目自治已关闭/)).toBeVisible();
   await page.getByRole("button", { name: "列表", exact: true }).click();
-  await expect(page.getByRole("button", { name: new RegExp(title) })).toContainText("可主动认领");
+  await expect(page.getByRole("main").getByRole("button", { name: new RegExp(title) })).toContainText("可主动认领");
 });
 
 test("escalation: two send-backs open a divergence, reachable from the card", async ({ page }) => {

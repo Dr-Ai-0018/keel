@@ -72,6 +72,8 @@ test("finished tasks fold into a pile, one click opens a card, and every count o
   const cards = page.locator(".react-flow__node-item");
   const done = cards.getByText("任务与活动记录", { exact: true });
   await expect(done).toHaveCount(0);
+  // Lines from the folded cards now start at the pile instead of vanishing.
+  await expect(page.locator('.react-flow__edge[data-id*="done-stack"]').first()).toBeAttached();
   const pile = page.getByRole("button", { name: /^已完成 \d+ 张任务，点开查看$/ });
   await pile.dispatchEvent("click");
   await expect(done).toHaveCount(1);
@@ -95,6 +97,22 @@ test("finished tasks fold into a pile, one click opens a card, and every count o
   // A single click on a card opens it.
   await cards.getByText("路线图", { exact: true }).click();
   await expect(page.getByRole("dialog", { name: "路线图" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "路线图" })).toHaveCount(0);
+
+  // The newest line of the folded activity bar takes you to its card.
+  const viewport = page.locator(".react-flow__viewport");
+  const latest = page.getByRole("region", { name: "活动记录" }).getByTitle("跳到这张卡");
+  if (await latest.count()) {
+    // Look somewhere else first, so the jump has somewhere to go.
+    await page.mouse.move(700, 500);
+    await page.mouse.down();
+    await page.mouse.move(200, 150, { steps: 4 });
+    await page.mouse.up();
+    const before = await viewport.getAttribute("style");
+    await latest.click();
+    await expect.poll(() => viewport.getAttribute("style")).not.toBe(before);
+  }
 });
 
 test("a live write draws a pulse with a travelling dot", async ({ page, request }) => {

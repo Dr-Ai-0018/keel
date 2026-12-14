@@ -150,6 +150,24 @@ test("a stuck card moves next to the goal and the goal card, activity bar and as
   const stuck = distance((await page.getByRole("group", { name: `${title}，单击或按回车查看详情` }).boundingBox())!);
   const boxes = await page.locator(".react-flow__node-item").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
   for (const box of boxes.filter(inArea)) expect(distance(box)).toBeGreaterThanOrEqual(stuck - 1);
+
+  // The card says why, and the member holding it heads the member bar in red.
+  const card = page.getByRole("group", { name: `${title}，单击或按回车查看详情` });
+  const reason = card.getByText("卡住了：需要先定接口返回体");
+  await expect(reason).toBeVisible();
+  const bar = page.locator("section[data-member-bar]");
+  await expect(bar.locator("[data-member]").first()).toContainText("卡住了：「" + title + "」");
+
+  // Zoomed all the way out, the reason is still big enough to read.
+  await page.getByRole("button", { name: "适配全部" }).click();
+  await page.waitForTimeout(800);
+  // Height of one line of the text as drawn on screen (the text is set with a 1.375 line height).
+  const lineHeight = await reason.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    return range.getClientRects()[0]!.height;
+  });
+  expect(lineHeight).toBeGreaterThanOrEqual(12);
 });
 
 test("run history that failed to load offers a retry", async ({ page }) => {
