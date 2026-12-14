@@ -167,6 +167,8 @@ function rowToRunDetail(row: Record<string, unknown>): RunDetail {
 
 /** Card fields people and members write for each other; everything else on the card is kernel bookkeeping. */
 const NOTE_FIELDS = ["note", "notes"];
+/** How many recent task events a member gets up front; older ones are available through `keel runs`. */
+const HISTORY_LIMIT = 5;
 
 function describeTaskFacts(item: BoardItem, attempt: number | null, skipReview: boolean | undefined): string[] {
   const facts: string[] = [];
@@ -750,6 +752,8 @@ export class RuntimeService {
     const taskFacts = slice && slice.zone !== "divergences"
       ? describeTaskFacts(slice, attempt || null, taskRun ? skipReview ?? false : undefined)
       : undefined;
+    const fullHistory = slice ? this.board.taskHistory(slice.id) : [];
+    const history = fullHistory.slice(-HISTORY_LIMIT);
 
     let writebackInstructions: string | undefined;
     if (purpose === "self_check") {
@@ -801,6 +805,8 @@ export class RuntimeService {
       keelContext,
       sliceArtifacts,
       taskFacts,
+      history,
+      earlierHistoryCount: fullHistory.length - history.length,
       lastReviewComment,
       reviewDiff: reviewDiff ?? null,
       writebackInstructions,

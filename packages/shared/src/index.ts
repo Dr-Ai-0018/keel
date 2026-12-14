@@ -577,6 +577,13 @@ export interface AgentDescriptor {
   queueLength?: number;
 }
 
+export interface TaskHistoryEntry {
+  at: string;
+  kind: "submitted" | "changes" | "check_failed";
+  by: string;
+  text: string;
+}
+
 export interface ContextPacket {
   intent: BoardItem | null;
   slice: BoardItem | null;
@@ -592,6 +599,10 @@ export interface ContextPacket {
   sliceArtifacts?: BoardItem[];
   /** Readable task facts for the member: acceptance command, allowed paths, attempt, review, notes. */
   taskFacts?: string[];
+  /** Most recent submissions, change requests and failed acceptance checks on the task, oldest first. */
+  history?: TaskHistoryEntry[];
+  /** How many older history entries were left out of `history`. */
+  earlierHistoryCount?: number;
   lastReviewComment?: string | null;
   reviewDiff?: string | null;
   writebackInstructions?: string;

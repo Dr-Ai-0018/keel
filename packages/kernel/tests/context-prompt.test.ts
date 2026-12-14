@@ -55,3 +55,34 @@ test("a member sees readable task facts instead of the card's internal data", as
   assert.ok(second!.includes("Attempt: 2 (1 earlier run on this task)"));
   assert.ok(second!.includes("Review: none; your submission is merged directly."));
 });
+
+test("a member sees the last five submissions, change requests and failed checks, and the full last review", async (t) => {
+  const { kernel, prompts } = setup(t);
+  const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Fix totals", summary: "", author: "human-owner" });
+  kernel.board.claimOwner(item.id, "author", "editing");
+  const longComment = `Totals are still off by one. ${"Check the rounding in every branch. ".repeat(10)}END-OF-COMMENT`;
+  kernel.board.submitItem(item.id, "author", "First try");
+  kernel.board.reviewItem(item.id, "changes", "Missing tests", "reviewer");
+  kernel.board.submitItem(item.id, "author", "Added tests");
+  kernel.board.submitItem(item.id, "author", "Added tests");
+  kernel.board.appendEvent("tianqing-secretary", "review.check",
+    { command: "npm test", passed: false, exitCode: 1, outputTail: "ok 1\nnot ok 2 - totals add up\n" }, item.id);
+  kernel.board.reviewItem(item.id, "changes", "自动验收没通过", "tianqing-secretary", { check: true });
+  kernel.board.submitItem(item.id, "author", "Fixed rounding\nand totals");
+  kernel.board.reviewItem(item.id, "changes", longComment, "reviewer");
+  await kernel.runtime.invokeAgent("author", "go", { sliceId: item.id, purpose: "task" });
+
+  const prompt = prompts[0]!;
+  const history = prompt.split("# What Happened Before on This Task (oldest first)\n")[1]!.split("\n\n")[0]!.split("\n");
+  assert.equal(history[0], "(1 earlier entry not shown; run `keel runs` to look them up.)");
+  assert.deepEqual(history.slice(1).map((line) => line.slice(19)), [
+    "reviewer requested changes: Missing tests",
+    "author submitted: Added tests",
+    "Acceptance check failed: npm test (exit code 1): not ok 2 - totals add up",
+    "author submitted: Fixed rounding and totals",
+    history[5]!.slice(19),
+  ]);
+  assert.ok(history[5]!.includes("reviewer requested changes: Totals are still off by one."));
+  assert.ok(history[5]!.endsWith("…"));
+  assert.ok(prompt.includes(`# Previous Review Feedback (Changes Requested)\n${longComment}`));
+});

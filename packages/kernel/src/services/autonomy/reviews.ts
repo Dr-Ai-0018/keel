@@ -283,7 +283,7 @@ export class ReviewService {
     this.context.board.amendItem({
       itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceFailures: { by: author, count } },
     });
-    const reviewed = this.context.board.reviewItem(item.id, "changes", comment, actor, { rejectionCount });
+    const reviewed = this.context.board.reviewItem(item.id, "changes", comment, actor, { rejectionCount, check: true });
     this.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, { reviewerId: actor });
   }
 

@@ -1,8 +1,18 @@
-import type { AgentDescriptor, ContextPacket, RunUsage } from "@keel/shared";
+import type { AgentDescriptor, ContextPacket, RunUsage, TaskHistoryEntry } from "@keel/shared";
 import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "../services/runtime.ts";
 import { discoverCodexLauncher, discoverNativeExecutable } from "../infrastructure/executable-discovery.ts";
 import { runManagedJsonlProcess, type ManagedRunResult } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
+
+const HISTORY_LINE_CHARS = 240;
+
+function describeHistoryEntry(entry: TaskHistoryEntry): string {
+  const flat = entry.text.replace(/\s+/g, " ").trim();
+  const text = flat.length > HISTORY_LINE_CHARS ? `${flat.slice(0, HISTORY_LINE_CHARS - 1)}…` : flat;
+  if (entry.kind === "submitted") return `${entry.by} submitted: ${text}`;
+  if (entry.kind === "changes") return `${entry.by} requested changes: ${text}`;
+  return `Acceptance check failed: ${text}`;
+}
 
 export function formatContextPrompt(packet: ContextPacket): string {
   const parts: string[] = [];
@@ -28,6 +38,14 @@ export function formatContextPrompt(packet: ContextPacket): string {
     }
     sliceLines.push(...(packet.taskFacts ?? []));
     parts.push(sliceLines.join("\n"));
+  }
+  if (packet.history && packet.history.length > 0) {
+    const lines = packet.history.map((entry) => `- ${entry.at.slice(0, 16).replace("T", " ")} ${describeHistoryEntry(entry)}`);
+    if (packet.earlierHistoryCount) {
+      const count = packet.earlierHistoryCount;
+      lines.unshift(`(${count} earlier ${count === 1 ? "entry" : "entries"} not shown; run \`keel runs\` to look them up.)`);
+    }
+    parts.push(`# What Happened Before on This Task (oldest first)\n${lines.join("\n")}`);
   }
   if (packet.lastReviewComment) {
     parts.push(`# Previous Review Feedback (Changes Requested)\n${packet.lastReviewComment}`);

@@ -15,6 +15,7 @@ import type {
   OwnerState,
   ReviewVerdict,
   TaskEscalation,
+  TaskHistoryEntry,
   PendingEscalation,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
@@ -571,6 +572,32 @@ export class BlackboardService {
     });
   }
 
+  /** Submissions, change requests and failed acceptance checks on a task, oldest first. */
+  taskHistory(itemId: string): TaskHistoryEntry[] {
+    const rows = this.db.prepare(`SELECT * FROM ledger_events
+      WHERE ref_id = ? AND kind IN ('item.submitted', 'item.reviewed', 'review.check') ORDER BY seq`)
+      .all(itemId) as Record<string, unknown>[];
+    const entries: TaskHistoryEntry[] = [];
+    for (const event of rows.map(rowToEvent)) {
+      const { payload } = event;
+      let entry: TaskHistoryEntry | null = null;
+      if (event.kind === "item.submitted") {
+        entry = { at: event.at, kind: "submitted", by: event.actor, text: String(payload.summary ?? "") };
+        const last = entries.at(-1);
+        // A self-check saves its changes as a second submission with the same summary.
+        if (last?.kind === "submitted" && last.by === entry.by && last.text === entry.text) continue;
+      } else if (event.kind === "item.reviewed" && payload.verdict === "changes" && !payload.check) {
+        entry = { at: event.at, kind: "changes", by: String(payload.by ?? event.actor), text: String(payload.comment || "No comment") };
+      } else if (event.kind === "review.check" && payload.passed === false) {
+        const exit = payload.exitCode === null || payload.exitCode === undefined ? "timed out" : `exit code ${String(payload.exitCode)}`;
+        const tail = String(payload.outputTail ?? "").trim().split(/\r?\n/).filter(Boolean).at(-1) ?? "";
+        entry = { at: event.at, kind: "check_failed", by: event.actor, text: `${String(payload.command ?? "")} (${exit})${tail ? `: ${tail}` : ""}` };
+      }
+      if (entry) entries.push(entry);
+    }
+    return entries;
+  }
+
   rejectionReasons(itemId: string): string[] {
     const rows = this.db.prepare(`SELECT json_extract(payload, '$.comment') AS comment FROM ledger_events
       WHERE ref_id = ? AND kind = 'item.reviewed' AND json_extract(payload, '$.verdict') = 'changes'
@@ -702,7 +729,7 @@ export class BlackboardService {
     verdict: ReviewVerdict,
     comment = "",
     actor = "human-owner",
-    extra: { rejectionCount?: number } = {},
+    extra: { rejectionCount?: number; check?: boolean } = {},
   ): { item: BoardItem; event: LedgerEvent; previousOwner: string | null } {
     if (verdict !== "approve" && verdict !== "changes") {
       throw new KernelError(`Invalid review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
@@ -774,6 +801,7 @@ export class BlackboardService {
         by: actor,
         ...submissionRef(existing),
         ...(extra.rejectionCount !== undefined ? { rejectionCount: extra.rejectionCount } : {}),
+        ...(extra.check ? { check: true } : {}),
       },
       itemId,
     );
