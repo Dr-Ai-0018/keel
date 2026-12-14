@@ -52,7 +52,7 @@ test("assign → run → submit → send back → re-run → approve → ticked 
   await expect(review).toBeVisible({ timeout: 10_000 });
   await expect(review).toContainText("已完成");
   await expect(statusField(drawer)).toHaveText("待审核");
-  await expect(page.getByRole("group", { name: `${title}，按回车查看详情` })).toContainText("待审核");
+  await expect(page.getByRole("group", { name: `${title}，单击或按回车查看详情` })).toContainText("待审核");
 
   // The secretary points at it once the drawer is out of the way, and leads straight back.
   await page.keyboard.press("Escape");
@@ -273,6 +273,6 @@ test("two cards changing the same file float their files and warn before merging
   await clash.getByRole("button", { name: "打开那张卡" }).click();
   await expect(page.getByRole("dialog", { name: first })).toBeVisible();
   await page.keyboard.press("Escape");
-  const card = page.getByRole("group", { name: `${first}，按回车查看详情` });
+  const card = page.getByRole("group", { name: `${first}，单击或按回车查看详情` });
   await expect(card.getByRole("list", { name: "正在改的文件，橙色的别的卡也改了" })).toContainText("api.ts");
 });

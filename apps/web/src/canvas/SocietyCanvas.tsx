@@ -429,8 +429,11 @@ export function SocietyCanvas({
           onNodeMouseEnter={(_, node) => node.type !== "territory" && node.type !== "rest" && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
           onSelectionChange={({ nodes: picked }) => setSelected(picked[0]?.id ?? null)}
-          onNodeDoubleClick={(event, node) => {
-            if (node.type !== "territory" && node.type !== "rest") onOpenItem(node.id, event.currentTarget as HTMLElement);
+          onNodeClick={(event, node) => {
+            // Buttons on a card (its decision, the goal's counts) do their own thing.
+            const target = event.target as HTMLElement;
+            if (node.type === "territory" || node.type === "rest" || target.closest("button, a, input, select, textarea")) return;
+            onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
           minZoom={0.2}
           maxZoom={2}
