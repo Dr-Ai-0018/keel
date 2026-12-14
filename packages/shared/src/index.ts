@@ -658,3 +658,54 @@ export interface RunResult {
   error?: string;
   durationMs: number;
 }
+
+/** How a file differs from where the card's working copy started. */
+export type WorkingFileChange = "modified" | "added" | "deleted" | "renamed" | "untracked";
+
+export interface WorkingFile {
+  /** Path relative to the repository root, forward slashes. */
+  path: string;
+  change: WorkingFileChange;
+}
+
+/**
+ * Files changed in a card's working copy, kept in `BoardItem.payload.workingFiles`.
+ * The kernel refreshes it every few seconds while a member runs on the card, and once more when the run ends.
+ */
+export interface WorkingFiles {
+  files: WorkingFile[];
+  /** True while a run on this card is still going. */
+  live: boolean;
+  updatedAt: string;
+  runId: string | null;
+}
+
+/** Another open card that changed some of the same files, kept in `BoardItem.payload.fileOverlaps`. */
+export interface FileOverlap {
+  itemId: string;
+  title: string;
+  files: string[];
+}
+
+export function readWorkingFiles(item: Pick<BoardItem, "payload">): WorkingFiles | null {
+  const raw = item.payload.workingFiles as Partial<WorkingFiles> | undefined;
+  if (!raw || typeof raw !== "object" || !Array.isArray(raw.files)) return null;
+  const files = raw.files.filter(
+    (f): f is WorkingFile => !!f && typeof f === "object" && typeof (f as WorkingFile).path === "string",
+  );
+  return {
+    files,
+    live: raw.live === true,
+    updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : "",
+    runId: typeof raw.runId === "string" ? raw.runId : null,
+  };
+}
+
+export function readFileOverlaps(item: Pick<BoardItem, "payload">): FileOverlap[] {
+  const raw = item.payload.fileOverlaps;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (o): o is FileOverlap =>
+      !!o && typeof o === "object" && typeof (o as FileOverlap).itemId === "string" && Array.isArray((o as FileOverlap).files),
+  );
+}
