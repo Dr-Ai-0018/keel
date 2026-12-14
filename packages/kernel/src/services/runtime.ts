@@ -165,6 +165,38 @@ function rowToRunDetail(row: Record<string, unknown>): RunDetail {
   };
 }
 
+/** Card fields people and members write for each other; everything else on the card is kernel bookkeeping. */
+const NOTE_FIELDS = ["note", "notes"];
+
+function describeTaskFacts(item: BoardItem, attempt: number | null, skipReview: boolean | undefined): string[] {
+  const facts: string[] = [];
+  const { payload } = item;
+  if (typeof payload.acceptanceCommand === "string" && payload.acceptanceCommand.trim()) {
+    facts.push(`Acceptance command: ${payload.acceptanceCommand.trim()} (runs automatically after you submit)`);
+  }
+  if (Array.isArray(payload.allowedPaths) && payload.allowedPaths.length > 0) {
+    facts.push(`Allowed paths: ${payload.allowedPaths.map(String).join(", ")} (changes elsewhere are sent back)`);
+  }
+  if (attempt !== null) {
+    facts.push(`Attempt: ${attempt}${attempt > 1 ? ` (${attempt - 1} earlier run${attempt > 2 ? "s" : ""} on this task)` : ""}`);
+  }
+  if (skipReview !== undefined) {
+    facts.push(skipReview
+      ? "Review: none; your submission is merged directly."
+      : "Review: your submission is reviewed before it is merged.");
+  }
+  if (payload.critical === true) facts.push("Critical task: yes");
+  if (typeof payload.timeoutMs === "number" && payload.timeoutMs > 0) {
+    const ms = payload.timeoutMs;
+    facts.push(`Time limit per run: ${ms < 60_000 ? `${Math.ceil(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`}`);
+  }
+  for (const key of NOTE_FIELDS) {
+    const value = payload[key];
+    if (typeof value === "string" && value.trim()) facts.push(`Note: ${value.trim()}`);
+  }
+  return facts;
+}
+
 export class RuntimeService {
   private readonly db: DatabaseSync;
   private readonly board: BlackboardService;
@@ -678,6 +710,7 @@ export class RuntimeService {
     runId?: string,
     purpose: RunPurpose = "task",
     reviewDiff?: string | null,
+    skipReview?: boolean,
   ): ContextPacket {
     const intent = this.board.getActiveIntent();
     const slice = sliceId ? this.board.getItem(sliceId) : null;
@@ -707,6 +740,16 @@ export class RuntimeService {
       lastReview?.verdict === "changes" && typeof lastReview.comment === "string"
         ? lastReview.comment
         : null;
+    const taskRun = purpose === "task" && Boolean(slice) && Boolean(runId);
+    const attempt = taskRun
+      ? Number((this.db.prepare(
+          `SELECT COUNT(*) AS n FROM runs WHERE slice_id = ? AND purpose = 'task'
+             AND rowid <= (SELECT rowid FROM runs WHERE id = ?)`,
+        ).get(slice!.id, runId!) as { n: number }).n)
+      : null;
+    const taskFacts = slice && slice.zone !== "divergences"
+      ? describeTaskFacts(slice, attempt || null, taskRun ? skipReview ?? false : undefined)
+      : undefined;
 
     let writebackInstructions: string | undefined;
     if (purpose === "self_check") {
@@ -757,6 +800,7 @@ export class RuntimeService {
       runId,
       keelContext,
       sliceArtifacts,
+      taskFacts,
       lastReviewComment,
       reviewDiff: reviewDiff ?? null,
       writebackInstructions,
@@ -1096,7 +1140,9 @@ export class RuntimeService {
     };
     try {
       if (agent.unavailable) throw new Error(recoveryStep(agent, agent.unavailable.reason));
-      const packet = this.buildContextPacket(agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff);
+      const packet = this.buildContextPacket(
+        agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff, options.skipReview,
+      );
       await invocation.prepareWorkspace(packet);
       this.recordRunStarted(active, packet);
       const result = await invocation.invoke(packet, this.keelUrl, token);

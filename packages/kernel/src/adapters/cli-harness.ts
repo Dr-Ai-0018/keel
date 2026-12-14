@@ -26,9 +26,7 @@ export function formatContextPrompt(packet: ContextPacket): string {
     if (packet.keelContext?.siblingTitles && packet.keelContext.siblingTitles.length > 0) {
       sliceLines.push(`Sibling Tasks: ${packet.keelContext.siblingTitles.join(", ")}`);
     }
-    if (Object.keys(packet.slice.payload).length > 0) {
-      sliceLines.push(`Payload: ${JSON.stringify(packet.slice.payload)}`);
-    }
+    sliceLines.push(...(packet.taskFacts ?? []));
     parts.push(sliceLines.join("\n"));
   }
   if (packet.lastReviewComment) {

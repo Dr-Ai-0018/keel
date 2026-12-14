@@ -590,6 +590,8 @@ export interface ContextPacket {
     siblingTitles?: string[];
   };
   sliceArtifacts?: BoardItem[];
+  /** Readable task facts for the member: acceptance command, allowed paths, attempt, review, notes. */
+  taskFacts?: string[];
   lastReviewComment?: string | null;
   reviewDiff?: string | null;
   writebackInstructions?: string;
