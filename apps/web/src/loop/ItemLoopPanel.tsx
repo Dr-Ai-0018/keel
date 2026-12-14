@@ -107,7 +107,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       )}
 
       {live && (
-        <div className="rounded-[8px] border border-write/40 bg-write-soft px-3 py-2" role="status">
+        <div className="rounded-[var(--radius-control)] border border-line bg-surface-muted px-3 py-2" role="status">
           <div className="flex items-center gap-2 text-body">
             {live.state === "queued" ? <Hourglass size={14} className="text-ink-2" aria-hidden="true" /> : <span className="keel-breathe size-2 rounded-full bg-write" aria-hidden="true" />}
             <span className="min-w-0 flex-1">

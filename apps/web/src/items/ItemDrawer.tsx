@@ -40,16 +40,14 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
   const parents = (readItemLinks(item).derivedFrom ?? []).map((id) => items.get(id)).filter(Boolean);
   const divergence = item.zone === "divergences" ? (item.payload as unknown as DivergencePayload) : null;
   const ItemLink = ({ id, title }: { id: string; title: string }) => (
-    <button type="button" className="text-left underline decoration-line-strong underline-offset-2 hover:decoration-ink" onClick={() => ui.openItem(id)}>
+    <button type="button" className="link text-left" onClick={() => ui.openItem(id)}>
       {title}
     </button>
   );
 
   return (
     <Sheet
-      side="right"
       onClose={onClose}
-      width={item.zone === "tasks" ? 420 : 380}
       eyebrow={
         <>
           <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -60,7 +58,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       footer={
         briefing ? (
           <div className="flex items-center gap-2">
-            <p className="min-w-0 flex-1 text-body text-attention">{t("itemNode.assistant")}{briefingText(briefing.summary)}</p>
+            <p className="min-w-0 flex-1 text-body text-ink-2">{t("itemNode.assistant")}{briefingText(briefing.summary)}</p>
             {briefing.triggerKind === "divergence.opened" ? (
               <button type="button" className="btn btn-primary" onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}>
                 {t("itemDrawer.viewDecision")}
@@ -91,7 +89,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       {divergence && Array.isArray(divergence.options) && (
         <ul className="mt-3 space-y-2">
           {divergence.options.map((option) => (
-            <li key={option.id} className={`rounded-[8px] border px-3 py-2 ${divergence.resolution?.chosenOptionId === option.id ? "border-decision/50 bg-decision-soft" : "border-line"}`}>
+            <li key={option.id} className={`rounded-[8px] border px-3 py-2 ${divergence.resolution?.chosenOptionId === option.id ? "border-write/40 bg-write-soft" : "border-line"}`}>
               <div className="text-label text-ink-3">{actorName(option.proposedBy, agents)} {t("decisionTheater.proposed")}</div>
               <div className="text-body font-medium">{option.label}</div>
               {option.rationale && <p className="text-body text-ink-2">{option.rationale}</p>}
@@ -152,7 +150,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
       </dl>
 
       <h3 className="mt-4 mb-1 text-body font-medium text-ink-2">{t("itemDrawer.recentTaskActivity", { value1: kindLabel(item) })}</h3>
-      <button type="button" className="mb-2 text-label text-intent underline underline-offset-2" onClick={() => ui.openActivity({ kind: "item", id: itemId })}>
+      <button type="button" className="link mb-2 text-label" onClick={() => ui.openActivity({ kind: "item", id: itemId })}>
         {t("itemDrawer.viewThisTaskInActivity", { value1: kindLabel(item).toLocaleLowerCase() })}
       </button>
       {history.length === 0 ? (
@@ -161,7 +159,6 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         <ol className="space-y-1.5 border-l border-line pl-3">
           {history.map((event) => (
             <li key={event.seq} className="text-body leading-snug">
-              <span className="mr-1.5 font-mono text-meta text-ink-3 tabular-nums">#{formatNumber(event.seq)}</span>
               {describeEvent(event, items, agents)}
               <span className="ml-1.5 text-meta text-ink-3">{relativeTime(event.at)}</span>
             </li>

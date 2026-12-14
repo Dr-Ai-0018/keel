@@ -63,9 +63,7 @@ export function AgentPanel({ agentId, onClose }: { agentId: string; onClose: () 
 
   return (
     <Sheet
-      side="left"
       onClose={onClose}
-      width={360}
       eyebrow={
         <>
           <span className="grid size-5 place-items-center rounded-full border border-line-strong text-meta font-semibold text-ink">

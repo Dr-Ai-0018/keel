@@ -38,9 +38,8 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
     await expect(theater.getByText(`待你决定 · 第 ${round} 轮`)).toBeVisible();
   }
 
-  // Adopting without a choice is refused inline.
-  await theater.getByRole("button", { name: "采纳所选方案" }).click();
-  await expect(theater.getByText("请选择要采纳的方案")).toBeVisible();
+  // Nothing to adopt until a proposal is picked.
+  await expect(theater.getByRole("button", { name: "采纳所选方案" })).toBeDisabled();
 
   // The first option now has focus; choose it with the keyboard.
   const first = theater.getByRole("radio").first();

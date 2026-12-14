@@ -40,7 +40,7 @@ export function SelfClaimMark({ item, compact = false }: { item: BoardItem; comp
     return (
       <Tip content={off ? t("autonomyPanel.thisTaskIsAvailableToClaimButProject") : t("autonomyPanel.allowIdleMembersToClaimThisTaskAfter")}>
         <span data-hint={off ? "autonomy-off" : "claimable"}>
-          <Chip tone={off ? "muted" : "intent"}>
+          <Chip tone={off ? "neutral" : "intent"}>
             <Hand size={11} strokeWidth={2} aria-hidden="true" />
             {PRODUCT_LABEL.claimable}
           </Chip>
@@ -189,7 +189,7 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
             {state.mode === "llm" ? t("autonomyPanel.findingSuggestedAssignees") : t("autonomyPanel.rankingByRules")}… {formatNumber(Math.round((Date.now() - state.since) / 1000))} {t("autonomyPanel.seconds")}{state.mode === "llm" && <span className="text-ink-3">{t("autonomyPanel.youCanSelectAnAssigneeAndAssignThe")}</span>}
           </span>
           {state.mode === "llm" && (
-            <button type="button" className="shrink-0 text-meta text-ink-3 underline underline-offset-2 hover:text-ink" onClick={() => again("rule")}>
+            <button type="button" className="link shrink-0 text-meta" onClick={() => again("rule")}>
               {t("autonomyPanel.useRuleBasedRanking")}
             </button>
           )}
@@ -285,14 +285,14 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
         <input type="checkbox" checked={critical} disabled={disabled} onChange={(event) => onCriticalChange(event.target.checked)} />
         {t("autonomyPanel.critical")}
       </label>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid gap-2">
         <div>
           <label htmlFor={`${idPrefix}-review`} className="text-meta text-ink-3">
             {t("autonomyPanel.reviewPolicy")}
           </label>
           <Select
             id={`${idPrefix}-review`}
-            className="mt-0.5 py-1.5"
+            className="mt-1"
             value={value.review ?? ""}
             disabled={disabled}
             onChange={(next) => set({ review: (next || undefined) as ReviewPolicy | undefined })}
@@ -312,7 +312,7 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
           </label>
           <Select
             id={`${idPrefix}-reviewer`}
-            className="mt-0.5 py-1.5"
+            className="mt-1"
             value={value.reviewer ?? ""}
             disabled={disabled || resolved.review !== "peer"}
             onChange={(next) => set({ reviewer: next || undefined })}
@@ -346,7 +346,7 @@ export function AllowedPathsField({ initial = "", disabled, onChange, onSave }: 
   return (
     <div className="mt-2 space-y-1">
       <label htmlFor={fieldId} className="text-body text-ink-2">{t("autonomyPanel.allowedPaths")}</label>
-      <textarea id={fieldId} className="field py-1.5 font-mono" rows={2} disabled={disabled}
+      <textarea id={fieldId} className="field font-mono" rows={2} disabled={disabled}
         spellCheck={false} aria-describedby={`${fieldId}-hint`} value={draft}
         onChange={(event) => {
           setDraft(event.target.value);
@@ -354,7 +354,7 @@ export function AllowedPathsField({ initial = "", disabled, onChange, onSave }: 
         }} />
       <p id={`${fieldId}-hint`} className="text-meta text-ink-3">{t("autonomyPanel.pathsHint")}</p>
       {onSave && draft !== initial && (
-        <button type="button" className="btn h-7 min-h-0" disabled={disabled} onClick={() => onSave(parse(draft))}>
+        <button type="button" className="btn btn-sm" disabled={disabled} onClick={() => onSave(parse(draft))}>
           {t("autonomyPanel.savePaths")}
         </button>
       )}
@@ -418,16 +418,16 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
   return (
     <div className={`rounded-[10px] border px-3 py-2 text-body ${tone}`} role="group" aria-label={t("itemLoopPanel.workingCopy")}>
       <div className="flex items-center gap-1.5">
-        {wt.phase === "merged" ? <GitMerge size={14} className="text-decision" aria-hidden="true" /> : <GitBranch size={14} className={wt.phase === "conflict" ? "text-danger" : "text-read"} aria-hidden="true" />}
+        {wt.phase === "merged" ? <GitMerge size={14} className="text-write" aria-hidden="true" /> : <GitBranch size={14} className={wt.phase === "conflict" ? "text-danger" : "text-ink-3"} aria-hidden="true" />}
         <span className="font-semibold">{t("itemLoopPanel.workingCopy")}</span>
         <code className="min-w-0 truncate font-mono text-meta" aria-label={t("autonomyPanel.branch")}>
           {wt.branch}
         </code>
         <span className="ml-auto shrink-0">
           {wt.phase === "created" && <Chip tone="write">{t("autonomyPanel.inProgress")}</Chip>}
-          {wt.phase === "merged" && <Chip tone="decision">{t("autonomyPanel.mergedInto")}{base}</Chip>}
+          {wt.phase === "merged" && <Chip tone="write">{t("autonomyPanel.mergedInto")}{base}</Chip>}
           {wt.phase === "conflict" && <Chip tone="danger">{t("autonomyPanel.mergeConflict")}</Chip>}
-          {wt.phase === "removed" && <Chip tone="muted">{t("autonomyPanel.removed")}</Chip>}
+          {wt.phase === "removed" && <Chip tone="neutral">{t("autonomyPanel.removed")}</Chip>}
         </span>
       </div>
       {wt.phase === "created" && (
@@ -468,7 +468,7 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
             {(wt.conflictFiles ?? []).length === 0 && <li className="font-sans text-ink-3">{t("autonomyPanel.noFileDetailsProvided")}</li>}
           </ul>
           {divergence && (
-            <button type="button" className="btn mt-2 h-7 min-h-0" onClick={(e) => (divergence.item.status === "active" ? ui.openTheater(divergence.item.id, { returnFocus: e.currentTarget }) : ui.openItem(divergence.item.id))}>
+            <button type="button" className="btn btn-sm mt-2" onClick={(e) => (divergence.item.status === "active" ? ui.openTheater(divergence.item.id, { returnFocus: e.currentTarget }) : ui.openItem(divergence.item.id))}>
               <GitFork size={13} aria-hidden="true" />
               {divergence.item.status === "active" ? t("autonomyPanel.viewDiscussion") : t("autonomyPanel.viewDiscussionResolved")}
             </button>
@@ -528,14 +528,14 @@ export function EscalationNotice({ item }: { item: BoardItem }) {
   const n = typeof d.item.payload.rejectionCount === "number" ? d.item.payload.rejectionCount : null;
   const open = d.item.status === "active";
   return (
-    <div className={`flex items-center gap-2 rounded-[8px] border px-3 py-2 text-body ${open ? "border-attention-line bg-attention-soft text-attention" : "border-line text-ink-2"}`} role="group" aria-label={t("autonomyPanel.reviewEscalation")}>
+    <div className={`flex items-center gap-2 rounded-[8px] border px-3 py-2 text-body ${open ? "waiting-box text-ink" : "border-line text-ink-2"}`} role="group" aria-label={t("autonomyPanel.reviewEscalation")}>
       <GitFork size={14} className="shrink-0" aria-hidden="true" />
       <span className="min-w-0 flex-1">
         {open ? t("autonomyPanel.peerReviewRequiresADecision") : t("autonomyPanel.reviewDiscussionResolved")}
         {n ? t("autonomyPanel.changesRequestedTimes", { value1: n }) : ""}
         {typeof d.item.payload.reviewerId === "string" ? t("autonomyPanel.reviewer", { value1: actorName(d.item.payload.reviewerId) }) : ""}
       </span>
-      <button type="button" className={`btn h-7 min-h-0 ${open ? "btn-primary" : ""}`} onClick={(e) => (open ? ui.openTheater(d.item.id, { returnFocus: e.currentTarget }) : ui.openItem(d.item.id))}>
+      <button type="button" className={`btn btn-sm ${open ? "btn-primary" : ""}`} onClick={(e) => (open ? ui.openTheater(d.item.id, { returnFocus: e.currentTarget }) : ui.openItem(d.item.id))}>
         {open ? t("itemDrawer.viewDecision") : t("autonomyPanel.viewDiscussion")}
       </button>
     </div>

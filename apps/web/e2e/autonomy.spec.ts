@@ -68,7 +68,9 @@ test("recommendation: top three with reasons from the secretary brain; a click p
   await expect(runRows(drawer).first()).toContainText("DeepSeek");
   // The recommendation stays on the card, apart from the member runs.
   await expect(drawer.getByRole("list", { name: "推荐记录" })).toContainText("调度助手");
-  await expect(runRows(drawer).first().getByLabel("用途：执行任务")).toBeVisible();
+  // A plain work run carries no purpose label: on every row it would say nothing.
+  await expect(runRows(drawer).first()).toBeVisible();
+  await expect(runRows(drawer).first().getByLabel(/^用途：/)).toHaveCount(0);
 });
 
 test("recommendation: brain failure falls back to rule scoring with a Chinese reason; a slow brain never blocks assigning", async ({ page }) => {
@@ -351,5 +353,5 @@ test("manual assignment works when budget settings and recommendations are unava
   const drawer = await createCard(page, `手动分配 ${Date.now()}`);
   await expect(drawer.getByRole("group", { name: "成员推荐" })).toContainText("暂不可用");
   await drawer.getByRole("button", { name: "分配" }).click();
-  await expect(runRows(drawer).first()).toContainText("执行任务");
+  await expect(runRows(drawer).first()).toBeVisible();
 });

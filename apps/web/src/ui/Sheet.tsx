@@ -3,26 +3,30 @@ import { X } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef } from "react";
 
+/** Every side panel has this width, whatever it holds. */
+export const SHEET_WIDTH = 420;
+
 /**
- * Non-modal side sheet over the canvas. The ground stays live and pannable
- * behind it; Esc closes and focus returns to whatever opened it.
+ * Non-modal side panel over the canvas, always on the right and always the same width. Head: a small
+ * kind label, the title and × at the top right. Foot: secondary "Cancel"/"Close", then the primary
+ * action, both on the right. The ground stays live and pannable behind it; Esc closes and focus
+ * returns to whatever opened it. `fit` lets a short form end below its last field instead of
+ * running the full height.
  */
 export function Sheet({
-  side,
   title,
   eyebrow,
   onClose,
   children,
   footer,
-  width = 380,
+  fit = false,
 }: {
-  side: "left" | "right";
   title: React.ReactNode;
   eyebrow?: React.ReactNode;
   onClose: () => void;
   children: React.ReactNode;
   footer?: React.ReactNode;
-  width?: number;
+  fit?: boolean;
 }) {
   const reduce = useReducedMotion();
   const headingId = useId();
@@ -61,11 +65,12 @@ export function Sheet({
           onClose();
         }
       }}
-      className={`panel absolute top-3 bottom-3 z-30 flex max-w-[calc(100%-24px)] flex-col overflow-hidden ${side === "left" ? "left-3" : "right-3"}`}
-      style={{ width }}
-      initial={reduce ? false : { opacity: 0, x: side === "left" ? -12 : 12 }}
+      data-sheet
+      className={`panel absolute top-3 right-3 z-30 flex max-w-[calc(100%-24px)] flex-col overflow-hidden ${fit ? "max-h-[calc(100%-24px)]" : "bottom-3"}`}
+      style={{ width: SHEET_WIDTH }}
+      initial={reduce ? false : { opacity: 0, x: 12 }}
       animate={{ opacity: 1, x: 0 }}
-      exit={reduce ? { opacity: 0 } : { opacity: 0, x: side === "left" ? -12 : 12 }}
+      exit={reduce ? { opacity: 0 } : { opacity: 0, x: 12 }}
       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
     >
       <header className="flex items-start gap-2 border-b border-line px-4 pt-3.5 pb-3">
@@ -75,12 +80,12 @@ export function Sheet({
             {title}
           </h2>
         </div>
-        <button type="button" className="icon-btn -mt-1 -mr-1.5" aria-label={t("autonomySheet.close")} onClick={onClose}>
+        <button type="button" className="btn btn-quiet btn-icon -mt-1 -mr-1.5" aria-label={t("autonomySheet.close")} onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
         </button>
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">{children}</div>
-      {footer && <footer className="border-t border-line px-4 py-3">{footer}</footer>}
+      <div className={`min-h-0 overflow-y-auto px-4 py-3 ${fit ? "" : "flex-1"}`}>{children}</div>
+      {footer && <footer className="flex items-center justify-end gap-2 border-t border-line px-4 py-3">{footer}</footer>}
     </motion.section>
   );
 }

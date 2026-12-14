@@ -29,7 +29,7 @@ export function FileOverlapNotice({ item }: { item: BoardItem }) {
           <span className="min-w-0 flex-1">
             {t("workingFiles.overlap", { value1: o.title, value2: o.files.join("、") })}
           </span>
-          <button type="button" className="btn h-7 min-h-0 shrink-0" onClick={() => ui.openItem(o.itemId)}>
+          <button type="button" className="btn btn-sm shrink-0" onClick={() => ui.openItem(o.itemId)}>
             {t("workingFiles.openOther")}
           </button>
         </div>

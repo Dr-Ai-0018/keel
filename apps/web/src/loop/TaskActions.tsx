@@ -28,7 +28,7 @@ export function CancelButton({ runId, disabled }: { runId: string; disabled: boo
     {dialog}
     <button
       type="button"
-      className="btn btn-sm px-2 text-body"
+      className="btn btn-sm btn-danger"
       disabled={busy || disabled}
       onClick={async () => {
         const ok = await confirm({
@@ -61,12 +61,12 @@ export function CancelButton({ runId, disabled }: { runId: string; disabled: boo
 export function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: boolean }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="flex items-center gap-2 rounded-[8px] border border-attention-line bg-attention-soft px-3 py-2">
-      <p className="min-w-0 flex-1 text-body text-attention">
+    <div className="waiting-box flex items-center gap-2 px-3.5 py-2">
+      <p className="min-w-0 flex-1 text-body text-ink">
         <b className="font-semibold">{t("taskActions.approvalRequired")}</b> · {actorName(item.author)} {t("taskActions.createdThisSubtaskApproveItBeforeAssigning")}</p>
       <button
         type="button"
-        className="btn btn-primary h-7 min-h-0"
+        className="btn btn-primary btn-sm"
         disabled={busy || disabled}
         onClick={async () => {
           setBusy(true);
@@ -118,7 +118,7 @@ export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }:
   };
 
   return (
-    <div className="rounded-[10px] border-[1.5px] border-attention bg-attention-soft/60 px-3 py-2.5" role="group" aria-label={t("taskActions.review")}>
+    <div className="waiting-box px-3.5 py-2.5" role="group" aria-label={t("taskActions.review")}>
       <div className="flex items-center gap-1.5 text-body font-semibold text-attention">
         <Eye size={14} aria-hidden="true" />
         {t("secretaryDock.reviewRequired")}{by && <span className="font-normal text-ink-2">· {actorName(by)} {t("taskActions.submitted")}</span>}
@@ -136,7 +136,7 @@ export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }:
         id={commentId}
         ref={commentRef}
         rows={2}
-        className="field mt-1 resize-none bg-surface"
+        className="field mt-1"
         value={comment}
         disabled={disabled}
         aria-invalid={Boolean(error)}

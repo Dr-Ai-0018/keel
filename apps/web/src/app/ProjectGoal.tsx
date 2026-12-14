@@ -55,16 +55,17 @@ export function ProjectGoalSheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet
-      side="left"
+      fit
+      eyebrow={t("autonomySheet.projectSettings")}
       title={goal ? t("topBar.editProjectGoal") : t("projectGoal.setProjectGoal")}
       onClose={onClose}
       footer={
-        <div className="flex items-center justify-end gap-2">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>{t("projectGoal.cancel")}</button>
+        <>
+          <button type="button" className="btn" onClick={onClose}>{t("projectGoal.cancel")}</button>
           <button type="submit" form="project-goal" className="btn btn-primary" disabled={saving || !title.trim()}>
             {saving ? t("projectGoal.saving") : t("projectGoal.saveGoal")}
           </button>
-        </div>
+        </>
       }
     >
       <form id="project-goal" className="space-y-4 text-body" onSubmit={(event) => { event.preventDefault(); void save(); }}>
@@ -72,7 +73,7 @@ export function ProjectGoalSheet({ onClose }: { onClose: () => void }) {
           {t("projectGoal.goalTitle")}<input className="field mt-1" required value={title} onChange={(event) => setTitle(event.target.value)} />
         </label>
         <label className="block font-medium">
-          {t("projectGoal.goalDescriptionOptional")}<textarea className="field mt-1" rows={6} value={summary} onChange={(event) => setSummary(event.target.value)} />
+          {t("projectGoal.goalDescriptionOptional")}<textarea className="field mt-1" rows={4} value={summary} onChange={(event) => setSummary(event.target.value)} />
         </label>
         {goal && <p className="text-ink-2">{t("projectGoal.thePreviousGoalWillRemainInProjectHistory")}</p>}
         {error && <p role="alert" className="text-danger">{error}</p>}

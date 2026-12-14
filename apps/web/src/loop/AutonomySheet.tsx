@@ -100,19 +100,17 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
 
   return (
     <Sheet
-      side="right"
-      width={380}
       onClose={onClose}
       eyebrow={t("autonomySheet.projectSettings")}
       title={t("autonomySheet.automationAndBudget")}
       footer={
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center gap-2">
           {error && (
             <p role="alert" className="min-w-0 flex-1 text-body text-danger">
               {error}
             </p>
           )}
-          <button type="button" className="btn btn-ghost ml-auto" onClick={onClose}>
+          <button type="button" className="btn ml-auto" onClick={onClose}>
             {t("autonomySheet.close")}
           </button>
           <Tip content={unsupported ? t("api.unavailable") : null}>
@@ -159,14 +157,14 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             <input type="checkbox" checked={Boolean(view.defaultSelfClaim)} onChange={(e) => setDraft((d) => ({ ...d, defaultSelfClaim: e.target.checked }))} />
             {t("autonomySheet.allowSelfAssignmentForNewTasksByDefault")}
           </label>
-          <div className="grid grid-cols-[1fr_110px] gap-2">
+          <div className="grid gap-2">
             <div>
               <label htmlFor={`${ids}-review`} className="text-meta text-ink-3">
                 {t("autonomySheet.defaultReviewPolicy")}
               </label>
               <Select
                 id={`${ids}-review`}
-                className="mt-0.5 py-1.5"
+                className="mt-1"
                 value={view.defaultReview ?? "human"}
                 onChange={(next) => setDraft((d) => ({ ...d, defaultReview: next as ReviewPolicy }))}
                 options={[
@@ -185,7 +183,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
                 type="number"
                 min={1}
                 step={1}
-                className="field mt-0.5 py-1.5 tabular-nums"
+                className="field mt-1 tabular-nums"
                 value={view.maxRejectionsBeforeEscalate ?? 2}
                 onChange={(e) => setDraft((d) => ({ ...d, maxRejectionsBeforeEscalate: Math.max(1, Math.round(Number(e.target.value) || 1)) }))}
               />
@@ -218,12 +216,12 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
               ["minutes", t("autonomySheet.durationMinutes"), "wall", "any"],
             ] as const
           ).map(([key, label, dim, step]) => (
-            <div key={key} className="grid grid-cols-[1fr_120px] items-center gap-2">
-              <label htmlFor={`${ids}-${key}`} className="text-body text-ink-2">
-                {label}
-                <span className="block text-meta text-ink-3">{t("autonomySheet.used")}{usedOf(dim)}</span>
+            <div key={key}>
+              <label htmlFor={`${ids}-${key}`} className="flex items-baseline gap-2 text-meta text-ink-3">
+                <span className="flex-1">{label}</span>
+                <span className="tabular-nums">{t("autonomySheet.used")}{usedOf(dim)}</span>
               </label>
-              <input id={`${ids}-${key}`} type="number" min={0} step={step} className="field py-1.5 tabular-nums" placeholder={t("autonomySheet.unlimited")} value={limits[key]} onChange={(e) => setLimits((l) => ({ ...l, [key]: e.target.value }))} />
+              <input id={`${ids}-${key}`} type="number" min={0} step={step} className="field mt-1 tabular-nums" placeholder={t("autonomySheet.unlimited")} value={limits[key]} onChange={(e) => setLimits((l) => ({ ...l, [key]: e.target.value }))} />
             </div>
           ))}
           <label className="flex items-center gap-1.5 text-body text-ink-2">

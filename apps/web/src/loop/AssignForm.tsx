@@ -101,7 +101,7 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
               </label>
               <Select
                 id={memberId}
-                className="mt-0.5 py-1.5"
+                className="mt-1"
                 value={agentId}
                 disabled={disabled}
                 onChange={(next) => {
@@ -120,7 +120,7 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
               <label htmlFor={timeoutId} className="text-meta text-ink-3">
                 {t("assignForm.timeoutHours")}
               </label>
-              <input id={timeoutId} type="number" min={0.1} step="any" className="field mt-0.5 py-1.5 tabular-nums" value={hours} disabled={disabled} onChange={(event) => setHours(event.target.value)} />
+              <input id={timeoutId} type="number" min={0.1} step="any" className="field mt-1 tabular-nums" value={hours} disabled={disabled} onChange={(event) => setHours(event.target.value)} />
             </div>
           </div>
           <div className="mt-2 flex items-center gap-2">

@@ -72,19 +72,17 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
 
   return (
     <Sheet
-      side="left"
-      width={360}
       onClose={onClose}
       eyebrow={t("createItemSheet.projectPlan")}
       title={milestone ? t("createItemSheet.newMilestone") : t("projectGoal.newTask")}
       footer={
-        <div className="flex items-center gap-2">
+        <div className="flex w-full items-center gap-2">
           {error && (
             <p role="alert" className="min-w-0 flex-1 text-body text-danger">
               {error}
             </p>
           )}
-          <button type="button" className="btn btn-ghost ml-auto" onClick={onClose}>
+          <button type="button" className="btn ml-auto" onClick={onClose}>
             {t("projectGoal.cancel")}
           </button>
           <button type="submit" form="create-item" className="btn btn-primary" disabled={saving}>
@@ -148,8 +146,8 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
           </div>
         )}
         {!milestone && (
-          <fieldset className="rounded-[10px] border border-line px-3 pt-1 pb-2.5" disabled={autonomySupport === "no"}>
-            <legend className="px-1 text-body font-medium">{t("keelTimeline.automation")}</legend>
+          <fieldset className="border-t border-line pt-3" disabled={autonomySupport === "no"}>
+            <legend className="float-left mb-2 w-full text-body font-semibold">{t("keelTimeline.automation")}</legend>
             {autonomySupport === "no" && <p className="mb-1.5 text-meta text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
             <AutonomyFields value={autonomy} onChange={setAutonomy} critical={critical} onCriticalChange={setCritical} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
             <AllowedPathsField initial={allowedPaths.join("\n")} disabled={autonomySupport === "no"} onChange={setAllowedPaths} />

@@ -12,14 +12,15 @@ import { society, useSociety } from "../store/society";
 
 const RUN_STATE: Record<RunState, { text: string; tone: ChipTone }> = localized(() => ({
   queued: { text: t("status.queued"), tone: "neutral" },
-  running: { text: t("listView.running"), tone: "write" },
-  finished: { text: t("runHistory.submitted"), tone: "decision" },
+  running: { text: t("listView.running"), tone: "neutral" },
+  finished: { text: t("runHistory.submitted"), tone: "write" },
   failed: { text: t("runHistory.failed"), tone: "danger" },
-  cancelled: { text: t("runHistory.cancelled"), tone: "muted" },
+  cancelled: { text: t("runHistory.cancelled"), tone: "neutral" },
   unsubmitted: { text: t("runHistory.noSubmission"), tone: "attention" },
 }));
 
-/* ───────── run history ───────── */
+/** Rows shown before "show all": the latest few say what is going on. */
+const RECENT = 5;
 
 export function RunHistory({ item }: { item: BoardItem }) {
   const support = useSociety((s) => s.loopSupport);
@@ -39,6 +40,7 @@ export function RunHistory({ item }: { item: BoardItem }) {
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
   // Bumped by the retry button; coming back online also reloads.
   const [attempt, setAttempt] = useState(0);
   const online = useSociety((s) => s.connection === "live");
@@ -84,13 +86,13 @@ export function RunHistory({ item }: { item: BoardItem }) {
   }, [item.id, key, support, attempt, online]);
 
   if (support === "no") return null;
+  const shownRows = rows && !showAll ? rows.slice(0, RECENT) : rows;
   return (
     <div>
-      <h3 className="mt-1 mb-1 text-body font-medium text-ink-2">{t("runHistory.runHistory")}</h3>
       {error ? (
         <p className="flex flex-wrap items-center gap-2 text-body text-danger">
           {error}
-          <button type="button" className="btn py-0.5 text-label" onClick={() => setAttempt((n) => n + 1)}>
+          <button type="button" className="btn btn-sm" onClick={() => setAttempt((n) => n + 1)}>
             {t("runHistory.retry")}
           </button>
         </p>
@@ -100,7 +102,7 @@ export function RunHistory({ item }: { item: BoardItem }) {
         <p className="text-body text-ink-3">{t("runHistory.noRunsYet")}</p>
       ) : (
         <ol className="divide-y divide-line overflow-hidden rounded-[8px] border border-line" aria-label={t("runHistory.runHistory")}>
-          {rows.map((row) => {
+          {shownRows!.map((row) => {
             const runId = row.kind === "run" ? row.run.runId : row.runId;
             const expanded = runId !== null && open === runId;
             const purpose: RunPurpose = row.kind === "run" ? (row.run.purpose ?? "task") : "swarm_offer";
@@ -147,6 +149,11 @@ export function RunHistory({ item }: { item: BoardItem }) {
           })}
         </ol>
       )}
+      {rows && rows.length > RECENT && (
+        <button type="button" className="btn btn-quiet btn-sm mt-1" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+          {showAll ? t("secretaryDock.collapse") : t("runHistory.showAll", { value1: rows.length })}
+        </button>
+      )}
       {lastRec && (
         <ul className="mt-1.5 overflow-hidden rounded-[8px] border border-dashed border-line" aria-label={t("runHistory.recommendationHistory")}>
           <li data-purpose="recommend">
@@ -181,15 +188,12 @@ export function RunHistory({ item }: { item: BoardItem }) {
 
 type HistoryRow = { kind: "run"; at: string; run: RunSummary } | { kind: "offer"; at: string; agentId: string; runId: string | null; count: number };
 
-const PURPOSE_TONE: Record<RunPurpose, ChipTone> = {
-  task: "neutral", self_check: "neutral", review: "attention",
-  swarm_offer: "intent", swarm_bid: "intent", recommend: "intent",
-};
-
+/** Only runs that are not plain work say what they were for; "task" on every row says nothing. */
 function PurposeChip({ purpose }: { purpose: RunPurpose }) {
+  if (purpose === "task") return null;
   return (
     <span className="shrink-0" aria-label={t("runHistory.purpose", { value1: PURPOSE_LABEL[purpose] })}>
-      <Chip tone={PURPOSE_TONE[purpose]}>{PURPOSE_LABEL[purpose]}</Chip>
+      <Chip tone="neutral">{PURPOSE_LABEL[purpose]}</Chip>
     </span>
   );
 }
@@ -223,7 +227,7 @@ function PeerVerdict({ review }: { review: PeerReview }) {
     <div className="px-2.5 pb-1.5 pl-[33px] text-label leading-relaxed" aria-label={t("runHistory.reviewOutcome")}>
       <span className="font-medium">{review.overriddenBy ? t("runHistory.reviewedOnBehalfOfTheReviewer", { value1: actorName(review.overriddenBy) }) : t("runHistory.reviewBy", { value1: actorName(review.reviewerId) })}{t("common.separator")}</span>
       {review.verdict === "approve" ? (
-        <span className="text-decision">{t("taskActions.approve")}</span>
+        <span className="text-write">{t("taskActions.approve")}</span>
       ) : (
         <span className="text-attention">
           {t("runHistory.requestChanges")}{review.rejectionCount ? t("runHistory.attempt", { value1: review.rejectionCount }) : ""}

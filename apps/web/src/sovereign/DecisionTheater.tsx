@@ -5,7 +5,8 @@ import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../lib/api";
-import { SOVEREIGN_LABEL, actorName, agentInitials } from "../lib/labels";
+import { Tip } from "../app/Tip";
+import { SOVEREIGN_LABEL, actorName, agentColor, agentInitials } from "../lib/labels";
 import { society, useSociety } from "../store/society";
 
 type Action = SovereignActionType;
@@ -74,10 +75,20 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
     }
   };
 
+  // Choosing between proposals needs your full attention: a centred box over a dimmed page.
   return (
+    <motion.div
+      className="absolute inset-0 z-40 grid place-items-center bg-ink/25 p-3"
+      data-backdrop
+      onMouseDown={(event) => event.target === event.currentTarget && onClose()}
+      initial={reduce ? false : { opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.15 }}
+    >
     <motion.section
       role="dialog"
-      aria-modal="false"
+      aria-modal="true"
       aria-labelledby={headingId}
       onKeyDown={(event) => {
         if (event.key === "Escape") {
@@ -85,11 +96,11 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
           onClose();
         }
       }}
-      className="panel absolute bottom-3 left-1/2 z-40 w-[min(760px,calc(100%-24px))] -translate-x-1/2"
-      initial={reduce ? false : { opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={reduce ? { opacity: 0 } : { opacity: 0, y: 16 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      className="panel flex max-h-full w-[min(760px,100%)] flex-col overflow-y-auto"
+      initial={reduce ? false : { opacity: 0, scale: 0.97 }}
+      animate={{ opacity: 1, scale: 1 }}
+      exit={reduce ? { opacity: 0 } : { opacity: 0, scale: 0.97 }}
+      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
     >
       <header className="flex items-start gap-3 px-5 pt-4">
         <div className="min-w-0 flex-1">
@@ -99,7 +110,7 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
           </h2>
           {item.summary && <p className="mt-0.5 text-body text-ink-2">{item.summary}</p>}
         </div>
-        <button type="button" className="icon-btn -mr-2" aria-label={t("decisionTheater.closeDecisionPanel")} onClick={onClose}>
+        <button type="button" className="btn btn-quiet btn-icon -mr-2" aria-label={t("decisionTheater.closeDecisionPanel")} onClick={onClose}>
           <X size={16} strokeWidth={1.75} />
         </button>
       </header>
@@ -135,25 +146,32 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
                     (event.currentTarget.parentElement?.children[(index + step + options.length) % options.length] as HTMLElement | undefined)?.focus();
                   }}
                   className={`rounded-[10px] border p-3 text-left transition-colors duration-150 ${
-                    selected ? "border-ink bg-surface ring-1 ring-ink" : "border-line bg-surface-muted hover:border-line-strong"
+                    selected ? "border-intent bg-intent-soft/40 ring-1 ring-intent" : "border-line bg-surface hover:border-line-strong hover:bg-surface-muted"
                   }`}
                 >
                   <div className="flex items-center gap-2 text-label text-ink-3">
-                    <span className="grid size-5 place-items-center rounded-full border border-line-strong bg-surface text-meta font-medium text-ink-2">
+                    <span
+                      className="grid size-5 place-items-center rounded-full border-2 bg-surface text-meta font-medium text-ink-2"
+                      style={{ borderColor: agentColor(option.proposedBy) }}
+                    >
                       {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
                     </span>
                     <span>{actorName(option.proposedBy, agents)} {t("decisionTheater.proposed")}</span>
+                    {/* Drawn like the page's radio buttons, so it reads as "pick one". */}
                     <span
                       aria-hidden="true"
-                      className={`ml-auto grid size-4 place-items-center rounded-full border ${selected ? "border-ink" : "border-line-strong"}`}
+                      className={`ml-auto grid size-[18px] place-items-center rounded-full border-[1.5px] bg-surface ${selected ? "border-intent" : "border-line-strong"}`}
                     >
-                      {selected && <span className="size-2 rounded-full bg-ink" />}
+                      {selected && <span className="size-2.5 rounded-full bg-intent" />}
                     </span>
                   </div>
                   <div className="mt-1.5 text-body font-medium">{option.label}</div>
                   {option.rationale && <p className="mt-0.5 text-body leading-relaxed text-ink-2">{option.rationale}</p>}
                   {option.risks && option.risks.length > 0 && (
-                    <p className="mt-1 text-label text-attention">{t("decisionTheater.risk")}{option.risks.join(t("common.semicolon"))}</p>
+                    <p className="mt-1 text-label text-ink-2">
+                      <span className="font-medium">{t("decisionTheater.risk")}</span>
+                      {option.risks.join(t("common.semicolon"))}
+                    </p>
                   )}
                 </button>
               );
@@ -189,9 +207,10 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
             </p>
           )}
 
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            <button type="button" className="btn btn-primary" disabled={pending !== null} onClick={() => void submit("adopt")}>
-              {pending === "adopt" ? t("decisionTheater.submitting") : t("decisionTheater.adoptSelectedProposal")}
+          <p className="mt-3 text-label text-ink-3">{t("decisionTheater.objectionsAreRetainedForEveryDecision")}</p>
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-3">
+            <button type="button" className="btn mr-auto" onClick={onClose}>
+              {t("projectGoal.cancel")}
             </button>
             <button type="button" className="btn" disabled={pending !== null} onClick={() => void submit("debate")}>
               {pending === "debate" ? t("decisionTheater.submitting") : t("decisionTheater.continueDiscussion")}
@@ -199,7 +218,14 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
             <button type="button" className="btn" disabled={pending !== null} onClick={() => void submit("override_experiment")}>
               {pending === "override_experiment" ? t("decisionTheater.submitting") : t("decisionTheater.runMyExperiment")}
             </button>
-            <span className="ml-auto text-label text-ink-3">{t("decisionTheater.objectionsAreRetainedForEveryDecision")}</span>
+            {/* Nothing to adopt until a proposal is picked. */}
+            <Tip content={chosen ? null : t("decisionTheater.selectAProposalToAdopt")}>
+              <span className="inline-flex">
+                <button type="button" className="btn btn-primary" disabled={pending !== null || !chosen} onClick={() => void submit("adopt")}>
+                  {pending === "adopt" ? t("decisionTheater.submitting") : t("decisionTheater.adoptSelectedProposal")}
+                </button>
+              </span>
+            </Tip>
           </div>
           {error?.field === "submit" && (
             <p role="alert" className="mt-2 text-body text-danger">
@@ -209,5 +235,6 @@ export function DecisionTheater({ divergenceId, onClose }: { divergenceId: strin
         </div>
       )}
     </motion.section>
+    </motion.div>
   );
 }
