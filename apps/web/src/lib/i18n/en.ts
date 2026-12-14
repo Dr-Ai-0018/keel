@@ -352,7 +352,6 @@ export const en = {
   "labels.completedAReview": "{value1} completed a review {value2}",
   "labels.checkedTheClaimInvitation": "{value1} checked the claim invitation",
   "labels.assistantProvidedRecommendations": "Assistant provided recommendations",
-  "labels.runEndedTaskBlocked": "{value1} run ended; task blocked",
   "labels.runEndedWithoutASubmission": "{value1} run ended without a submission {value2}",
   "labels.completedARun": "{value1} completed a run",
   "labels.adoptProposal": "Adopt proposal",

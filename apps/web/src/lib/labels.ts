@@ -286,8 +286,6 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       if (p.purpose === "review") return t("labels.completedAReview", { value1: who, value2: title ? t("common.quote", { text: title }) : "" });
       if (p.purpose === "swarm_offer") return t("labels.checkedTheClaimInvitation", { value1: who });
       if (p.purpose === "recommend") return t("labels.assistantProvidedRecommendations");
-      // A member that stopped on a block says so; the kernel also files task.blocked with the reason.
-      if (p.blocked === true) return t("labels.runEndedTaskBlocked", { value1: who });
       // "unsubmitted" is a run that had to submit and did not. Other runs without a submission
       // (woken by mail, reading the goal) never had to submit: they simply finished.
       if (p.state === "unsubmitted" || (p.state === undefined && p.submitted === false)) {

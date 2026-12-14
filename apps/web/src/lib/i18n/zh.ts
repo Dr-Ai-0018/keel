@@ -350,7 +350,6 @@ export const zh = {
   "labels.completedAReview": "{value1}审核完毕{value2}",
   "labels.checkedTheClaimInvitation": "{value1}看完了认领邀请",
   "labels.assistantProvidedRecommendations": "调度助手给出了推荐",
-  "labels.runEndedTaskBlocked": "{value1}运行结束，任务受阻待处理",
   "labels.runEndedWithoutASubmission": "{value1}运行结束但没有提交{value2}",
   "labels.completedARun": "{value1}完成一次运行",
   "labels.adoptProposal": "采纳方案",
