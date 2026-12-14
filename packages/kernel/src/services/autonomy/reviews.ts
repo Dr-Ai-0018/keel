@@ -27,6 +27,14 @@ function describeAttempts(attempts: AcceptanceAttempt[]): string {
 /** The secretary sends work back on behalf of checks; people may review any card. */
 const SELF_REVIEW_ALLOWED = new Set(["tianqing-secretary", "human-owner", "human"]);
 type RevisionSource = "human" | { reviewerId: string } | { divergenceId: string };
+type PeerReviewOutcome = {
+  item: BoardItem;
+  escalated?: boolean;
+  divergence?: BoardItem;
+  rerunId?: string;
+  mergeConflict?: boolean;
+  mergeBlocked?: boolean;
+};
 
 export class ReviewService {
   private readonly context: AutonomyContext;
@@ -74,17 +82,22 @@ export class ReviewService {
     return ranked.filter(member => member.costTier === tier).sort((left, right) => busy(left) - busy(right))[0]!;
   }
 
-  submitRun(ctx: RunTokenContext, summary: string) {
-    const { itemId, agentId, runId } = ctx;
+  async submitRun(ctx: RunTokenContext, summary: string) {
+    const { itemId } = ctx;
     if (!itemId || ctx.purpose !== "task") throw new KernelError("Only task runs can submit work.", 403);
+    return this.context.worktree.forItem(itemId, () => this.submitRunNow(ctx, itemId, summary));
+  }
+
+  private async submitRunNow(ctx: RunTokenContext, itemId: string, summary: string) {
+    const { agentId, runId } = ctx;
     const item = this.context.board.getItem(itemId);
     if (!item) throw new KernelError("Task not found.", 404);
     const workspace = this.context.runtime.getWorkspaceDir();
-    const outside = this.context.worktree.outsideAllowedPaths(item, workspace, ctx.sharedCwd);
+    const outside = await this.context.worktree.outsideAllowedPaths(item, workspace, ctx.sharedCwd);
     const skipReview = ctx.skipReview && outside?.length === 0;
-    const commitSha = this.context.worktree.snapshotSubmission(item, workspace);
+    const commitSha = await this.context.worktree.snapshotSubmission(item, workspace);
     const snapshot = { ...item, payload: { ...item.payload, lastSubmission: { version: submissionRef(item).version + 1, commitSha } } };
-    const merge = skipReview ? this.context.worktree.mergeWorktree(snapshot, workspace) : null;
+    const merge = skipReview ? await this.context.worktree.mergeWorktree(snapshot, workspace) : null;
     const mergeFailed = merge?.ok === false;
     if (mergeFailed && !merge.conflict) {
       this.context.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
@@ -96,8 +109,8 @@ export class ReviewService {
     });
     if (mergeFailed) return { ...submission, mergeConflict: true };
     if (skipReview) return submission;
-    if (outside === null || outside.length) return { ...submission, ...this.stopForScope(submission.item, outside) };
-    return { ...submission, ...this.handleSubmission(submission.item, agentId, summary) };
+    if (outside === null || outside.length) return { ...submission, ...(await this.stopForScope(submission.item, outside)) };
+    return { ...submission, ...(await this.handleSubmission(submission.item, agentId, summary)) };
   }
 
   checkVersion(item: BoardItem, expected: unknown, actor: string, runId?: string): void {
@@ -119,19 +132,20 @@ export class ReviewService {
     return null;
   }
 
-  private stopForScope(item: BoardItem, outside: string[] | null) {
+  /** Call only while holding the card's queue (see WorktreeService.forItem). */
+  private async stopForScope(item: BoardItem, outside: string[] | null) {
     if (outside === null) {
       this.stallReview(item, "无法读取 Git 改动，请人工核对改动范围。");
       return { item: this.context.board.getItem(item.id)! };
     }
-    return this.submitPeerReview(item.id, "tianqing-secretary", "changes", `以下文件超出允许的改动范围，请撤销这些改动：\n${outside.join("\n")}`);
+    return this.reviewNow(item.id, "tianqing-secretary", "changes", `以下文件超出允许的改动范围，请撤销这些改动：\n${outside.join("\n")}`);
   }
 
-  private handleSubmission(
+  private async handleSubmission(
     item: BoardItem,
     authorId: string,
     submitSummary: string,
-  ): { peerReviewRunId?: string } {
+  ): Promise<{ peerReviewRunId?: string }> {
     const itemId = item.id;
     const policy = this.context.resolveItemAutonomy(item);
 
@@ -159,7 +173,7 @@ export class ReviewService {
     if (this.startSelfCheck(item, authorId, submitSummary)) {
       return {};
     }
-    return this.continueToReview(item, authorId, submitSummary, policy.reviewer);
+    return this.continueToReviewNow(item, authorId, submitSummary, policy.reviewer);
   }
 
   private startSelfCheck(item: BoardItem, authorId: string, submitSummary: string): boolean {
@@ -190,14 +204,21 @@ export class ReviewService {
       reason: "self-check:requested",
     });
     this.context.board.appendEvent("tianqing-secretary", "review.self_check", { itemId: item.id, authorId, runId: queued.runId }, item.id);
-    void queued.done
+    this.context.runtime.trackBackground(queued.done
       .catch(() => null)
-      .then(() => {
+      .then(() => this.context.worktree.forItem(item.id, async () => {
         const fresh = this.currentSubmission(item);
         if (!fresh) return;
-        this.continueToReview(fresh, authorId, submitSummary, this.context.resolveItemAutonomy(fresh).reviewer);
-      });
+        await this.continueToReviewNow(fresh, authorId, submitSummary, this.context.resolveItemAutonomy(fresh).reviewer);
+      }))
+      .catch((error) => this.reportBackgroundFailure(item.id, error)));
     return true;
+  }
+
+  reportBackgroundFailure(itemId: string, error: unknown): void {
+    if (this.context.disposed || !this.context.board.getItem(itemId)) return;
+    this.context.board.flagHighlight(itemId, "tianqing-secretary",
+      `自查后进入审核时出错，请人工检查：${error instanceof Error ? error.message : String(error)}`);
   }
 
   continueToReview(
@@ -205,17 +226,32 @@ export class ReviewService {
     authorId: string,
     submitSummary: string,
     preferredReviewer?: string,
-  ): { peerReviewRunId?: string } {
+  ): Promise<{ peerReviewRunId?: string }> {
+    return this.context.worktree.forItem(item.id, async () => {
+      // The card may have moved on while this waited behind another step of the same card.
+      const fresh = this.context.board.getItem(item.id);
+      if (!fresh || fresh.status !== "active" || fresh.ownerState !== "reviewing" ||
+          submissionRef(fresh).version !== submissionRef(item).version) return {};
+      return this.continueToReviewNow(fresh, authorId, submitSummary, preferredReviewer);
+    });
+  }
+
+  private async continueToReviewNow(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    preferredReviewer?: string,
+  ): Promise<{ peerReviewRunId?: string }> {
     const itemId = item.id;
     if (item.payload.selfCheck) {
       const workspace = this.context.runtime.getAgent(authorId)?.cwd ?? this.context.runtime.getWorkspaceDir();
-      const outside = this.context.worktree.outsideAllowedPaths(item, workspace);
+      const outside = await this.context.worktree.outsideAllowedPaths(item, workspace);
       if (outside === null || outside.length) {
-        this.stopForScope(item, outside);
+        await this.stopForScope(item, outside);
         return {};
       }
       try {
-        const commitSha = this.context.worktree.snapshotSubmission(item, workspace);
+        const commitSha = await this.context.worktree.snapshotSubmission(item, workspace);
         if (commitSha !== submissionRef(item).commitSha) {
           const runId = (item.payload.selfCheck as { runId: string }).runId;
           item = this.context.board.submitItem(item.id, authorId, submitSummary, { commitSha, runId, skipReview: false }).item;
@@ -470,7 +506,9 @@ export class ReviewService {
       return {};
     }
 
-    const diffSummary = this.context.worktree.getDiffSummary(itemId, this.context.runtime.getWorkspaceDir());
+    // Read in the background; the review run waits for it before it starts.
+    const diffSummary = this.context.worktree.getDiffSummary(itemId, this.context.runtime.getWorkspaceDir())
+      .catch(() => null);
     const prompt = [
       `You are reviewing a teammate's submission for task [${item.id}] "${item.title}".`,
       `Author: ${authorId}`,
@@ -647,14 +685,18 @@ export class ReviewService {
     verdict: PeerReviewVerdict,
     comment: string,
     review?: RunTokenContext,
-  ): {
-    item: BoardItem;
-    escalated?: boolean;
-    divergence?: BoardItem;
-    rerunId?: string;
-    mergeConflict?: boolean;
-    mergeBlocked?: boolean;
-  } {
+  ): Promise<PeerReviewOutcome> {
+    return this.context.worktree.forItem(itemId, () => this.reviewNow(itemId, reviewerId, verdict, comment, review));
+  }
+
+  /** Call only while holding the card's queue (see WorktreeService.forItem). */
+  private async reviewNow(
+    itemId: string,
+    reviewerId: string,
+    verdict: PeerReviewVerdict,
+    comment: string,
+    review?: RunTokenContext,
+  ): Promise<PeerReviewOutcome> {
     if (verdict !== "approve" && verdict !== "changes" && verdict !== "escalate") {
       throw new KernelError(`Invalid peer review verdict: ${String(verdict)}`, 400, "INVALID_VERDICT");
     }
@@ -707,7 +749,7 @@ export class ReviewService {
     }
 
     if (verdict === "approve") {
-      const merge = this.context.worktree.mergeForApproval(existing, this.context.runtime.getWorkspaceDir());
+      const merge = await this.context.worktree.mergeForApproval(existing, this.context.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { item: this.context.board.getItem(itemId)!, mergeConflict: true };
       }
@@ -850,16 +892,16 @@ export class ReviewService {
     return { item, escalated: true, divergence };
   }
 
-  applyEscalatedDivergenceDecision(
+  async applyEscalatedDivergenceDecision(
     divergence: BoardItem<DivergencePayload>,
     input: SovereignDecisionInput,
-  ): {
+  ): Promise<{
     refItem?: BoardItem | null;
     rerunId?: string;
     dispatchedAgentId?: string;
     mergeConflict?: boolean;
     mergeBlocked?: boolean;
-  } {
+  }> {
     if (input.action !== "adopt") {
       return {};
     }
@@ -873,6 +915,10 @@ export class ReviewService {
     if (!refItemId) {
       return {};
     }
+    return this.context.worktree.forItem(refItemId, () => this.applyDecisionNow(divergence, input, refItemId));
+  }
+
+  private async applyDecisionNow(divergence: BoardItem<DivergencePayload>, input: SovereignDecisionInput, refItemId: string) {
     const refItem = this.context.board.getItem(refItemId);
     if (divergence.payload.reason === "task_transfer_failed") {
       const author = divergence.payload.options.find((option) => option.id === "retry")?.proposedBy;
@@ -892,7 +938,7 @@ export class ReviewService {
 
     // Option 1: Adopt current submission -> merge worktree first, then mark reviewed/approved & resolved.
     if (input.chosenOptionId === "opt-accept") {
-      const merge = this.context.worktree.mergeForApproval(refItem, this.context.runtime.getWorkspaceDir());
+      const merge = await this.context.worktree.mergeForApproval(refItem, this.context.runtime.getWorkspaceDir());
       if (merge.conflict) {
         return { refItem: this.context.board.getItem(refItemId), mergeConflict: true };
       }

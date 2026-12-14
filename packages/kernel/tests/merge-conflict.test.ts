@@ -52,14 +52,14 @@ test("a merge conflict keeps a task waiting for a higher tier member and only as
   runGit(repo, ["add", "."]);
   runGit(repo, ["commit", "-qm", "initial"]);
   const { kernel, item } = setup(context, repo);
-  const copy = kernel.worktree.ensureWorktree(kernel.board.getItem(item.id)!, repo)!;
+  const copy = (await kernel.worktree.ensureWorktree(kernel.board.getItem(item.id)!, repo))!;
   fs.writeFileSync(path.join(copy.path, "README.md"), "task\n");
   fs.writeFileSync(path.join(repo, "README.md"), "main\n");
   runGit(repo, ["commit", "-qam", "edit main"]);
   const pending = { from: "local", reason: "rejected twice", targetTier: 3, since: Date.now(), hasSubmission: false };
   kernel.board.waitForTransfer(kernel.board.getItem(item.id)!, pending);
 
-  const result = kernel.worktree.mergeWorktree(kernel.board.getItem(item.id)!, repo);
+  const result = await kernel.worktree.mergeWorktree(kernel.board.getItem(item.id)!, repo);
   assert.equal(result.conflict, true);
   const fresh = kernel.board.getItem(item.id)!;
   assert.equal(fresh.ownerState, "waiting");
@@ -88,7 +88,7 @@ test("a conflict whose owner cannot be woken counts as an attempt and goes to a 
   assert.match(String(kernel.board.getItem(divergence.id)?.payload.escalationReason), /member offline/);
 });
 
-test("removing a working copy reports a branch that could not be deleted and can be retried", (context) => {
+test("removing a working copy reports a branch that could not be deleted and can be retried", async (context) => {
   const repo = fs.mkdtempSync(path.join(os.tmpdir(), "keel-cleanup-"));
   context.after(() => {
     for (const folder of [repo, `${repo}-worktrees`]) fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
@@ -100,17 +100,17 @@ test("removing a working copy reports a branch that could not be deleted and can
   runGit(repo, ["add", "."]);
   runGit(repo, ["commit", "-qm", "initial"]);
   const { kernel, item } = setup(context, repo);
-  const copy = kernel.worktree.ensureWorktree(kernel.board.getItem(item.id)!, repo)!;
+  const copy = (await kernel.worktree.ensureWorktree(kernel.board.getItem(item.id)!, repo))!;
   fs.writeFileSync(path.join(copy.path, "note.txt"), "not merged\n");
   runGit(copy.path, ["add", "."]);
   runGit(copy.path, ["commit", "-qm", "unmerged work"]);
 
-  assert.equal(kernel.worktree.removeWorktree(item.id, repo, "merged"), false);
+  assert.equal(await kernel.worktree.removeWorktree(item.id, repo, "merged"), false);
   assert.equal(kernel.board.latestItemEvent(item.id, "worktree.removed"), null);
   assert.match(String(kernel.board.latestItemEvent(item.id, "highlight.flagged")?.payload.note), /删除分支/);
   assert.ok(runGit(repo, ["branch", "--list", copy.branch]));
 
-  assert.equal(kernel.worktree.removeWorktree(item.id, repo, "abandoned"), true);
+  assert.equal(await kernel.worktree.removeWorktree(item.id, repo, "abandoned"), true);
   assert.equal(runGit(repo, ["branch", "--list", copy.branch]), "");
   assert.ok(kernel.board.latestItemEvent(item.id, "worktree.removed"));
 });

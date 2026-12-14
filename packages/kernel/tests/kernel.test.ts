@@ -42,7 +42,7 @@ test("blackboard enforces single-owner slices, append-only ledger, and sovereign
     assert.equal(openBriefings[0]?.refItemId, divergence.id);
 
     // 4. Human sovereign override creates experiment task while preserving opposition
-    const decision = kernel.secretary.applySovereignDecision({
+    const decision = await kernel.secretary.applySovereignDecision({
       divergenceId: divergence.id,
       action: "override_experiment",
       actor: "chenglin",

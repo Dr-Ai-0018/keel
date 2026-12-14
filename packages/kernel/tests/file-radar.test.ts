@@ -157,7 +157,7 @@ test("merging the card clears its file list", async (context) => {
   kernel.runtime.assignItem(item.id, "writer");
   await kernel.runtime.waitIdle();
   assert.deepEqual(readWorkingFiles(kernel.board.getItem(item.id)!)?.files, [{ path: "a.txt", change: "untracked" }]);
-  assert.equal(kernel.worktree.mergeWorktree(kernel.board.getItem(item.id)!, repo).ok, true);
+  assert.equal((await kernel.worktree.mergeWorktree(kernel.board.getItem(item.id)!, repo)).ok, true);
   assert.equal(readWorkingFiles(kernel.board.getItem(item.id)!), null);
 });
 

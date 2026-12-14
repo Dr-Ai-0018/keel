@@ -234,7 +234,9 @@ export class AutonomyService {
             return;
           }
           const submission = item.payload.lastSubmission as { summary?: string } | undefined;
-          this.reviews.continueToReview(item, event.actor, submission?.summary ?? "", this.resolveItemAutonomy(item).reviewer);
+          context.runtime.trackBackground(
+            this.reviews.continueToReview(item, event.actor, submission?.summary ?? "", this.resolveItemAutonomy(item).reviewer)
+              .catch((error) => this.reviews.reportBackgroundFailure(item.id, error)));
           return;
         }
         if (event.payload.purpose !== "review") return;

@@ -67,7 +67,7 @@ export class RunInvocation {
           `创建工作副本失败，已退回共享目录：${error instanceof Error ? error.message : String(error)}`);
       }
       context.sharedCwd = baseCwd;
-      worktree.rememberSharedBase(packet.slice, baseCwd);
+      await worktree.rememberSharedBase(packet.slice, baseCwd);
       return;
     }
     const temporary = purpose === "swarm_offer" || purpose === "swarm_bid" || purpose === "review"

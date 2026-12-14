@@ -6,7 +6,7 @@ import test, { type TestContext } from "node:test";
 import type { AcceptanceLadder, BoardItem, ContextPacket, RunEffort } from "@keel/shared";
 import { createKernel } from "../src/kernel.ts";
 
-type Handler = (agentId: string, packet: ContextPacket) => string;
+type Handler = (agentId: string, packet: ContextPacket) => string | Promise<string>;
 
 const submit = '```keel-result\n{"submit":"draft"}\n```';
 
@@ -113,9 +113,9 @@ test("a passing check clears the ladder and continues to review", async (context
   const marker = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "keel-ladder-pass-")), "fixed");
   context.after(() => fs.rmSync(path.dirname(marker), { recursive: true, force: true }));
   let kernelRef: ReturnType<typeof createKernel> | null = null;
-  const { kernel, runs, task, until, ladder } = setup(context, ["local", "reviewer"], (agentId, packet) => {
+  const { kernel, runs, task, until, ladder } = setup(context, ["local", "reviewer"], async (agentId, packet) => {
     if (agentId === "reviewer") {
-      kernelRef!.autonomy.submitPeerReview(packet.slice!.id, agentId, "approve", "ok");
+      await kernelRef!.autonomy.submitPeerReview(packet.slice!.id, agentId, "approve", "ok");
       return "approved";
     }
     if (runs.filter((run) => run.agent === "local").length === 2) fs.writeFileSync(marker, "ok");

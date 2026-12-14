@@ -11,10 +11,10 @@ function git(cwd: string, ...args: string[]) {
 
 function setup(context: TestContext, change: (cwd: string, attempt: number) => void) {
   const runs: string[] = [];
-  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false, mockHandler: (agent, packet, options) => {
+  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false, mockHandler: async (agent, packet, options) => {
     runs.push(agent.id);
     if (agent.id === "reviewer") {
-      kernel.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
+      await kernel.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
       return "approved";
     }
     change(options.cwd, runs.length);

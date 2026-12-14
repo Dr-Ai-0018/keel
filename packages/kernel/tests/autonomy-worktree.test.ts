@@ -56,14 +56,14 @@ test("approval rejects a branch that advanced after submission", async (context)
   fs.writeFileSync(path.join(copy, "result.txt"), "unreviewed");
   runGit(copy, ["add", "."]);
   runGit(copy, ["commit", "-m", "unreviewed"]);
-  assert.throws(() => kernel.autonomy.submitPeerReview(item.id, "peer", "approve", "OK"), /版本/);
+  await assert.rejects(async () => kernel.autonomy.submitPeerReview(item.id, "peer", "approve", "OK"), /版本/);
   assert.equal(kernel.board.latestItemEvent(item.id, "item.submitted")?.payload.commitSha, head);
   assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
   assert.equal(fs.existsSync(path.join(repo, "result.txt")), false);
 });
 
 for (const problem of ["broken index", "missing directory", "changed base directory"]) {
-  test(`merge preserves pending work with a ${problem}`, (context) => {
+  test(`merge preserves pending work with a ${problem}`, async (context) => {
     const repo = createTempGitRepo();
     const baseDir = `${repo}-copies`;
     const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repo }, { autoWake: false });
@@ -73,7 +73,7 @@ for (const problem of ["broken index", "missing directory", "changed base direct
     });
     kernel.worktree.updateConfig({ enabled: true, baseDir });
     const task = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Merge", summary: "Ready", author: "human-owner" });
-    const info = kernel.worktree.ensureWorktree(task, repo)!;
+    const info = (await kernel.worktree.ensureWorktree(task, repo))!;
     fs.writeFileSync(path.join(info.path, "result.txt"), "ready");
     const moved = path.join(baseDir, "moved");
     if (problem === "broken index") {
@@ -84,7 +84,7 @@ for (const problem of ["broken index", "missing directory", "changed base direct
       if (problem === "missing directory") fs.renameSync(info.path, moved);
     }
     const service = new WorktreeService(kernel.board, { enabled: true, baseDir: problem === "changed base directory" ? `${repo}-other` : baseDir });
-    const result = service.mergeWorktree(task, repo);
+    const result = await service.mergeWorktree(task, repo);
     if (problem === "changed base directory" && result.ok) {
       assert.equal(fs.readFileSync(path.join(repo, "result.txt"), "utf8"), "ready");
     } else {
@@ -102,24 +102,24 @@ for (const entry of ["peer", "human", "decision"]) {
     context.after(() => kernel.close());
     const task = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Merge", summary: "Ready", author: "human-owner" });
     kernel.board.submitItem(task.id, "writer", "Ready");
-    const dispute = entry === "decision" ? kernel.autonomy.submitPeerReview(task.id, "peer", "escalate", "Check").divergence : null;
+    const dispute = entry === "decision" ? (await kernel.autonomy.submitPeerReview(task.id, "peer", "escalate", "Check")).divergence : null;
     const server = createHttpServer(kernel);
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     context.after(() => { server.close(); });
     const approve = async () => {
-      if (dispute) return kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" });
-      if (entry === "peer") return kernel.autonomy.submitPeerReview(task.id, "peer", "approve", "OK");
+      if (dispute) return await kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" });
+      if (entry === "peer") return await kernel.autonomy.submitPeerReview(task.id, "peer", "approve", "OK");
       const response = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/items/${task.id}/review`, {
         method: "POST", body: JSON.stringify({ verdict: "approve" }),
       });
       if (!response.ok) throw new Error(`${response.status} ${(await response.json()).code}`);
     };
-    kernel.worktree.mergeWorktree = () => ({ ok: false, error: "git add failed" });
+    kernel.worktree.mergeWorktree = async () => ({ ok: false, error: "git add failed" });
     await assert.rejects(approve(), /git add failed|409 WORKTREE_MERGE_FAILED/);
     assert.equal(kernel.board.getItem(task.id)?.ownerState, "reviewing");
     assert.equal(kernel.board.latestItemEvent(task.id, "worktree.merge_blocked")?.payload.reason, "git add failed");
     if (dispute) assert.notEqual(kernel.board.getItem(dispute.id)?.status, "resolved");
-    kernel.worktree.mergeWorktree = () => ({ ok: true });
+    kernel.worktree.mergeWorktree = async () => ({ ok: true });
     await approve();
     assert.equal(kernel.board.getItem(task.id)?.status, "resolved");
   });
@@ -547,7 +547,7 @@ test("worktree isolates writes, auto-commits with project format, merges with fi
     );
 
     // Clean up retained conflict worktree
-    kernel.worktree.removeWorktree(tConflict.id, repoDir, "abandoned");
+    await kernel.worktree.removeWorktree(tConflict.id, repoDir, "abandoned");
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     kernel.close();
@@ -783,7 +783,7 @@ test("budget checks, recommendations and escalation preserve pending tasks on au
     });
     kernel.board.claimOwner(escCard.id, "m-worker", "editing");
     kernel.board.submitItem(escCard.id, "m-worker", "Ready for peer review");
-    const escRes = kernel.autonomy.submitPeerReview(escCard.id, "peer-rev", "escalate", "Need human call");
+    const escRes = await kernel.autonomy.submitPeerReview(escCard.id, "peer-rev", "escalate", "Need human call");
     assert.equal(escRes.escalated, true);
     assert.equal(escRes.divergence?.payload.refItemId, escCard.id);
     const revEvents = kernel.board.listEvents(0, 500).filter((e) => e.kind === "item.reviewed" && e.refId === escCard.id);
@@ -805,7 +805,7 @@ test("budget checks, recommendations and escalation preserve pending tasks on au
       payload: { autonomy: { review: "none" } },
     });
     // Pre-create worktree and advance main branch on README.md to force a conflict
-    kernel.worktree.ensureWorktree(conflictCard, repoDir);
+    await kernel.worktree.ensureWorktree(conflictCard, repoDir);
     fs.writeFileSync(path.join(repoDir, "README.md"), "# Demo\nfrom-main-branch\n", "utf8");
     runGit(repoDir, ["add", "README.md"]);
     runGit(repoDir, ["commit", "-m", "chore: advance main"]);
@@ -819,7 +819,7 @@ test("budget checks, recommendations and escalation preserve pending tasks on au
     assert.ok(
       kernel.board.listEvents(0, 500).some((e) => e.kind === "worktree.conflict" && e.refId === conflictCard.id),
     );
-    kernel.worktree.removeWorktree(conflictCard.id, repoDir, "abandoned");
+    await kernel.worktree.removeWorktree(conflictCard.id, repoDir, "abandoned");
   } finally {
     kernel.close();
     fs.rmSync(worktreesBase, { recursive: true, force: true });
@@ -875,10 +875,10 @@ test("sovereign decision on peer_review_escalated divergence resolves & merges o
     await kernel.runtime.waitIdle();
     assert.equal(kernel.board.getItem(tAccept.id)?.ownerState, "reviewing");
 
-    const esc1 = kernel.autonomy.submitPeerReview(tAccept.id, "peer-b", "escalate", "Dispute on approach");
+    const esc1 = await kernel.autonomy.submitPeerReview(tAccept.id, "peer-b", "escalate", "Dispute on approach");
     assert.equal(esc1.escalated, true);
 
-    const dec1 = kernel.secretary.applySovereignDecision({
+    const dec1 = await kernel.secretary.applySovereignDecision({
       divergenceId: esc1.divergence!.id,
       action: "adopt",
       chosenOptionId: "opt-accept",
@@ -906,9 +906,9 @@ test("sovereign decision on peer_review_escalated divergence resolves & merges o
     });
     kernel.board.claimOwner(tRevise.id, "author-a", "editing");
     kernel.board.submitItem(tRevise.id, "author-a", "First draft");
-    const esc2 = kernel.autonomy.submitPeerReview(tRevise.id, "peer-b", "escalate", "Needs edge-case fix");
+    const esc2 = await kernel.autonomy.submitPeerReview(tRevise.id, "peer-b", "escalate", "Needs edge-case fix");
 
-    const dec2 = kernel.secretary.applySovereignDecision({
+    const dec2 = await kernel.secretary.applySovereignDecision({
       divergenceId: esc2.divergence!.id,
       action: "adopt",
       chosenOptionId: "opt-revise",
@@ -967,7 +967,7 @@ test("automatic merge retries a conflict without requesting review and keeps bot
       zone: "tasks", kind: "task", title: "Combine edits", summary: "", author: "human-owner",
       payload: { autonomy: { review: "none", selfClaim: false } },
     });
-    kernel.worktree.ensureWorktree(item, repoDir);
+    await kernel.worktree.ensureWorktree(item, repoDir);
     fs.writeFileSync(path.join(repoDir, "README.md"), "main\n");
     runGit(repoDir, ["commit", "-am", "edit main"]);
     kernel.runtime.assignItem(item.id, "author");
@@ -1135,22 +1135,22 @@ test("autonomous merge conflict auto-wakes owner to merge main, preserve both ed
     });
 
     // Both worktrees branch from base
-    const wtA = kernel.worktree.ensureWorktree(taskA, repoDir)!;
-    const wtB = kernel.worktree.ensureWorktree(taskB, repoDir)!;
+    const wtA = (await kernel.worktree.ensureWorktree(taskA, repoDir))!;
+    const wtB = (await kernel.worktree.ensureWorktree(taskB, repoDir))!;
     fs.writeFileSync(path.join(wtA.path, "shared.txt"), "base\nfrom-task-a\n", "utf8");
     fs.writeFileSync(path.join(wtB.path, "shared.txt"), "base\nfrom-task-b\n", "utf8");
 
     // Task A merges cleanly first
     kernel.board.claimOwner(taskA.id, "member-a", "editing");
     kernel.board.submitItem(taskA.id, "member-a", "Task A done");
-    const mergeA = kernel.autonomy.submitPeerReview(taskA.id, "member-b", "approve", "ok");
+    const mergeA = await kernel.autonomy.submitPeerReview(taskA.id, "member-b", "approve", "ok");
     assert.equal(mergeA.mergeConflict, undefined);
     assert.equal(kernel.board.getItem(taskA.id)?.status, "resolved");
 
     // Task B conflicts on peer review approve -> auto-wakes member-b -> resolves -> resubmits -> peer approves -> merges
     kernel.board.claimOwner(taskB.id, "member-b", "editing");
     kernel.board.submitItem(taskB.id, "member-b", "Task B initial");
-    const mergeB = kernel.autonomy.submitPeerReview(taskB.id, "member-a", "approve", "ok");
+    const mergeB = await kernel.autonomy.submitPeerReview(taskB.id, "member-a", "approve", "ok");
     assert.equal(mergeB.mergeConflict, true);
 
     await kernel.runtime.waitIdle();
@@ -1224,7 +1224,7 @@ test("conflict escalation fallback: human escalates and records human path; empt
         author: "human-owner",
         payload: { autonomy: { review: "peer" } },
       });
-      const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+      const wt = (await kernel.worktree.ensureWorktree(item, repoDir))!;
       fs.writeFileSync(path.join(wt.path, "conflict.txt"), "from-branch\n", "utf8");
       fs.writeFileSync(path.join(repoDir, "conflict.txt"), "from-main\n", "utf8");
       spawnSync("git", ["add", "conflict.txt"], { cwd: repoDir });
@@ -1232,7 +1232,7 @@ test("conflict escalation fallback: human escalates and records human path; empt
 
       kernel.board.claimOwner(item.id, "member-x", "editing");
       kernel.board.submitItem(item.id, "member-x", "initial");
-      const merge = kernel.autonomy.submitPeerReview(item.id, "human-owner", "approve", "ok");
+      const merge = await kernel.autonomy.submitPeerReview(item.id, "human-owner", "approve", "ok");
       assert.equal(merge.mergeConflict, true);
 
       await kernel.runtime.waitIdle();
@@ -1250,7 +1250,7 @@ test("conflict escalation fallback: human escalates and records human path; empt
         assert.equal(escalationHighlights.length, 1, "Expected conflict escalation highlight to human");
 
         // Human decides -> divergence.resolved records human path
-        kernel.secretary.applySovereignDecision({
+        await kernel.secretary.applySovereignDecision({
           divergenceId: div.id,
           action: "adopt",
           chosenOptionId: "opt-manual",

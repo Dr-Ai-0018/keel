@@ -57,8 +57,8 @@ test("an acceptance check cut off by a restart runs again after the restart and 
   let second: KeelKernel | null = null;
   second = createKernel(overrides, {
     autoWake: false,
-    mockHandler: (agent, packet) => {
-      if (agent.id === "reviewer") second!.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
+    mockHandler: async (agent, packet) => {
+      if (agent.id === "reviewer") await second!.autonomy.submitPeerReview(packet.slice!.id, agent.id, "approve", "ok");
       return "done";
     },
   });

@@ -30,13 +30,13 @@ function rowToBriefing(row: Record<string, unknown>): SecretaryBriefing {
 export type SovereignPostDecisionHandler = (
   divergence: BoardItem<DivergencePayload>,
   input: SovereignDecisionInput,
-) => {
+) => Promise<{
   refItem?: BoardItem | null;
   rerunId?: string;
   dispatchedAgentId?: string;
   mergeConflict?: boolean;
   mergeBlocked?: boolean;
-};
+}>;
 
 export class SecretaryService {
   private readonly db: DatabaseSync;
@@ -175,14 +175,14 @@ export class SecretaryService {
     return { ...briefing, status: "handled" };
   }
 
-  applySovereignDecision(input: SovereignDecisionInput): {
+  async applySovereignDecision(input: SovereignDecisionInput): Promise<{
     divergence: BoardItem<DivergencePayload>;
     experimentTask: BoardItem | null;
     mergeBlocked?: boolean;
     refItem?: BoardItem | null;
     rerunId?: string;
     mergeConflict?: boolean;
-  } {
+  }> {
     const actor = input.actor ?? "human-owner";
     const existing = this.board.getItem(input.divergenceId) as BoardItem<DivergencePayload> | null;
     if (!existing || existing.zone !== "divergences") {
@@ -231,7 +231,7 @@ export class SecretaryService {
       resolutionPath: "human" as const,
     };
 
-    const followUp = this.onSovereignDecided?.(existing, input) ?? {};
+    const followUp = (await this.onSovereignDecided?.(existing, input)) ?? {};
     if (followUp.mergeConflict || followUp.mergeBlocked) {
       return { divergence: existing, experimentTask, ...followUp };
     }

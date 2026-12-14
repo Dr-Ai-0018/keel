@@ -101,10 +101,10 @@ test("a late review and an earlier dispute cannot approve a resubmission", async
     return "done";
   });
   kernel.board.submitItem(item.id, "author", "First");
-  const dispute = kernel.autonomy.submitPeerReview(item.id, "peer", "escalate", "Check").divergence!;
+  const dispute = (await kernel.autonomy.submitPeerReview(item.id, "peer", "escalate", "Check")).divergence!;
   await kernel.runtime.invokeAgent("reviewer", "review", { sliceId: item.id, purpose: "review", reviewItemId: item.id });
   assert.deepEqual(responses, [409]);
-  assert.throws(() => kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" }), /版本/);
+  await assert.rejects(async () => kernel.secretary.applySovereignDecision({ divergenceId: dispute.id, action: "adopt", chosenOptionId: "opt-accept", note: "OK" }), /版本/);
   assert.equal(kernel.board.getItem(item.id)?.ownerState, "reviewing");
   const events = kernel.board.listEvents();
   assert.deepEqual(events.filter(event => event.kind === "item.submitted").map(event => event.payload.version), [1, 2]);

@@ -182,23 +182,23 @@ test("a task run on a divergence card uses a throwaway checkout and leaves no wo
   }
 });
 
-test("a branch mismatch blocks the merge without switching the main checkout", () => {
+test("a branch mismatch blocks the merge without switching the main checkout", async () => {
   const repoDir = createTempGitRepo();
   const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, { autoWake: false });
   try {
     const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Add file", summary: "", author: "human-owner" });
-    const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+    const wt = (await kernel.worktree.ensureWorktree(item, repoDir))!;
     fs.writeFileSync(path.join(wt.path, "new.txt"), "task\n");
     runGit(repoDir, ["switch", "-c", "personal"]);
     const head = runGit(repoDir, ["rev-parse", "main"]);
-    const merge = kernel.worktree.mergeWorktree(item, repoDir);
+    const merge = await kernel.worktree.mergeWorktree(item, repoDir);
     assert.equal(merge.blocked, true);
     assert.equal(runGit(repoDir, ["branch", "--show-current"]), "personal");
     assert.equal(runGit(repoDir, ["rev-parse", "main"]), head);
     assert.ok(kernel.board.listEvents().some((e) => e.kind === "worktree.merge_blocked" && e.refId === item.id));
     assert.ok(kernel.secretary.listBriefings("open").some((b) => b.summary.includes("personal") && b.summary.includes("main")));
     const restarted = new WorktreeService(kernel.board, kernel.worktree.getConfig());
-    assert.equal(restarted.mergeWorktree(item, repoDir).blocked, true);
+    assert.equal((await restarted.mergeWorktree(item, repoDir)).blocked, true);
     assert.equal(runGit(repoDir, ["rev-parse", "personal"]), head);
   } finally {
     kernel.close();
@@ -206,7 +206,7 @@ test("a branch mismatch blocks the merge without switching the main checkout", (
   }
 });
 
-test("a successful merge restores local edits and leaves older stashes alone", () => {
+test("a successful merge restores local edits and leaves older stashes alone", async () => {
   const repoDir = createTempGitRepo();
   const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, { autoWake: false });
   try {
@@ -215,12 +215,12 @@ test("a successful merge restores local edits and leaves older stashes alone", (
     runGit(repoDir, ["stash", "push", "-m", "earlier"]);
     const prior = runGit(repoDir, ["rev-parse", "refs/stash"]);
     const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Edit heading", summary: "", author: "human-owner" });
-    const wt = kernel.worktree.ensureWorktree(item, repoDir)!;
+    const wt = (await kernel.worktree.ensureWorktree(item, repoDir))!;
     fs.writeFileSync(path.join(wt.path, "README.md"), "# Updated\nline1\n");
     fs.appendFileSync(file, "local\n");
     fs.writeFileSync(path.join(repoDir, "staged.txt"), "keep staged\n");
     runGit(repoDir, ["add", "staged.txt"]);
-    assert.equal(kernel.worktree.mergeWorktree(item, repoDir).ok, true);
+    assert.equal((await kernel.worktree.mergeWorktree(item, repoDir)).ok, true);
     assert.equal(fs.readFileSync(file, "utf8").replaceAll("\r", ""), "# Updated\nline1\nlocal\n");
     assert.equal(runGit(repoDir, ["diff", "--cached", "--name-only"]), "staged.txt");
     assert.equal(runGit(repoDir, ["rev-parse", "refs/stash"]), prior);
@@ -230,7 +230,7 @@ test("a successful merge restores local edits and leaves older stashes alone", (
   }
 });
 
-test("a failed stash pop keeps the local files in the stash and reports its location", () => {
+test("a failed stash pop keeps the local files in the stash and reports its location", async () => {
   const blockedMessage = [
     "error: The following untracked working tree files would be overwritten by merge:",
     "\tnew.txt",
@@ -245,7 +245,7 @@ test("a failed stash pop keeps the local files in the stash and reports its loca
   const kernel = createKernel({ dbPath: ":memory:", workspaceDir: repoDir }, { autoWake: false });
   try {
     const item = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Add new.txt", summary: "x", author: "human-owner" });
-    const wt = kernel.worktree.ensureWorktree(item, repoDir);
+    const wt = await kernel.worktree.ensureWorktree(item, repoDir);
     assert.ok(wt);
     fs.writeFileSync(path.join(wt.path, "new.txt"), "from card\n", "utf8");
 
@@ -253,7 +253,7 @@ test("a failed stash pop keeps the local files in the stash and reports its loca
     fs.writeFileSync(path.join(repoDir, "new.txt"), "stray in main\n", "utf8");
     fs.writeFileSync(path.join(repoDir, "README.md"), "# Demo\nedited in main\n", "utf8");
 
-    const merge = kernel.worktree.mergeWorktree(item, repoDir);
+    const merge = await kernel.worktree.mergeWorktree(item, repoDir);
     assert.equal(merge.ok, true);
     assert.equal(merge.conflict, undefined);
     assert.equal(fs.readFileSync(path.join(repoDir, "new.txt"), "utf8").trim(), "from card");

@@ -146,7 +146,7 @@ test("HTTP creates, patches, replaces and removes authoritative nodes with order
   }
 });
 
-test("subtasks and sovereign experiments store their origin and keep leaf claims enforced", () => {
+test("subtasks and sovereign experiments store their origin and keep leaf claims enforced", async () => {
   const kernel = createKernel({ dbPath: ":memory:" });
   const { board, secretary } = kernel;
   try {
@@ -162,7 +162,7 @@ test("subtasks and sovereign experiments store their origin and keep leaf claims
       { id: "b", label: "B", rationale: "B", proposedBy: "other" },
     ]);
     board.amendItem({ itemId: divergence.id, actor: "member", payloadPatch: { refItemId: source.id } });
-    const decision = secretary.applySovereignDecision({ divergenceId: divergence.id, action: "override_experiment", note: "" });
+    const decision = await secretary.applySovereignDecision({ divergenceId: divergence.id, action: "override_experiment", note: "" });
     const experiment = decision.experimentTask!;
     assert.equal(board.getKeelNode(experiment.id)?.parentId, source.id);
     assert.equal(board.getKeelNode(experiment.id)?.lane, "experiment");

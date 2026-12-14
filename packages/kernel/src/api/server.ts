@@ -399,47 +399,49 @@ export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions 
         const verdict = body.verdict as ReviewVerdict;
         const comment = typeof body.comment === "string" ? body.comment : "";
         const effort = readEffort(body.effort);
-        const existingItem = kernel.board.getItem(itemId);
-        if (existingItem) {
-          const version = body.version === undefined ? submissionRef(existingItem).version : body.version;
-          kernel.autonomy.reviews.checkVersion(existingItem, version, "human-owner");
-        }
-        if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
-          const merge = kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());
-          if (merge.conflict) {
-            sendJson(req, res, 409, {
-              error: `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`,
-              code: "WORKTREE_CONFLICT",
-              conflictFiles: merge.conflictFiles ?? [],
-              item: kernel.board.getItem(itemId),
-            });
-            return;
+        // Checking the version, merging and recording the verdict happen as one step for this card.
+        const outcome = await kernel.worktree.forItem(itemId, async () => {
+          const existingItem = kernel.board.getItem(itemId);
+          if (existingItem) {
+            const version = body.version === undefined ? submissionRef(existingItem).version : body.version;
+            kernel.autonomy.reviews.checkVersion(existingItem, version, "human-owner");
           }
-          if (merge.blocked) {
-            sendJson(req, res, 409, {
-              error: `Worktree merge blocked by the main checkout: ${merge.error ?? "unknown reason"}`,
-              code: "WORKTREE_MERGE_BLOCKED",
-              blockedFiles: merge.blockedFiles ?? [],
-              item: kernel.board.getItem(itemId),
-            });
-            return;
+          if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
+            const merge = await kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());
+            if (merge.conflict) {
+              return { status: 409, body: {
+                error: `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`,
+                code: "WORKTREE_CONFLICT",
+                conflictFiles: merge.conflictFiles ?? [],
+                item: kernel.board.getItem(itemId),
+              } };
+            }
+            if (merge.blocked) {
+              return { status: 409, body: {
+                error: `Worktree merge blocked by the main checkout: ${merge.error ?? "unknown reason"}`,
+                code: "WORKTREE_MERGE_BLOCKED",
+                blockedFiles: merge.blockedFiles ?? [],
+                item: kernel.board.getItem(itemId),
+              } };
+            }
           }
-        }
-        const reviewed = kernel.board.reviewItem(
-          itemId,
-          verdict,
-          comment,
-          String(body.actor ?? "human-owner"),
-        );
+          const reviewed = kernel.board.reviewItem(
+            itemId,
+            verdict,
+            comment,
+            String(body.actor ?? "human-owner"),
+          );
 
-        const runId = verdict === "changes"
-          ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human", effort)
-          : undefined;
-        sendJson(req, res, 200, {
-          item: kernel.board.getItem(itemId),
-          event: reviewed.event,
-          ...(runId ? { runId } : {}),
+          const runId = verdict === "changes"
+            ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human", effort)
+            : undefined;
+          return { status: 200, body: {
+            item: kernel.board.getItem(itemId),
+            event: reviewed.event,
+            ...(runId ? { runId } : {}),
+          } };
         });
+        sendJson(req, res, outcome.status, outcome.body);
         return;
       }
 
@@ -609,7 +611,7 @@ export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions 
           }
           const verdict = body.verdict as PeerReviewVerdict;
           const comment = typeof body.comment === "string" ? body.comment : "";
-          const reviewed = kernel.autonomy.submitPeerReview(
+          const reviewed = await kernel.autonomy.submitPeerReview(
             auth.reviewItemId,
             auth.agentId,
             verdict,
@@ -689,7 +691,7 @@ export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions 
           if (!summary) {
             throw new KernelError("summary is required", 400);
           }
-          const submitted = kernel.autonomy.submitRun(auth, summary);
+          const submitted = await kernel.autonomy.submitRun(auth, summary);
           sendJson(req, res, 200, { ok: true, ...submitted });
           return;
         }
@@ -744,7 +746,7 @@ export function createHttpServer(kernel: KeelKernel, options: HttpServerOptions 
       if (method === "POST" && pathname === "/api/sovereign/decide") {
         requireHuman(tokenCtx, "apply sovereign decisions");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
-        const result = kernel.secretary.applySovereignDecision(body as unknown as SovereignDecisionInput);
+        const result = await kernel.secretary.applySovereignDecision(body as unknown as SovereignDecisionInput);
         sendJson(req, res, 200, result);
         return;
       }

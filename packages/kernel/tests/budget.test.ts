@@ -69,7 +69,7 @@ test("a returned task waits for budget and resumes once with the original feedba
   const item = board.createItem({ zone: "tasks", kind: "task", title: "Revise", summary: "", author: "human-owner" });
   board.claimOwner(item.id, "first");
   board.submitItem(item.id, "first", "ready");
-  const result = autonomy.submitPeerReview(item.id, "next", "changes", "add retry handling");
+  const result = await autonomy.submitPeerReview(item.id, "next", "changes", "add retry handling");
   assert.equal(result.item.ownerState, "waiting");
   assert.ok(board.getItem(item.id)?.payload.budgetWait);
   assert.match(String(board.latestItemEvent(item.id, "highlight.flagged")?.payload.note), /预算/);

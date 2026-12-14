@@ -75,7 +75,8 @@ export interface EnqueueRunOptions {
   sliceId?: string;
   purpose?: RunPurpose;
   reviewItemId?: string;
-  reviewDiff?: string | null;
+  /** May still be computing when the run is queued; the run waits for it before it starts. */
+  reviewDiff?: string | null | Promise<string | null>;
   useWorktree?: boolean;
   timeoutMs?: number;
   resumeSessionId?: string;
@@ -221,7 +222,7 @@ export class RuntimeService {
   private budget?: BudgetService;
   private worktree?: WorktreeService;
   private radar?: FileRadar;
-  private onSubmit?: (ctx: RunTokenContext, summary: string) => void;
+  private onSubmit?: (ctx: RunTokenContext, summary: string) => Promise<unknown>;
   private shouldAutoApproveSubtasks?: () => boolean;
 
   private readonly activeSessions = new Set<string>();
@@ -268,7 +269,7 @@ export class RuntimeService {
     this.radar = radar;
   }
 
-  setOnSubmit(handler: (ctx: RunTokenContext, summary: string) => void): void {
+  setOnSubmit(handler: (ctx: RunTokenContext, summary: string) => Promise<unknown>): void {
     this.onSubmit = handler;
   }
 
@@ -722,6 +723,13 @@ export class RuntimeService {
         (Array.isArray(a.payload.runIds) && (a.payload.runIds as unknown[]).includes(runId)),
     );
     return detail;
+  }
+
+  /** Follow-up work started by a run (for example git after a self-check); waitIdle waits for it too. */
+  trackBackground(work: Promise<unknown>): void {
+    const tracked = work.then(() => undefined, () => undefined);
+    this.pendingPromises.add(tracked);
+    void tracked.finally(() => this.pendingPromises.delete(tracked));
   }
 
   async waitIdle(): Promise<void> {
@@ -1180,13 +1188,14 @@ export class RuntimeService {
     };
     try {
       if (agent.unavailable) throw new Error(recoveryStep(agent, agent.unavailable.reason));
+      const reviewDiff = await options.reviewDiff;
       const packet = this.buildContextPacket(
-        agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff, options.skipReview,
+        agentId, prompt, options.sliceId, runId, purpose, reviewDiff, options.skipReview,
       );
       await invocation.prepareWorkspace(packet);
       this.recordRunStarted(active, packet);
       const result = await invocation.invoke(packet, this.keelUrl, token);
-      return controller.signal.aborted ? this.finishCancelledRun(active, result) : this.finishRun(active, result);
+      return controller.signal.aborted ? this.finishCancelledRun(active, result) : await this.finishRun(active, result);
     } catch (error) {
       return this.failRun(active, error);
     } finally {
@@ -1307,7 +1316,7 @@ export class RuntimeService {
     };
   }
 
-  private finishRun(active: ActiveRun, result: AdapterInvokeResult): RunResult {
+  private async finishRun(active: ActiveRun, result: AdapterInvokeResult): Promise<RunResult> {
     const { agent, options, startMs, tokenCtx, invocation } = active;
     const { agentId, runId, purpose } = tokenCtx;
     const { observedSessionId, observedUsage, usedResumeId } = invocation;
@@ -1322,7 +1331,7 @@ export class RuntimeService {
       this.budget?.observe(runId, result.usage);
     }
     if (resultBlock) {
-      this.applyResultBlock(tokenCtx, resultBlock);
+      await this.applyResultBlock(tokenCtx, resultBlock);
     }
 
     const durationMs = Date.now() - startMs;
@@ -1459,7 +1468,7 @@ export class RuntimeService {
     return { runId, agentId, ok: false, output: "", sessionId: observedSessionId, error, durationMs };
   }
 
-  private applyResultBlock(ctx: RunTokenContext, block: RunResultBlock): void {
+  private async applyResultBlock(ctx: RunTokenContext, block: RunResultBlock): Promise<void> {
     if (block.progress) {
       this.board.appendEvent(
         ctx.agentId,
@@ -1505,7 +1514,7 @@ export class RuntimeService {
       this.board.flagBlocked(ctx.itemId, ctx.agentId, block.block);
     }
     if (ctx.itemId && block.submit && !ctx.submitted) {
-      this.onSubmit?.(ctx, block.submit);
+      await this.onSubmit?.(ctx, block.submit);
     }
   }
 }

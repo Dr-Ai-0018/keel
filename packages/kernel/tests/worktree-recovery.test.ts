@@ -51,7 +51,7 @@ test("a folder from another repository at the copy's place is not used as the ta
   runGit(other, ["init", "-b", "main"]);
   fs.writeFileSync(path.join(other, "notes.txt"), "someone else's work\n");
 
-  assert.throws(() => kernel.worktree.ensureWorktree(item, repo), (error: Error & { code?: string }) =>
+  await assert.rejects(async () => kernel.worktree.ensureWorktree(item, repo), (error: Error & { code?: string }) =>
     error.code === "WORKTREE_MISMATCH" && error.message.includes(other));
   await assert.rejects(kernel.worktree.ensureWorktreeAsync(item, repo), /不是本仓库的工作副本/);
   assert.equal(fs.readFileSync(path.join(other, "notes.txt"), "utf8"), "someone else's work\n");
@@ -64,7 +64,7 @@ test("a copy of this repository on another branch is not reused, and an empty le
   runGit(repo, ["branch", "elsewhere"]);
   runGit(repo, ["worktree", "add", copyPath(repo, wrong.id), "elsewhere"]);
   await assert.rejects(kernel.worktree.ensureWorktreeAsync(wrong, repo), /分支 elsewhere 上/);
-  assert.throws(() => kernel.worktree.ensureWorktree(wrong, repo), /分支 elsewhere 上/);
+  await assert.rejects(async () => kernel.worktree.ensureWorktree(wrong, repo), /分支 elsewhere 上/);
 
   const empty = task(kernel);
   fs.mkdirSync(copyPath(repo, empty.id), { recursive: true });
@@ -73,19 +73,19 @@ test("a copy of this repository on another branch is not reused, and an empty le
   assert.equal(runGit(info!.path, ["symbolic-ref", "--short", "HEAD"]), `keel/${empty.id}`);
 });
 
-for (const mode of ["sync", "async"] as const) {
+for (const mode of ["direct", "run start"] as const) {
   test(`re-adding a copy for an existing branch keeps the branch it started from (${mode})`, async (t) => {
     const repo = createRepo(t);
     const kernel = startKernel(t, repo);
     const item = task(kernel);
-    const first = kernel.worktree.ensureWorktree(item, repo)!;
+    const first = (await kernel.worktree.ensureWorktree(item, repo))!;
     assert.equal(first.targetBranch, "main");
     // The copy's folder is gone but its branch remains, and the main checkout is now on another branch.
     runGit(repo, ["worktree", "remove", "--force", first.path]);
     runGit(repo, ["checkout", "-b", "release"]);
 
     const restarted = new WorktreeService(kernel.board, { enabled: true });
-    const again = mode === "sync" ? restarted.ensureWorktree(item, repo)! : (await restarted.ensureWorktreeAsync(item, repo))!;
+    const again = mode === "direct" ? (await restarted.ensureWorktree(item, repo))! : (await restarted.ensureWorktreeAsync(item, repo))!;
     assert.equal(again.created, true);
     assert.equal(again.targetBranch, "main");
     assert.equal(kernel.board.latestItemEvent(item.id, "worktree.created")?.payload.baseBranch, "main");
