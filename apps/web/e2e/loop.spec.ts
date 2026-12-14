@@ -173,6 +173,9 @@ test("a stuck card moves next to the goal and the goal card, activity bar and as
   // The list says it the same way.
   await page.getByRole("banner").getByRole("button", { name: "列表" }).click();
   await expect(page.getByText("Claude · 卡住了", { exact: true })).toBeVisible();
+  // So does the activity record.
+  await page.locator("#activity-toggle").click();
+  await expect(page.locator("#keel-ledger")).toContainText(`「${title}」卡住了：需要先定接口返回体`);
 });
 
 test("run history that failed to load offers a retry", async ({ page }) => {

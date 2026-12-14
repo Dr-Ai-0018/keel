@@ -358,7 +358,7 @@ export const zh = {
   "labels.escalatedReviewToPendingDecision": "{value1}把审核升级成分歧「{value2}」，待决策",
   "labels.openedDiscussion": "{value1}发起分歧「{value2}」",
   "labels.discussionResolved": "分歧「{value1}」已解决",
-  "labels.blocked": "「{value1}」受阻：{value2}",
+  "labels.blocked": "「{value1}」卡住了：{value2}",
   "labels.flaggedFinding": "{value1}标记了发现「{value2}」",
   "labels.assistantPreparedABriefing": "调度助手整理了简报：{value1}",
   "labels.readABriefing": "{value1}已读一条简报",

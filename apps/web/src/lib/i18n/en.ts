@@ -360,7 +360,7 @@ export const en = {
   "labels.escalatedReviewToPendingDecision": "{value1} escalated review to “{value2}”; pending decision",
   "labels.openedDiscussion": "{value1} opened discussion “{value2}”",
   "labels.discussionResolved": "Discussion “{value1}” resolved",
-  "labels.blocked": "“{value1}” blocked: {value2}",
+  "labels.blocked": "“{value1}” stuck: {value2}",
   "labels.flaggedFinding": "{value1} flagged finding “{value2}”",
   "labels.assistantPreparedABriefing": "Assistant prepared a briefing: {value1}",
   "labels.readABriefing": "{value1} read a briefing",

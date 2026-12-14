@@ -447,7 +447,7 @@ export class MockKernel {
       this.at(run, 2, () => {
         this.update(item.id, { ownerState: "waiting" });
         this.append(run.agentId, "task.blocked", { runId: run.runId, reason: "需要先定接口返回体" }, item.id);
-        this.brief("task.blocked", item.id, `受阻：${title}`, "请先确认接口返回格式，再继续执行任务。");
+        this.brief("task.blocked", item.id, `卡住了：${title}`, "请先确认接口返回格式，再继续执行任务。");
 
         this.finish(run, { ok: true, submitted: false, blocked: true });
       });
