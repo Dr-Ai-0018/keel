@@ -10,10 +10,12 @@ import { RunOutputBuffer } from "./run-output.ts";
 import { AdapterEnvironmentError, invokeAdapter } from "./availability.ts";
 import type { AgentAdapter, AdapterInvokeResult, EnqueueRunOptions, RunTokenContext } from "./runtime.ts";
 import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
+import type { FileRadar } from "./file-radar.ts";
 
 interface InvocationConfig {
   board: BlackboardService;
   worktree?: WorktreeService;
+  radar?: FileRadar;
   agent: AgentDescriptor;
   adapter: AgentAdapter;
   context: RunTokenContext;
@@ -30,6 +32,7 @@ interface InvocationConfig {
 export class RunInvocation {
   private readonly config: InvocationConfig;
   private scratch: ScratchWorktree | null = null;
+  private stopFileWatch: (() => Promise<void>) | null = null;
   private contextFile?: string;
   private cwd: string;
   private readonly output: RunOutputBuffer;
@@ -56,6 +59,7 @@ export class RunInvocation {
         const checkout = options.useWorktree !== false && await worktree.ensureWorktreeAsync(packet.slice, baseCwd);
         if (checkout) {
           this.cwd = checkout.path;
+          this.stopFileWatch = this.config.radar?.watch(packet.slice.id, context.runId) ?? null;
           return;
         }
       } catch (error) {
@@ -144,6 +148,11 @@ export class RunInvocation {
 
   async dispose(): Promise<void> {
     const { worktree, board, context: { runId, agentId, purpose, itemId } } = this.config;
+    if (this.stopFileWatch) {
+      const stop = this.stopFileWatch;
+      this.stopFileWatch = null;
+      await stop().catch(() => {});
+    }
     if (this.scratch && worktree) {
       try {
         const files = await worktree.removeScratchWorktree(this.scratch);

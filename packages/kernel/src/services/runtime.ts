@@ -22,6 +22,7 @@ import { RunInvocation } from "./run-invocation.ts";
 import { storedRunText } from "./run-output.ts";
 import { AdapterEnvironmentError, cooldownMs, invokeAdapter, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
+import type { FileRadar } from "./file-radar.ts";
 import { supportsEffort } from "../adapters/effort.ts";
 
 const EFFORT_UNSUPPORTED = "这个成员不支持调整思考深度，按平时的设置运行。";
@@ -219,6 +220,7 @@ export class RuntimeService {
   private keelUrl: string;
   private budget?: BudgetService;
   private worktree?: WorktreeService;
+  private radar?: FileRadar;
   private onSubmit?: (ctx: RunTokenContext, summary: string) => void;
   private shouldAutoApproveSubtasks?: () => boolean;
 
@@ -260,6 +262,10 @@ export class RuntimeService {
 
   setWorktreeService(worktree: WorktreeService): void {
     this.worktree = worktree;
+  }
+
+  setFileRadar(radar: FileRadar): void {
+    this.radar = radar;
   }
 
   setOnSubmit(handler: (ctx: RunTokenContext, summary: string) => void): void {
@@ -1156,7 +1162,7 @@ export class RuntimeService {
     }
     const { token, tokenCtx, controller } = this.activateRun(entry, purpose);
     const invocation = new RunInvocation({
-      board: this.board, worktree: this.worktree, agent, adapter, context: tokenCtx, options,
+      board: this.board, worktree: this.worktree, radar: this.radar, agent, adapter, context: tokenCtx, options,
       signal: controller.signal, resumeId: effectiveResumeSessionId,
       baseCwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
       timeoutMs: options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs,

@@ -149,6 +149,7 @@ const managedFields = new Set([
   "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures", "budgetWait",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath", "acceptanceLadder",
+  "workingFiles", "fileOverlaps",
 ]);
 
 function readEffort(value: unknown): RunEffort | undefined {

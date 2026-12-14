@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import type { BoardItem, ItemAutonomy, WorktreeConfig } from "@keel/shared";
+import type { BoardItem, ItemAutonomy, WorkingFile, WorktreeConfig } from "@keel/shared";
 import { DEFAULT_WORKTREE_CONFIG } from "../config/agents.ts";
 import { KernelError } from "../infrastructure/errors.ts";
 import { submissionRef, type BlackboardService } from "./blackboard.ts";
@@ -387,6 +387,39 @@ export class WorktreeService {
       409,
       "WORKTREE_MISMATCH",
     );
+  }
+
+  /**
+   * Files the card's working copy changed since it branched off: commits on the card branch,
+   * uncommitted edits and new files git does not ignore. Null when the copy cannot be read.
+   */
+  async changedFiles(itemId: string): Promise<WorkingFile[] | null> {
+    const info = this.activeWorktrees.get(itemId);
+    if (!info || !fs.existsSync(info.path)) return null;
+    const tracked = await runGitAsync(info.path,
+      ["-c", "core.quotepath=false", "diff", "--name-status", "-z", "-M", "--merge-base", info.targetBranch, "--"]);
+    const untracked = await runGitAsync(info.path, ["ls-files", "--others", "--exclude-standard", "-z"]);
+    if (tracked.status !== 0 || untracked.status !== 0) return null;
+    const files = new Map<string, WorkingFile>();
+    const fields = tracked.stdout.split("\0");
+    for (let i = 0; i < fields.length; i++) {
+      const code = fields[i]?.trim()[0];
+      if (!code) continue;
+      if (code === "R" || code === "C") {
+        const next = fields[i + 2];
+        i += 2;
+        if (next) files.set(next, { path: next, change: code === "R" ? "renamed" : "added" });
+        continue;
+      }
+      const file = fields[++i];
+      if (!file) continue;
+      const change = code === "A" ? "added" : code === "D" ? "deleted" : "modified";
+      files.set(file, { path: file, change });
+    }
+    for (const file of untracked.stdout.split("\0")) {
+      if (file && !files.has(file)) files.set(file, { path: file, change: "untracked" });
+    }
+    return [...files.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
 
   rememberSharedBase(item: BoardItem, cwd: string): void {

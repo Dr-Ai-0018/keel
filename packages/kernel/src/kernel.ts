@@ -12,6 +12,7 @@ import { RuntimeService } from "./services/runtime.ts";
 import { MailAutoWakeDispatcher } from "./services/dispatcher.ts";
 import { BudgetService } from "./services/budget.ts";
 import { WorktreeService } from "./services/worktree.ts";
+import { FILE_CHECK_INTERVAL_MS, FileRadar } from "./services/file-radar.ts";
 import { AutonomyService } from "./services/autonomy.ts";
 import { MockAdapter, type MockHandler } from "./adapters/mock.ts";
 import { ClaudeCliAdapter, CodexCliAdapter } from "./adapters/cli-harness.ts";
@@ -27,13 +28,20 @@ export interface KeelKernel {
   dispatcher: MailAutoWakeDispatcher;
   budget: BudgetService;
   worktree: WorktreeService;
+  radar: FileRadar;
   autonomy: AutonomyService;
   close(): void;
 }
 
 export function createKernel(
   overrides: Partial<KernelConfig> = {},
-  options: { mockHandler?: MockHandler; autoWake?: boolean; maxAutoWakeHops?: number } = {},
+  options: {
+    mockHandler?: MockHandler;
+    autoWake?: boolean;
+    maxAutoWakeHops?: number;
+    /** How often running cards' working copies are checked for changed files. */
+    fileCheckIntervalMs?: number;
+  } = {},
 ): KeelKernel {
   const config = loadConfig(overrides);
   // An in-memory kernel (tests, probes) is throwaway: unless a workspace is given explicitly it gets
@@ -75,6 +83,8 @@ export function createKernel(
 
   runtime.setBudgetService(budget);
   runtime.setWorktreeService(worktree);
+  const radar = new FileRadar(board, bus, worktree, options.fileCheckIntervalMs ?? FILE_CHECK_INTERVAL_MS);
+  runtime.setFileRadar(radar);
   runtime.setAutoApproveSubtasksProvider(() => autonomy.getConfig().autoApproveSubtasks);
   runtime.setOnSubmit((ctx, summary) => autonomy.submitRun(ctx, summary));
   secretary.setOnSovereignDecided((divergence, input) =>
@@ -104,6 +114,7 @@ export function createKernel(
   board.migrateLegacyDoneTasks();
   // Before interrupted checks start again, so their new throwaway copies are not removed.
   worktree.recoverAfterRestart(config.workspaceDir);
+  radar.recoverAfterRestart();
   runtime.recoverInterruptedRuns();
   if (projectConfig.autonomy.claimMode === "cascade") autonomy.scheduleSwarmCheck();
 
@@ -117,8 +128,10 @@ export function createKernel(
     dispatcher,
     budget,
     worktree,
+    radar,
     autonomy,
     close() {
+      radar.dispose();
       autonomy.dispose();
       dispatcher.dispose();
       secretary.dispose();
