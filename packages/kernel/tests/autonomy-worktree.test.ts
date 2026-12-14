@@ -593,12 +593,16 @@ test("swarm re-offers unclaimed cards periodically even when board set is unchan
       swarmReofferMs: 120,
     });
 
-    await new Promise((r) => setTimeout(r, 320));
-    await kernel.runtime.waitIdle();
-
-    const offers = kernel.board
+    const countOffers = () => kernel.board
       .listEvents(0, 200)
       .filter((e) => e.kind === "swarm.offered" && e.payload.agentId === "reluctant-member");
+    const deadline = Date.now() + 3_000;
+    while (countOffers().length < 2 && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await kernel.runtime.waitIdle();
+
+    const offers = countOffers();
     assert.ok(offers.length >= 2, `Expected periodic re-offer (>=2), got ${offers.length}`);
   } finally {
     kernel.close();

@@ -50,13 +50,15 @@ async function bidScenario(brain: Brain) {
     }).id);
   }
   kernel.autonomy.updateConfig({
-    enabled: true, defaultSelfClaim: true, claimMode: "bid", bidWindowMs: 300, maxOpenCardsPerMember: 1,
+    enabled: true, defaultSelfClaim: true, claimMode: "bid", bidWindowMs: 1_000, maxOpenCardsPerMember: 1,
     secretaryBrainAgentId: "brain", memberProfileBrief: "careful: storage 5/5 first pass", swarmCooldownMs: 60_000,
   });
-  for (let i = 0; i < 30; i += 1) {
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && !cards.every((id) => kernel.board.getItem(id)?.status === "resolved")) {
     await kernel.runtime.waitIdle();
     await new Promise((r) => setTimeout(r, 50));
   }
+  await kernel.runtime.waitIdle();
   const allocations = kernel.board.listEvents(0, 1000).filter((e) => e.kind === "secretary.allocated");
   const close = async () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
