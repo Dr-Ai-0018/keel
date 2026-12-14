@@ -21,7 +21,7 @@ test("switching to English updates the workspace and persists across reloads", a
   await expect(page.getByRole("status").first()).toHaveText(/实时/);
   await page.getByRole("button", { name: "切换到英文" }).click();
   await expect(page.locator("html")).toHaveAttribute("lang", "en-US");
-  await expect(page.getByRole("group", { name: /运行记录面板, press Enter for details/ })).toBeAttached();
+  await expect(page.getByRole("group", { name: /运行记录面板, click or press Enter for details/ })).toBeAttached();
   await expect(page.getByRole("button", { name: "Activity", exact: true })).toBeVisible();
   await expectEnglish(page);
   await page.getByRole("button", { name: "Roadmap", exact: true }).click();
