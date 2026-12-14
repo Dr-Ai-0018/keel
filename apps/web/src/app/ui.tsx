@@ -19,6 +19,8 @@ export interface UiActions {
   openGoal(returnFocus: HTMLElement): void;
   /** Open the project's autonomy and budget settings. */
   openSettings(opts?: { returnFocus?: HTMLElement | null }): void;
+  /** Unfold the scheduling assistant, closing whatever panel covers it. */
+  openAssistant(): void;
   /** Move the camera to an item without opening anything. */
   focusItem(itemId: string): void;
   /** The secretary dock element, used as the far end of attention pulses. */

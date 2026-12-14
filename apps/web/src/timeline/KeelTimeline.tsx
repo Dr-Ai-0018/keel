@@ -3,6 +3,7 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useUi } from "../app/ui";
 import { PRODUCT_LABEL, actorName, describeEvent } from "../lib/labels";
+import { useNeedsYou } from "../loop/needs-you";
 import { useSociety } from "../store/society";
 
 const FILTERS = localized(() => ([
@@ -57,6 +58,8 @@ export function KeelTimeline() {
   const events = useSociety((s) => s.events);
   const items = useSociety((s) => s.items);
   const agents = useSociety((s) => s.agents);
+  const needs = useNeedsYou();
+  // Folded by default: one line of the latest event, and what is waiting on you.
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const target = ui.activityTarget;
@@ -102,6 +105,16 @@ export function KeelTimeline() {
             <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
             {describeEvent(latest, items, agents)}
           </p>
+        )}
+        {!open && needs.count > 0 && (
+          <button
+            type="button"
+            className="ml-auto h-6 shrink-0 rounded-full border border-attention-line bg-attention-soft px-2.5 text-label font-medium text-attention tabular-nums hover:border-attention"
+            aria-label={t("keelTimeline.needsYouOpenAssistant", { value1: needs.count })}
+            onClick={() => ui.openAssistant()}
+          >
+            {t("keelTimeline.needsYou", { value1: needs.count })}
+          </button>
         )}
         {open && (
           <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto max-sm:basis-full" role="group" aria-label={t("keelTimeline.filterActivity")}>

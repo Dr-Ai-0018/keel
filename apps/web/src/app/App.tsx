@@ -41,6 +41,7 @@ export function App() {
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
+  const [assistantRequest, setAssistantRequest] = useState(0);
   const sample = view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const empty = useSociety((state) => state.loaded && !state.demo && state.items.size === 0) && !sample;
   // Nothing loaded yet and the kernel cannot be reached: say so instead of an empty canvas.
@@ -81,6 +82,10 @@ export function App() {
       openSettings(opts) {
         setOverlay({ kind: "settings", id: "settings", returnFocus: opts?.returnFocus ?? null });
       },
+      openAssistant() {
+        setOverlay(null);
+        setAssistantRequest((n) => n + 1);
+      },
       focusItem(id) {
         canvas.current?.flyTo(id);
       },
@@ -118,7 +123,7 @@ export function App() {
             ) : (
               <ListView />
             )}
-            {!empty && <SecretaryDock hidden={overlay !== null} />}
+            {!empty && <SecretaryDock hidden={overlay !== null} openRequest={assistantRequest} />}
             <AnimatePresence>
               {overlay?.kind === "goal" && <ProjectGoalSheet key="goal" onClose={closeOverlay} />}
               {overlay?.kind === "item" && <ItemDrawer key={`item:${overlay.id}`} itemId={overlay.id} onClose={closeOverlay} />}

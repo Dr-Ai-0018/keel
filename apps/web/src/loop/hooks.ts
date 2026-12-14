@@ -10,7 +10,7 @@ export function useLatestRuns(): Map<string, LedgerRun> {
   return useMemo(() => latestRunByItem(runs), [runs]);
 }
 
-export type InboxKind = "review" | "approve" | "unsubmitted" | "failed";
+export type InboxKind = "blocked" | "review" | "approve" | "unsubmitted" | "failed";
 
 export interface InboxEntry {
   itemId: string;
@@ -19,11 +19,11 @@ export interface InboxEntry {
   agentId: string | null;
 }
 
-const INBOX_ORDER: Record<InboxKind, number> = { review: 0, approve: 1, unsubmitted: 2, failed: 3 };
+const INBOX_ORDER: Record<InboxKind, number> = { blocked: 0, review: 1, approve: 2, unsubmitted: 3, failed: 4 };
 
 /**
- * Loop work that waits on the human: reviews, subtask approvals, and runs that ended without
- * submitting or failed (Q5: remind, never re-run on our own).
+ * Task work that waits on the human: blocked cards, reviews, subtask approvals, and runs
+ * that ended without submitting or failed (remind, never re-run on our own).
  */
 export function useLoopInbox(): InboxEntry[] {
   const items = useSociety((s) => s.items);
@@ -37,6 +37,7 @@ export function useLoopInbox(): InboxEntry[] {
       if (awaitingReview(item) && peerReviewing(run)) continue;
       if (awaitingReview(item)) out.push({ itemId: item.id, kind: "review", title: item.title, agentId: item.owner ?? run?.agentId ?? null });
       else if (needsApproval(item)) out.push({ itemId: item.id, kind: "approve", title: item.title, agentId: item.author });
+      else if (item.owner && item.ownerState === "waiting") out.push({ itemId: item.id, kind: "blocked", title: item.title, agentId: item.owner });
       else if (item.owner && item.ownerState !== "waiting" && run?.state === "unsubmitted") out.push({ itemId: item.id, kind: "unsubmitted", title: item.title, agentId: run.agentId });
       else if (item.owner && !item.payload.environmentWait && run?.state === "failed") out.push({ itemId: item.id, kind: "failed", title: item.title, agentId: run.agentId });
     }

@@ -7,7 +7,7 @@ import { useNarrow, useUi } from "../app/ui";
 import { api } from "../lib/api";
 import { briefingText, budgetReasonText } from "../lib/autonomy";
 import { PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
-import { useLoopInbox } from "../loop/hooks";
+import { useNeedsYou } from "../loop/needs-you";
 import { society, useSociety } from "../store/society";
 
 const KIND = localized(() => ({
@@ -19,6 +19,7 @@ const BUDGET_KIND = localized(() => ({ icon: Gauge, tone: "text-danger", label: 
 
 /** Loop work waiting on you; not secretary briefings, but she points at them all the same. */
 const INBOX = localized(() => ({
+  blocked: { icon: AlertTriangle, tone: "text-danger", label: t("itemLoopPanel.blocked"), action: t("secretaryDock.viewDetails") },
   review: { icon: Eye, tone: "text-attention", label: t("secretaryDock.reviewRequired"), action: t("secretaryDock.viewReview") },
   approve: { icon: ListChecks, tone: "text-attention", label: t("secretaryDock.subtaskApprovalRequired"), action: t("secretaryDock.viewAndApprove") },
   unsubmitted: { icon: AlertTriangle, tone: "text-attention", label: t("secretaryDock.runEndedWithoutSubmission"), action: t("secretaryDock.viewDetails") },
@@ -29,9 +30,8 @@ const INBOX = localized(() => ({
  * The secretary sits beside the human, not above the swarm: quiet by default,
  * it only surfaces divergences, blocks and highlights, and never decides.
  */
-export function SecretaryDock({ hidden }: { hidden: boolean }) {
+export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /** Bumped from outside to unfold the dock. */ openRequest?: number }) {
   const ui = useUi();
-  const briefings = useSociety((s) => s.briefings);
   const items = useSociety((s) => s.items);
   const running = useSociety((s) => s.running);
   const connection = useSociety((s) => s.connection);
@@ -42,15 +42,10 @@ export function SecretaryDock({ hidden }: { hidden: boolean }) {
   const bodyId = useId();
   const narrow = useNarrow();
 
-  const open = useMemo(
-    () => briefings.filter((b) => b.status === "open").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
-    [briefings],
-  );
+  const { briefings: open, inbox, count: pending } = useNeedsYou();
   const owned = useMemo(() => [...items.values()].filter((item) => item.owner && item.status === "active").length, [items]);
   const busy = Object.keys(running).length;
   const shown = expanded ? open : open.slice(0, 3);
-  const inbox = useLoopInbox();
-  const pending = open.length + inbox.length;
 
   // Something new is worth unfolding for, even if the human folded the dock earlier.
   const seen = useRef(pending);
@@ -58,6 +53,9 @@ export function SecretaryDock({ hidden }: { hidden: boolean }) {
     if (pending > seen.current) setUserFolded(null);
     seen.current = pending;
   }, [pending]);
+  useEffect(() => {
+    if (openRequest > 0) setUserFolded(false);
+  }, [openRequest]);
   if (hidden) return null;
   // On a phone the open dock covers most of the screen: it stays a pill with its count until tapped.
   const folded = userFolded ?? (narrow || (pending === 0 && connection !== "offline"));

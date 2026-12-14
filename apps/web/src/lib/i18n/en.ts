@@ -692,6 +692,8 @@ export const en = {
   "keelTimeline.discussionsAndDecisions": "Discussions and decisions",
   "keelTimeline.runs": "Runs",
   "keelTimeline.clearFilter": " · Clear filter",
+  "keelTimeline.needsYou": "Needs you: {value1}",
+  "keelTimeline.needsYouOpenAssistant": "{value1} things need you. Open the scheduling assistant",
   "keelTimeline.filterActivity": "Filter activity",
   "keelTimeline.noActivityInThisCategoryYet": "No activity in this category yet.",
   "listView.loadingProject": "Loading project…",
