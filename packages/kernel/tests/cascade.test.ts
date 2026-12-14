@@ -350,7 +350,7 @@ for (const route of ["rejected submission", "failed run"] as const) {
   });
 }
 
-test("failed acceptance checks go back to the same author and only reach a person after the limit", async (context) => {
+test("failed acceptance checks are not review rejections and do not trigger the cascade hand-off", async (context) => {
   const writers: string[] = [];
   const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
     writers.push(agent.id);
@@ -380,7 +380,7 @@ test("failed acceptance checks go back to the same author and only reach a perso
   assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
   const decisions = kernel.board.listItems({ zone: "divergences" });
   assert.equal(decisions.length, 1);
-  assert.match(decisions[0]!.summary, /自动验收已连续 3 次没通过/);
+  assert.match(decisions[0]!.summary, /自动验收没通过 3 次，找不到可以接手的成员/);
 });
 
 test("a rejection counted before switching to cascade still counts for the same author", async (context) => {

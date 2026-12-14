@@ -127,7 +127,7 @@ const managedFields = new Set([
   "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
   "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures", "budgetWait",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
-  "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
+  "conflictAttempts", "conflictExhausted", "conflictEscalationPath", "acceptanceLadder",
 ]);
 
 function readEffort(value: unknown): RunEffort | undefined {

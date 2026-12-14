@@ -1,4 +1,13 @@
-import type { AgentDescriptor, BoardItem, DivergencePayload, PeerReviewVerdict, RunEffort, SovereignDecisionInput } from "@keel/shared";
+import type {
+  AcceptanceAttempt,
+  AcceptanceLadder,
+  AgentDescriptor,
+  BoardItem,
+  DivergencePayload,
+  PeerReviewVerdict,
+  RunEffort,
+  SovereignDecisionInput,
+} from "@keel/shared";
 import { KernelError } from "../../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
 import type { RunTokenContext } from "../runtime.ts";
@@ -9,7 +18,11 @@ import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
-const MAX_ACCEPTANCE_FAILURES = 3;
+
+function describeAttempts(attempts: AcceptanceAttempt[]): string {
+  return attempts.map((attempt, index) =>
+    `第 ${index + 1} 次：${attempt.by}（${attempt.effort ? `深度 ${attempt.effort}` : "平时的深度"}）—— ${attempt.reason}`).join("\n");
+}
 /** The secretary sends work back on behalf of checks; people may review any card. */
 const SELF_REVIEW_ALLOWED = new Set(["tianqing-secretary", "human-owner", "human"]);
 type RevisionSource = "human" | { reviewerId: string } | { divergenceId: string };
@@ -258,33 +271,108 @@ export class ReviewService {
       { itemId: item.id, ...submissionRef(item), command, passed: result.passed, exitCode: result.exitCode, outputTail: tail.slice(-500) },
       item.id,
     );
-    const previous = fresh.payload.acceptanceFailures as { by?: string; count?: number } | undefined;
     if (result.passed) {
-      const checked = previous
-        ? this.context.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: { acceptanceFailures: null } })
+      const checked = fresh.payload.acceptanceLadder
+        ? this.context.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: { acceptanceLadder: null } })
         : fresh;
       this.requestPeerReview(checked, authorId, submitSummary, preferredReviewer, { passedCheck: command });
       return;
     }
-    this.bounceFailedCheck(fresh, previous?.by === authorId ? Number(previous.count ?? 0) + 1 : 1,
-      `自动验收没通过（${command}，退出码 ${result.exitCode ?? "超时"}）。请修好后重新提交。输出末尾：\n${tail}`);
+    const exit = result.exitCode ?? "超时";
+    const lastLine = tail.trim().split(/\r?\n/).filter(Boolean).at(-1)?.slice(0, 200) ?? "";
+    this.climbAcceptanceLadder(fresh, `${command} 退出码 ${exit}${lastLine ? `：${lastLine}` : ""}`,
+      `自动验收没通过（${command}，退出码 ${exit}）。请修好后重新提交。输出末尾：\n${tail}`);
   }
 
-  /** A failed acceptance command goes back to its author and does not count as a review rejection. */
-  private bounceFailedCheck(item: BoardItem, count: number, comment: string): void {
+  /**
+   * A failed acceptance check does not count as a review rejection. The author retries at depth high, then max;
+   * the third failure hands the task to a fallback member; a failure after that, or no budget, goes to a person.
+   */
+  private climbAcceptanceLadder(item: BoardItem, reason: string, comment: string): void {
     const actor = "tianqing-secretary";
+    const { board, budget } = this.context;
     const author = this.submissionAuthor(item);
     const rejectionCount = Number(item.payload.rejectionCount ?? 0);
-    if (count >= MAX_ACCEPTANCE_FAILURES) {
-      const checked = this.context.board.amendItem({ itemId: item.id, actor, payloadPatch: { acceptanceFailures: { by: author, count } } });
-      this.escalateReviewToHuman(checked, actor, `自动验收已连续 ${count} 次没通过，请决定如何继续。${comment}`, rejectionCount);
+    const previous = item.payload.acceptanceLadder as AcceptanceLadder | undefined;
+    const ongoing = previous && (previous.author === author || previous.handedTo === author) ? previous : undefined;
+    const attempts: AcceptanceAttempt[] = [...(ongoing?.attempts ?? []), {
+      by: author, effort: ongoing?.current === author ? ongoing.effort : null, reason, at: new Date().toISOString(),
+    }];
+    const ladder: AcceptanceLadder = {
+      author: ongoing?.author ?? author, failures: attempts.length, current: author, effort: null, next: "human",
+      ...(ongoing?.handedTo ? { handedTo: ongoing.handedTo } : {}), attempts,
+    };
+    const fallback = ongoing?.handedTo || attempts.length < 3 ? null : this.pickAcceptanceFallback(author);
+    const stop = (why: string) => {
+      const stopped = board.amendItem({ itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceLadder: ladder } });
+      this.escalateReviewToHuman(stopped, actor, `${why}请决定如何继续。\n${describeAttempts(attempts)}\n\n${comment}`, rejectionCount);
+    };
+    if (ongoing?.handedTo) return stop(`接手的 ${author} 提交后自动验收仍没通过，一共 ${attempts.length} 次。`);
+    if (budget.isExhausted()) return stop(`自动验收没通过 ${attempts.length} 次，预算已用完，不再加码。`);
+    if (attempts.length >= 3 && !fallback) return stop(`自动验收没通过 ${attempts.length} 次，找不到可以接手的成员。`);
+
+    if (fallback) {
+      ladder.next = "handover";
+      ladder.current = ladder.handedTo = fallback;
+    } else {
+      ladder.effort = attempts.length === 1 ? "high" : "max";
+      ladder.next = attempts.length === 1 ? "retry_high" : "retry_max";
+    }
+    board.amendItem({ itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceLadder: ladder } });
+    const reviewed = board.reviewItem(item.id, "changes", comment, actor, { rejectionCount, check: true });
+    if (!fallback) {
+      this.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, { reviewerId: actor }, ladder.effort ?? undefined);
       return;
     }
-    this.context.board.amendItem({
-      itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceFailures: { by: author, count } },
-    });
-    const reviewed = this.context.board.reviewItem(item.id, "changes", comment, actor, { rejectionCount, check: true });
-    this.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, { reviewerId: actor });
+    const stuck = this.handOverFailedTask(reviewed.item, author, fallback, attempts, comment);
+    if (stuck) {
+      board.amendItem({ itemId: item.id, actor, reason: "acceptance:handover-failed", payloadPatch: {
+        acceptanceLadder: { ...ladder, next: "human", current: stuck.owner },
+      } });
+      this.requestTransferDecision(stuck.item, `${stuck.message}\n${describeAttempts(attempts)}`, false);
+    }
+  }
+
+  private pickAcceptanceFallback(authorId: string): string | null {
+    const members = new Set(this.context.runtime.taskMembers().map((member) => member.id));
+    return this.context.config.acceptanceFallbackAgents.find((id) => id !== authorId && members.has(id)) ?? null;
+  }
+
+  /**
+   * The fallback member takes over the same working copy with every earlier failure reason.
+   * Returns where the task is parked when the hand-over or the first run cannot start.
+   */
+  private handOverFailedTask(
+    item: BoardItem, from: string, to: string, attempts: AcceptanceAttempt[], comment: string,
+  ): { item: BoardItem; owner: string; message: string } | null {
+    const { board, runtime } = this.context;
+    const reason = `自动验收连续 ${attempts.length} 次没通过，交给 ${to} 接手。`;
+    let assigned: BoardItem;
+    try {
+      assigned = board.transferTask(item.id, { from, to, reason, at: new Date().toISOString() });
+    } catch (error) {
+      const waiting = board.restoreOwnership(item.id, from, from, "waiting", reason) ?? item;
+      return { item: waiting, owner: from, message: `无法把任务交给 ${to}，请决定如何继续：${String(error)}` };
+    }
+    const prompt = [
+      `Take over task [${item.id}] "${item.title}" in the existing working copy. ${item.summary}`,
+      `The previous author's submissions failed the acceptance check ${attempts.length} times:`,
+      attempts.map((attempt, index) =>
+        `${index + 1}. ${attempt.by} (${attempt.effort ? `depth ${attempt.effort}` : "usual depth"}): ${attempt.reason}`).join("\n"),
+      comment,
+      'Inspect the current files, make the acceptance check pass and run `keel submit "<summary>"` when ready.',
+    ].join("\n\n");
+    try {
+      runtime.enqueueRun(to, prompt, {
+        sliceId: item.id, purpose: "task", requireSubmission: true,
+        skipReview: this.context.resolveItemAutonomy(assigned).review === "none",
+      });
+      return null;
+    } catch (error) {
+      // The new owner could not start: let a person decide instead of leaving the task idle.
+      const waiting = board.restoreOwnership(item.id, to, to, "waiting", reason) ?? assigned;
+      return { item: waiting, owner: to, message: `${to} 接手后无法开始运行，请检查运行设置并决定如何继续：${String(error)}` };
+    }
   }
 
   private needsKeyReview(item: BoardItem, authorId: string): boolean {

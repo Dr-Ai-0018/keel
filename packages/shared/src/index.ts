@@ -121,6 +121,11 @@ export interface AutonomyConfig {
    */
   reviewerCostRank: string[];
   keyReviewer: string | null;
+  /**
+   * Members who take over after the author fails the acceptance check three times, in order of preference.
+   * The first one that is not the author and is a current member is used.
+   */
+  acceptanceFallbackAgents: string[];
   /** Share (0..1) of peer approvals that get a second, independent review before merging. */
   reviewSpotCheckRate: number;
   /** Adapters whose submissions first get one fresh-session self-check run before review. */
@@ -582,6 +587,35 @@ export interface AgentDescriptor {
   env?: Record<string, string>;
   cwd?: string;
   queueLength?: number;
+}
+
+/** One failed acceptance check on the card's ladder. */
+export interface AcceptanceAttempt {
+  by: string;
+  /** Depth the failing run was asked for; null = the member's usual setting. */
+  effort: RunEffort | null;
+  reason: string;
+  at: string;
+}
+
+/**
+ * Stored as `payload.acceptanceLadder` while a task keeps failing its acceptance check; cleared when it passes.
+ * next: retry_high / retry_max = the author retries at that depth; handover = `current` took over the task;
+ * human = waiting for a person to decide.
+ */
+export interface AcceptanceLadder {
+  /** Author whose failures started the ladder. */
+  author: string;
+  /** Failed checks so far, 1..4. */
+  failures: number;
+  /** Member working on the task now (or the last one, once it stopped for a person). */
+  current: string;
+  /** Depth of the current member's next run; null = usual setting. */
+  effort: RunEffort | null;
+  next: "retry_high" | "retry_max" | "handover" | "human";
+  /** Member who took over after the third failure. */
+  handedTo?: string;
+  attempts: AcceptanceAttempt[];
 }
 
 export interface TaskHistoryEntry {

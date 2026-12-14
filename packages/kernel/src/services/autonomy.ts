@@ -121,6 +121,7 @@ export class AutonomyService {
       conflictEscalation: [...this.config.conflictEscalation],
       reviewerCostRank: [...this.config.reviewerCostRank],
       selfCheckAdapters: [...this.config.selfCheckAdapters],
+      acceptanceFallbackAgents: [...this.config.acceptanceFallbackAgents],
     };
   }
 
@@ -137,6 +138,12 @@ export class AutonomyService {
       patch.selfCheckAdapters !== undefined
         ? (Array.isArray(patch.selfCheckAdapters) ? patch.selfCheckAdapters.filter((id) => typeof id === "string") : [])
         : this.config.selfCheckAdapters;
+    const nextFallback =
+      patch.acceptanceFallbackAgents !== undefined
+        ? (Array.isArray(patch.acceptanceFallbackAgents)
+          ? patch.acceptanceFallbackAgents.filter((id) => typeof id === "string")
+          : [])
+        : this.config.acceptanceFallbackAgents;
     const rate = Number(patch.reviewSpotCheckRate ?? this.config.reviewSpotCheckRate);
     this.config = {
       ...this.config,
@@ -144,6 +151,7 @@ export class AutonomyService {
       conflictEscalation: nextConflictEscalation,
       reviewerCostRank: nextCostRank,
       selfCheckAdapters: nextSelfCheck,
+      acceptanceFallbackAgents: nextFallback,
       reviewSpotCheckRate: Number.isFinite(rate) ? Math.min(1, Math.max(0, rate)) : 0,
     };
     if (this.config.enabled) {

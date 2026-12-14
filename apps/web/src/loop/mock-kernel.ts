@@ -156,6 +156,7 @@ export class MockKernel {
     preReviewCheck: false,
     reviewerCostRank: [],
     keyReviewer: null,
+    acceptanceFallbackAgents: ["codex-member", "claude-member"],
     reviewSpotCheckRate: 0,
     selfCheckAdapters: ["pi-cli"],
     claimMode: "race",
