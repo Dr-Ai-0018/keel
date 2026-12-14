@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 import test from "node:test";
-import { buildAcceptanceEnv, runAcceptanceCommand, taskkillPath } from "../src/infrastructure/process-runner.ts";
+import { buildAcceptanceEnv, buildSafeEnv, runAcceptanceCommand, taskkillPath } from "../src/infrastructure/process-runner.ts";
 
 const fakeKey = "sk-test-acceptance-not-real-1234";
 
@@ -37,4 +37,19 @@ test("stopping a process on Windows uses the system folder from the environment"
   assert.equal(taskkillPath({ SystemRoot: "D:\\Windows" }), "D:\\Windows\\System32\\taskkill.exe");
   assert.equal(taskkillPath({ SYSTEMROOT: "E:\\WinNT\\" }), "E:\\WinNT\\System32\\taskkill.exe");
   assert.equal(taskkillPath({}), "C:\\Windows\\System32\\taskkill.exe");
+});
+test("members do not inherit the kernel's own workspace, database or token settings", (context) => {
+  const keys = ["KEEL_WORKSPACE_DIR", "KEEL_DB_PATH", "KEEL_HUMAN_TOKEN"];
+  const previous = keys.map((key) => [key, process.env[key]] as const);
+  for (const key of keys) process.env[key] = "from-kernel";
+  context.after(() => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  const env = buildSafeEnv({ KEEL_URL: "http://127.0.0.1:1", KEEL_RUN_ID: "run_1" });
+  for (const key of keys) assert.equal(env[key], undefined, key);
+  assert.equal(env.KEEL_URL, "http://127.0.0.1:1");
+  assert.equal(env.KEEL_RUN_ID, "run_1");
 });

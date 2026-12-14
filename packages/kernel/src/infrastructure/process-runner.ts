@@ -62,8 +62,17 @@ export function isHostSessionEnvKey(key: string): boolean {
 }
 
 /**
+ * The kernel's own settings (its workspace, database, port, person token). A member must not
+ * inherit them: Keel code the member runs, such as tests, would otherwise act on the live workspace,
+ * for example clearing check copies that are still in use. Run variables are passed explicitly.
+ */
+function isKernelSettingKey(key: string): boolean {
+  return key.toUpperCase().startsWith("KEEL_");
+}
+
+/**
  * Inherit the parent shell's full environment (so user-configured harnesses and custom providers
- * work out of the box), while stripping only Keel's own .env secrets and host-session variables.
+ * work out of the box), while stripping Keel's own .env secrets, its own settings and host-session variables.
  */
 export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   const dotEnvKeys = getDotEnvLoadedKeys();
@@ -73,7 +82,7 @@ export function buildSafeEnv(overrides: Record<string, string> = {}): NodeJS.Pro
     if (value === undefined) {
       continue;
     }
-    if (dotEnvKeys.has(key) || isHostSessionEnvKey(key)) {
+    if (dotEnvKeys.has(key) || isHostSessionEnvKey(key) || isKernelSettingKey(key)) {
       continue;
     }
     env[key] = value;
