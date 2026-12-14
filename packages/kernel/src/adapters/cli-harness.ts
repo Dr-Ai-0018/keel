@@ -3,6 +3,7 @@ import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "..
 import { discoverCodexLauncher, discoverNativeExecutable } from "../infrastructure/executable-discovery.ts";
 import { runManagedJsonlProcess, type ManagedRunResult } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
+import { argsWithEffort } from "./effort.ts";
 
 const HISTORY_LINE_CHARS = 240;
 
@@ -329,7 +330,7 @@ export class CodexCliAdapter implements AgentAdapter {
       "--json",
       "--skip-git-repo-check",
       ...codexShellEnvArgs,
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
       "-C",
       options.cwd,
     ];
@@ -412,7 +413,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
       "stream-json",
       "--verbose",
       "--disable-slash-commands",
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
     ];
     if (options.resumeSessionId) {
       args.push("--resume", options.resumeSessionId);

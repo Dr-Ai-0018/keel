@@ -6,6 +6,7 @@ import type {
   ContextPacket,
   DivergencePayload,
   RunDetail,
+  RunEffort,
   RunPurpose,
   RunResult,
   RunResultBlock,
@@ -20,6 +21,9 @@ import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
 import { AdapterEnvironmentError, cooldownMs, invokeAdapter, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
+import { supportsEffort } from "../adapters/effort.ts";
+
+const EFFORT_UNSUPPORTED = "这个成员不支持调整思考深度，按平时的设置运行。";
 
 export interface AdapterInvokeOptions {
   cwd: string;
@@ -27,6 +31,7 @@ export interface AdapterInvokeOptions {
   resumeSessionId?: string;
   signal?: AbortSignal;
   envOverrides?: Record<string, string>;
+  effort?: RunEffort;
   onSessionId?: (sessionId: string) => void;
   onUsage?: (usage: RunUsage) => void;
   onStreamEvent?: (event: { kind: string; text?: string; raw?: unknown }) => void;
@@ -79,6 +84,8 @@ export interface EnqueueRunOptions {
   requireSubmission?: boolean;
   /** Task run on a slice that neither resumes nor overwrites the member's saved session for it. */
   freshSession?: boolean;
+  /** Thinking depth for this run; absent means the member's usual setting. */
+  effort?: RunEffort;
 }
 
 interface QueuedRunEntry {
@@ -133,6 +140,8 @@ function rowToRunSummary(row: Record<string, unknown>): RunSummary {
     }
   }
   return {
+    effort: row.effort === "high" || row.effort === "max" ? row.effort : null,
+    effortNote: row.effort_note ? String(row.effort_note) : null,
     runId: String(row.id),
     agentId: String(row.agent_id),
     itemId: row.slice_id ? String(row.slice_id) : null,
@@ -818,7 +827,7 @@ export class RuntimeService {
   assignItem(
     itemId: string,
     agentId: string,
-    options: { skipReview?: boolean; timeoutMs?: number; prompt?: string } = {},
+    options: { skipReview?: boolean; timeoutMs?: number; prompt?: string; effort?: RunEffort } = {},
   ): { runId: string; queued: boolean; item: BoardItem } {
     const agent = this.getAgent(agentId);
     if (!agent) {
@@ -883,6 +892,7 @@ export class RuntimeService {
         timeoutMs: options.timeoutMs,
         skipReview: effectiveSkipReview,
         requireSubmission: true,
+        effort: options.effort,
       });
       return { runId, queued, item };
     } catch (err) {
@@ -929,11 +939,15 @@ export class RuntimeService {
     const startedAt = new Date().toISOString();
     const isBusy = this.runningAgents.has(agentId) || (this.agentQueues.get(agentId)?.length ?? 0) > 0;
 
+    if (options.effort !== undefined && options.effort !== "high" && options.effort !== "max") {
+      throw new KernelError("effort must be high or max.", 400, "INVALID_EFFORT");
+    }
+    const effortNote = options.effort && !supportsEffort(agent.adapter) ? EFFORT_UNSUPPORTED : null;
     this.db
       .prepare(
         `INSERT INTO runs
-         (id, agent_id, slice_id, session_id, purpose, status, skip_review, prompt, started_at)
-         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+         (id, agent_id, slice_id, session_id, purpose, status, skip_review, prompt, started_at, effort, effort_note)
+         VALUES (?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?)`,
       )
       .run(
         runId,
@@ -944,12 +958,14 @@ export class RuntimeService {
         options.skipReview ? 1 : 0,
         prompt,
         startedAt,
+        options.effort ?? null,
+        effortNote,
       );
 
     this.board.appendEvent(
       agentId,
       "run.queued",
-      { runId, sliceId: options.sliceId ?? null, purpose, queued: isBusy },
+      { runId, sliceId: options.sliceId ?? null, purpose, queued: isBusy, ...(options.effort ? { effort: options.effort } : {}) },
       options.sliceId ?? null,
     );
 

@@ -7,6 +7,7 @@ import type {
   BudgetLimits,
   PeerReviewVerdict,
   ReviewVerdict,
+  RunEffort,
   SovereignDecisionInput,
   WorktreeConfig,
 } from "@keel/shared";
@@ -128,6 +129,12 @@ const managedFields = new Set([
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
 ]);
+
+function readEffort(value: unknown): RunEffort | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (value === "high" || value === "max") return value;
+  throw new KernelError("effort must be high or max.", 400, "INVALID_EFFORT");
+}
 
 function checkTaskFields(kernel: KeelKernel, auth: RunTokenContext | null, payload: Record<string, unknown>): void {
   if ("scopeBase" in payload) throw new KernelError("The task comparison base is managed by the kernel.", 403);
@@ -333,6 +340,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           skipReview: typeof body.skipReview === "boolean" ? body.skipReview : undefined,
           timeoutMs: typeof body.timeoutMs === "number" ? body.timeoutMs : undefined,
           prompt: typeof body.prompt === "string" ? body.prompt : undefined,
+          effort: readEffort(body.effort),
         });
         sendJson(req, res, 202, assigned);
         return;
@@ -345,6 +353,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const verdict = body.verdict as ReviewVerdict;
         const comment = typeof body.comment === "string" ? body.comment : "";
+        const effort = readEffort(body.effort);
         const existingItem = kernel.board.getItem(itemId);
         if (existingItem) {
           const version = body.version === undefined ? submissionRef(existingItem).version : body.version;
@@ -379,7 +388,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         );
 
         const runId = verdict === "changes"
-          ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human")
+          ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human", effort)
           : undefined;
         sendJson(req, res, 200, {
           item: kernel.board.getItem(itemId),

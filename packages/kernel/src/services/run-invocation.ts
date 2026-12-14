@@ -100,6 +100,7 @@ export class RunInvocation {
     try {
       return await invokeAdapter(adapter, agent, packet, {
         cwd: this.cwd, timeoutMs, resumeSessionId: this.usedResumeId, signal, envOverrides,
+        effort: this.config.options.effort,
         onSessionId: (sessionId) => {
           if (!sessionId) return;
           this.observedSessionId = sessionId;

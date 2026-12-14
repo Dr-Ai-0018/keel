@@ -141,6 +141,8 @@ export function openDatabase(dbPath: string): DatabaseSync {
     ["submitted", "INTEGER NOT NULL DEFAULT 0"],
     ["skip_review", "INTEGER NOT NULL DEFAULT 0"],
     ["prompt", "TEXT"],
+    ["effort", "TEXT"],
+    ["effort_note", "TEXT"],
   ]);
   ensureColumns(db, "agent_sessions", [
     ["last_total_cost_usd", "REAL"],

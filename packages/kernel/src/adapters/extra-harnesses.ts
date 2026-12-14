@@ -15,6 +15,7 @@ import {
   parseClaudeEvents,
   type ParsedProtocolOutcome,
 } from "./cli-harness.ts";
+import { argsWithEffort } from "./effort.ts";
 
 const MAX_CLI_ARG_PROMPT_CHARS = 6000;
 
@@ -454,7 +455,7 @@ export class AgyCliAdapter implements AgentAdapter {
       "--output-format",
       "stream-json",
       "--disable-slash-commands",
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
     ];
     if (options.resumeSessionId) {
       args.push("--conversation", options.resumeSessionId);
@@ -550,7 +551,7 @@ export class GrokCliAdapter implements AgentAdapter {
       promptArg,
       "--output-format",
       "stream-json",
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
     ];
     if (options.resumeSessionId) {
       args.push("--resume", options.resumeSessionId);
@@ -643,7 +644,7 @@ export class DshCliAdapter implements AgentAdapter {
       "--profile",
       "headless",
       "--json",
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
     ];
     if (options.resumeSessionId) {
       args.push("--session-id", options.resumeSessionId);
@@ -738,7 +739,7 @@ export class PiCliAdapter implements AgentAdapter {
       "--no-skills",
       "--no-prompt-templates",
       "--no-themes",
-      ...(agent.extraArgs ?? []),
+      ...argsWithEffort(this.kind, agent.extraArgs, options.effort),
     ];
     if (options.resumeSessionId) {
       args.push("--session", options.resumeSessionId);

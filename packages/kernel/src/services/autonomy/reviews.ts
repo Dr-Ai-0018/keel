@@ -1,4 +1,4 @@
-import type { AgentDescriptor, BoardItem, DivergencePayload, PeerReviewVerdict, SovereignDecisionInput } from "@keel/shared";
+import type { AgentDescriptor, BoardItem, DivergencePayload, PeerReviewVerdict, RunEffort, SovereignDecisionInput } from "@keel/shared";
 import { KernelError } from "../../infrastructure/errors.ts";
 import { runAcceptanceCommand } from "../../infrastructure/process-runner.ts";
 import type { RunTokenContext } from "../runtime.ts";
@@ -830,6 +830,7 @@ export class ReviewService {
     previousOwner: string | null,
     feedback: string,
     source: RevisionSource,
+    effort?: RunEffort,
   ): string | undefined {
     if (!previousOwner || !this.context.runtime.getAgent(previousOwner)) return undefined;
     if (this.context.budget.isExhausted()) {
@@ -856,6 +857,7 @@ export class ReviewService {
       purpose: "task",
       skipReview: this.context.resolveItemAutonomy(item).review === "none",
       requireSubmission: true,
+      effort,
     }).runId;
   }
 }

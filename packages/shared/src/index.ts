@@ -228,7 +228,14 @@ export interface RunUsage {
   unreported?: boolean;
 }
 
+/** Thinking depth for one run; each member's tool maps it to its own setting. Absent means the member's usual setting. */
+export type RunEffort = "high" | "max";
+
 export interface RunSummary {
+  /** Thinking depth requested for this run; null means the member's usual setting. */
+  effort?: RunEffort | null;
+  /** Set when a depth was requested but the member's tool cannot change it. */
+  effortNote?: string | null;
   runId: string;
   agentId: string;
   itemId: string | null;
