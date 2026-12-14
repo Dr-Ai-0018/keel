@@ -34,6 +34,7 @@ import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
   DONE_STACK_ID,
+  INTENT_H,
   NODE_H,
   NODE_W,
   TERRITORIES,
@@ -206,6 +207,19 @@ export function SocietyCanvas({
     };
   }, [memberCount]);
 
+  // Zoomed far out the goal's progress line is scaled up and the card grows taller than
+  // planned; earlier goals below it move down by as much, so it never covers them.
+  const goalHeight = nodes.find((node) => node.type === "intent")?.measured?.height;
+  const goalGrowth = Math.max(0, Math.round((goalHeight ?? INTENT_H) - INTENT_H));
+  const placeOf = useCallback(
+    (item: BoardItem) => {
+      const at = layout[item.id]!;
+      const earlierGoal = item.zone === "intent" && item.status !== "active" && !manual[item.id];
+      return earlierGoal && goalGrowth ? { x: at.x, y: at.y + goalGrowth } : at;
+    },
+    [layout, manual, goalGrowth],
+  );
+
   // Sync store → flow nodes, preserving measured sizes, selection and in-flight drags.
   useEffect(() => {
     setNodes((previous) => {
@@ -218,7 +232,7 @@ export function SocietyCanvas({
             ...(prev ?? {}),
             id: item.id,
             type: nodeTypeOf(item),
-            position: prev?.dragging ? prev.position : layout[item.id]!,
+            position: prev?.dragging ? prev.position : placeOf(item),
             data: { item },
             ariaLabel: t("societyCanvas.pressEnterForDetails", { value1: item.title }),
             zIndex: item.zone === "intent" ? 2 : 1,
@@ -226,7 +240,7 @@ export function SocietyCanvas({
         });
       return [...territoryNodes, restNode, ...(stackNode ? [stackNode] : []), ...itemNodes];
     });
-  }, [itemList, layout, territoryNodes, restNode, stackNode, setNodes]);
+  }, [itemList, layout, placeOf, territoryNodes, restNode, stackNode, setNodes]);
 
   const rectOf = useCallback((id: string) => {
     const node = nodesRef.current.find((candidate) => candidate.id === id);

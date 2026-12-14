@@ -51,6 +51,15 @@ test("the canvas opens with readable tasks and the project goal before fitting e
     return n;
   });
   expect(overlaps).toBe(0);
+  // The goal's enlarged progress line makes it taller; the earlier goals below it move down to match.
+  const underGoal = await page.locator(".react-flow__node").evaluateAll((els) => {
+    const goal = document.querySelector(".react-flow__node-intent")!.getBoundingClientRect();
+    return els
+      .filter((el) => el.querySelector(".keel-node") && !el.classList.contains("react-flow__node-intent"))
+      .map((el) => el.getBoundingClientRect())
+      .filter((r) => r.left < goal.right && r.right > goal.left && r.top < goal.bottom && r.bottom > goal.top).length;
+  });
+  expect(underGoal).toBe(0);
   // Zoomed all the way out, members are still big enough to tell apart.
   const tokens = page.locator("[data-agent] > span");
   await expect(tokens.first()).toBeVisible();
