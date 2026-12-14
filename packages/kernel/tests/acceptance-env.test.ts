@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import os from "node:os";
 import test from "node:test";
-import { buildAcceptanceEnv, runAcceptanceCommand } from "../src/infrastructure/process-runner.ts";
+import { buildAcceptanceEnv, runAcceptanceCommand, taskkillPath } from "../src/infrastructure/process-runner.ts";
 
 const fakeKey = "sk-test-acceptance-not-real-1234";
 
@@ -31,4 +31,10 @@ test("acceptance output hides host secrets that still get printed", async (conte
   const result = await runAcceptanceCommand(`echo leaked ${fakeKey}`, os.tmpdir(), 30_000);
   assert.ok(!result.output.includes(fakeKey), result.output);
   assert.match(result.output, /leaked \[已隐藏\]/);
+});
+
+test("stopping a process on Windows uses the system folder from the environment", () => {
+  assert.equal(taskkillPath({ SystemRoot: "D:\\Windows" }), "D:\\Windows\\System32\\taskkill.exe");
+  assert.equal(taskkillPath({ SYSTEMROOT: "E:\\WinNT\\" }), "E:\\WinNT\\System32\\taskkill.exe");
+  assert.equal(taskkillPath({}), "C:\\Windows\\System32\\taskkill.exe");
 });

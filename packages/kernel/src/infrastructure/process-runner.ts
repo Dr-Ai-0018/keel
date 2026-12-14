@@ -146,13 +146,19 @@ export function redactHostSecrets(text: string): string {
   return result;
 }
 
+/** Windows may be installed outside C:\Windows, so follow the system folder from the environment. */
+export function taskkillPath(env: NodeJS.ProcessEnv = process.env): string {
+  const root = (env.SystemRoot || env.SYSTEMROOT || "C:\\Windows").replace(/[\\/]+$/, "");
+  return `${root}\\System32\\taskkill.exe`;
+}
+
 export function terminateProcessTree(pid: number | undefined): void {
   if (!pid || pid <= 0) {
     return;
   }
   if (process.platform === "win32") {
     try {
-      spawnSync("C:\\Windows\\System32\\taskkill.exe", ["/PID", String(pid), "/T", "/F"], {
+      spawnSync(taskkillPath(),["/PID", String(pid), "/T", "/F"], {
         shell: false,
         windowsHide: true,
         stdio: "ignore",
