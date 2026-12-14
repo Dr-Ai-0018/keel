@@ -258,7 +258,7 @@ test("finished tasks fold into a pile, one click opens a card, and every count o
 
   // The newest line of the folded activity bar takes you to its card.
   const viewport = page.locator(".react-flow__viewport");
-  const latest = page.getByRole("region", { name: "活动记录" }).getByTitle("跳到这张卡");
+  const latest = page.getByRole("region", { name: "活动记录" }).locator("button", { hasText: /^#[\d,]+/ });
   if (await latest.count()) {
     // Look somewhere else first, so the jump has somewhere to go.
     await page.mouse.move(700, 500);

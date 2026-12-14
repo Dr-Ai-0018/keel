@@ -79,10 +79,10 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
       className={`absolute top-0 left-0 flex h-6 items-center rounded-[7px] text-label whitespace-nowrap ${look}`}
       style={{ width: s.width }}
     >
+      <Tip content={hint}>
       <button
         type="button"
         onClick={onPress}
-        title={hint}
         aria-expanded={deep ? !s.folded : undefined}
         aria-label={`${name}${t("common.comma")}${formatNumber(s.done)}/${formatNumber(s.total)}${t("common.comma")}${hint}`}
         className="flex h-full flex-1 items-center justify-center gap-1.5 rounded-[7px] pl-2.5"
@@ -95,6 +95,7 @@ export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage
           {formatNumber(s.done)}/{formatNumber(s.total)}
         </span>
       </button>
+      </Tip>
       {deep && (
         <Tip content={t("roadmapNodes.exploreSubtasks")}>
           <button
@@ -116,7 +117,10 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
   const color = node.lane === "side" ? "text-side" : node.lane === "experiment" ? "text-experiment" : node.state === "todo" ? "text-ink-2" : "text-ink";
   const prefix = node.lane === "side" ? t("roadmapNodes.branch") : node.lane === "experiment" ? t("roadmapNodes.experiment") : "";
   const deep = node.children.length > 0 || node.branches.length > 0;
+  // The name may be cut short on the bone; the full one is always a hover away.
+  const full = [`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? t("roadmapNodes.clickToExploreSubtasks") : null].filter(Boolean).join("\n");
   return (
+    <Tip content={full}>
     <motion.button
       type="button"
       initial={appear === null ? false : { opacity: 0, x: l.x, y: l.y }}
@@ -127,8 +131,6 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
       data-node={node.id}
       data-state={node.state}
       aria-label={`${prefix}${node.title}${t("common.separator")}${describeNode(node)}${deep ? t("roadmapNodes.subtaskHint") : ""}`}
-      // The name may be cut short on the bone; the full one is always a hover away.
-      title={[`${prefix}${node.title} · ${describeNode(node)}`, node.caption, deep ? t("roadmapNodes.clickToExploreSubtasks") : null].filter(Boolean).join("\n")}
       className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
@@ -139,6 +141,7 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
       {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-meta leading-[15px] font-bold text-white">{t("roadmapNodes.new")}</span>}
       <span className="text-meta text-ink-3">{describeNode(node)}</span>
     </motion.button>
+    </Tip>
   );
 }
 
@@ -201,6 +204,7 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
         ? { left: size + 5, top: "50%", translate: "0 -50%" }
         : { left: "50%", top: size + 4, translate: "-50% 0", textAlign: "center" as const };
   return (
+    <Tip content={`${node.title} · ${describeNode(node)}${deep ? t("roadmapNodes.drillHint") : ""}`}>
     <motion.button
       type="button"
       initial={appear === null ? false : { opacity: 0, scale: 0.4, x: v.x - size / 2, y: v.y - size / 2 }}
@@ -213,7 +217,6 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
       aria-label={`${node.title}${t("common.separator")}${describeNode(node)}${deep ? t("roadmapNodes.subtaskHint") : ""}`}
       aria-hidden={v.self || undefined}
       tabIndex={v.self ? -1 : undefined}
-      title={`${node.title} · ${describeNode(node)}${deep ? t("roadmapNodes.drillHint") : ""}`}
       className="group absolute top-0 left-0"
       style={{ width: size, height: size }}
     >
@@ -228,6 +231,7 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
         </span>
       )}
     </motion.button>
+    </Tip>
   );
 }
 

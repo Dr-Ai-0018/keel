@@ -12,6 +12,7 @@ import {
   ReactFlow,
   useNodesState,
   useReactFlow,
+  useViewport,
   type Edge,
   type EdgeTypes,
   type FitViewOptions,
@@ -19,7 +20,7 @@ import {
   type NodeTypes,
   type Viewport,
 } from "@xyflow/react";
-import { LocateFixed } from "lucide-react";
+import { LocateFixed, Minus, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../app/Tip";
 import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
@@ -81,6 +82,9 @@ const HOME_ZOOM = { wide: [0.6, 1], narrow: [0.45, 0.9] } as const;
 /** "Fit canvas" shows everything, but not smaller than this. */
 const MIN_FIT_ZOOM = 0.35;
 const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
+
+const CANVAS_MIN_ZOOM = 0.2;
+const CANVAS_MAX_ZOOM = 2;
 
 export interface CanvasApi {
   flyTo(itemId: string, opts?: { zoom?: number; offsetY?: number }): void;
@@ -695,8 +699,8 @@ export function SocietyCanvas({
             onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
           className="keel-ground"
-          minZoom={0.2}
-          maxZoom={2}
+          minZoom={CANVAS_MIN_ZOOM}
+          maxZoom={CANVAS_MAX_ZOOM}
           nodesConnectable={false}
           nodesFocusable
           zoomOnDoubleClick={false}
@@ -705,7 +709,9 @@ export function SocietyCanvas({
           ariaLabelConfig={ariaLabels}
         >
           <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="var(--color-canvas-dot)" />
-          <Controls position="top-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
+          {/* Zoom buttons are drawn here: the built-in ones carry the browser's own hint box. */}
+          <Controls position="top-left" showZoom={false} showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
+            <ZoomButtons />
             <Tip content={t("societyCanvas.backToProgress")} side="right">
               <ControlButton onClick={() => homeFrame(true)} aria-label={t("societyCanvas.backToProgress")}>
                 {/* React Flow fills its button icons; this one is drawn in outline. */}
@@ -731,5 +737,29 @@ export function SocietyCanvas({
         </ReactFlow>
       </div>
     </SceneContext.Provider>
+  );
+}
+
+/** Zoom in and out, greyed out at the limits like the built-in ones, with the page's own hint. */
+function ZoomButtons() {
+  const flow = useReactFlow();
+  const { zoom } = useViewport();
+  const atMin = zoom <= CANVAS_MIN_ZOOM;
+  const atMax = zoom >= CANVAS_MAX_ZOOM;
+  const duration = () => (prefersReducedMotion() ? 0 : 200);
+  const icon = { size: 14, strokeWidth: 2, "aria-hidden": true, style: { fill: "none", maxWidth: 14, maxHeight: 14 } } as const;
+  return (
+    <>
+      <Tip content={t("societyCanvas.zoomIn")} side="right">
+        <ControlButton className="react-flow__controls-zoomin" disabled={atMax} aria-label={t("societyCanvas.zoomIn")} onClick={() => void flow.zoomIn({ duration: duration() })}>
+          <Plus {...icon} />
+        </ControlButton>
+      </Tip>
+      <Tip content={t("societyCanvas.zoomOut")} side="right">
+        <ControlButton className="react-flow__controls-zoomout" disabled={atMin} aria-label={t("societyCanvas.zoomOut")} onClick={() => void flow.zoomOut({ duration: duration() })}>
+          <Minus {...icon} />
+        </ControlButton>
+      </Tip>
+    </>
   );
 }

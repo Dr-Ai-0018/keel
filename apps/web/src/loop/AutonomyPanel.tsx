@@ -3,6 +3,7 @@ import type { AcceptanceLadder, AgentDescriptor, AutonomyConfig, BoardItem, Item
 import { GitBranch, GitFork, GitMerge, Hand, RefreshCw, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Tip } from "../app/Tip";
 import { useUi } from "../app/ui";
 import { Chip } from "../canvas/nodes/parts";
 import { ApiError, api, errorText } from "../lib/api";
@@ -23,23 +24,27 @@ export function SelfClaimMark({ item, compact = false }: { item: BoardItem; comp
   const config = useSociety((s) => s.autonomy);
   if (claim && !claim.released && item.owner === claim.agentId && item.status === "active") {
     return (
-      <span title={claim.reason ? t("autonomyPanel.claimedThisTask", { value1: actorName(claim.agentId), value2: claim.reason }) : t("autonomyPanel.claimedBy", { value1: actorName(claim.agentId) })}>
-        <Chip tone="intent">
-          <Hand size={11} strokeWidth={2} aria-hidden="true" />
-          {compact ? PRODUCT_LABEL.selfClaim : t("autonomyPanel.selfAssigned", { value1: actorName(claim.agentId) })}
-        </Chip>
-      </span>
+      <Tip content={claim.reason ? t("autonomyPanel.claimedThisTask", { value1: actorName(claim.agentId), value2: claim.reason }) : t("autonomyPanel.claimedBy", { value1: actorName(claim.agentId) })}>
+        <span>
+          <Chip tone="intent">
+            <Hand size={11} strokeWidth={2} aria-hidden="true" />
+            {compact ? PRODUCT_LABEL.selfClaim : t("autonomyPanel.selfAssigned", { value1: actorName(claim.agentId) })}
+          </Chip>
+        </span>
+      </Tip>
     );
   }
   if (item.kind !== "milestone" && selfClaimable(item, config)) {
     const off = config ? !config.enabled : false;
     return (
-      <span title={off ? t("autonomyPanel.thisTaskIsAvailableToClaimButProject") : t("autonomyPanel.allowIdleMembersToClaimThisTaskAfter")}>
-        <Chip tone={off ? "muted" : "intent"}>
-          <Hand size={11} strokeWidth={2} aria-hidden="true" />
-          {PRODUCT_LABEL.claimable}
-        </Chip>
-      </span>
+      <Tip content={off ? t("autonomyPanel.thisTaskIsAvailableToClaimButProject") : t("autonomyPanel.allowIdleMembersToClaimThisTaskAfter")}>
+        <span data-hint={off ? "autonomy-off" : "claimable"}>
+          <Chip tone={off ? "muted" : "intent"}>
+            <Hand size={11} strokeWidth={2} aria-hidden="true" />
+            {PRODUCT_LABEL.claimable}
+          </Chip>
+        </span>
+      </Tip>
     );
   }
   return null;
@@ -162,9 +167,11 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
         <Sparkles size={13} className="text-intent" aria-hidden="true" />
         {PRODUCT_LABEL.recommendation}
         {state.phase === "done" && (
-          <span className="font-normal text-ink-3" title={state.result.fallbackReason ?? undefined}>
-            · {state.result.source === "llm" ? t("runHistory.schedulingAssistant", { value1: state.result.brainAgentId ? t("common.parenthetical", { text: actorName(state.result.brainAgentId) }) : "" }) : t("runHistory.ruleBasedRanking")}
-          </span>
+          <Tip content={state.result.fallbackReason}>
+            <span className="font-normal text-ink-3">
+              · {state.result.source === "llm" ? t("runHistory.schedulingAssistant", { value1: state.result.brainAgentId ? t("common.parenthetical", { text: actorName(state.result.brainAgentId) }) : "" }) : t("runHistory.ruleBasedRanking")}
+            </span>
+          </Tip>
         )}
         {(state.phase === "done" || state.phase === "error") && (
           <button type="button" className="ml-auto inline-flex items-center gap-1 text-meta font-normal text-ink-3 hover:text-ink" onClick={() => again("llm")}>
@@ -192,9 +199,11 @@ export function RecommendBox({ item, selected, onPick, disabled }: { item: Board
       {state.phase === "done" && (
         <>
           {fallbackText(state.result.source, state.result.brainAgentId, state.result.fallbackReason) && (
-            <p className="mt-0.5 text-meta leading-relaxed text-ink-3" title={state.result.fallbackReason ?? undefined}>
-              {fallbackText(state.result.source, state.result.brainAgentId, state.result.fallbackReason)}
-            </p>
+            <Tip content={state.result.fallbackReason}>
+              <p className="mt-0.5 text-meta leading-relaxed text-ink-3">
+                {fallbackText(state.result.source, state.result.brainAgentId, state.result.fallbackReason)}
+              </p>
+            </Tip>
           )}
           {state.result.candidates.length === 0 ? (
             <p className="mt-1 text-label text-ink-3">{t("autonomyPanel.noEligibleAssignees")}</p>
@@ -293,6 +302,8 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
             <option value="none">{REVIEW_LABEL.none}</option>
           </select>
         </div>
+        {/* The wrapper carries the hint: a disabled drop-down gets no hover. */}
+        <Tip content={resolved.review !== "peer" ? t("autonomyPanel.choosePeerReviewToSelectAReviewer") : null}>
         <div>
           <label htmlFor={`${idPrefix}-reviewer`} className="text-meta text-ink-3">
             {t("autonomyPanel.reviewerOptional")}
@@ -302,7 +313,6 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
             className="field mt-0.5 py-1.5"
             value={value.reviewer ?? ""}
             disabled={disabled || resolved.review !== "peer"}
-            title={resolved.review !== "peer" ? t("autonomyPanel.choosePeerReviewToSelectAReviewer") : undefined}
             onChange={(e) => set({ reviewer: e.target.value || undefined })}
           >
             <option value="">{t("autonomyPanel.selectAutomaticallyPreferADifferentModel")}</option>
@@ -313,11 +323,14 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
             ))}
           </select>
         </div>
+        </Tip>
       </div>
-      <label className="flex items-center gap-1.5 text-body text-ink-2" title={t("autonomyPanel.runInAnIsolatedWorkingCopyAndMerge")}>
-        <input type="checkbox" checked={resolved.useWorktree} disabled={disabled} onChange={(e) => set({ useWorktree: e.target.checked })} />
-        {t("autonomyPanel.useAnIsolatedWorkingCopy")}
-      </label>
+      <Tip content={t("autonomyPanel.runInAnIsolatedWorkingCopyAndMerge")}>
+        <label className="flex items-center gap-1.5 text-body text-ink-2">
+          <input type="checkbox" checked={resolved.useWorktree} disabled={disabled} onChange={(e) => set({ useWorktree: e.target.checked })} />
+          {t("autonomyPanel.useAnIsolatedWorkingCopy")}
+        </label>
+      </Tip>
     </div>
   );
 }
@@ -427,9 +440,11 @@ export function WorktreeBox({ item }: { item: BoardItem }) {
         <div className="mt-1">
           <p className="text-meta text-ink-2">
             {t("autonomyPanel.commit")}{" "}
-            <code className="font-mono" title={wt.commitSha} aria-label={t("autonomyPanel.commit")}>
-              {wt.commitSha ? wt.commitSha.slice(0, 7) : "—"}
-            </code>
+            <Tip content={wt.commitSha}>
+              <code className="font-mono" aria-label={t("autonomyPanel.commit")}>
+                {wt.commitSha ? wt.commitSha.slice(0, 7) : "—"}
+              </code>
+            </Tip>
             {" · "}{t("autonomyPanel.changed")}{formatNumber(wt.filesChanged?.length ?? 0)} {t("autonomyPanel.files")}</p>
           {wt.filesChanged && wt.filesChanged.length > 0 && (
             <ul className="mt-1 max-h-28 overflow-auto font-mono text-meta text-ink-2" aria-label={t("autonomyPanel.changedFiles")}>

@@ -1,6 +1,7 @@
 import { formatNumber, t } from "../lib/i18n";
 import { Check, Eye } from "lucide-react";
 import { useMemo } from "react";
+import { Tip } from "../app/Tip";
 import { agentColor, initialsOf } from "../lib/labels";
 import { describeNode } from "./describe";
 import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
@@ -93,10 +94,10 @@ export function KeelRail({
             <p className="text-label text-ink-2">{t("keelRail.thisStageIsComplete")}</p>
           ) : null}
           {looseCount > 0 && (
+            <Tip content={t("keelRail.expandAndLocateCurrentTasks")}>
             <button
               type="button"
               onClick={onRevealLoose}
-              title={t("keelRail.expandAndLocateCurrentTasks")}
               className="mt-1.5 flex w-full items-center justify-between rounded-[6px] border border-dashed border-ink-3/50 px-2 py-1 text-left text-label text-ink-2 hover:border-ink-3 hover:text-ink"
             >
               <span>
@@ -104,6 +105,7 @@ export function KeelRail({
               </span>
               <span className="text-meta text-ink-3">{t("keelRail.view")}</span>
             </button>
+            </Tip>
           )}
           {tree.sample && <p className="mt-1.5 text-meta leading-snug text-ink-3">{t("keelRail.thisIsASampleRoadmapRemoveKeelSample")}</p>}
         </div>

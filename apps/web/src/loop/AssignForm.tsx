@@ -3,6 +3,7 @@ import { type BoardItem } from "@keel/shared";
 import { Play } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Tip } from "../app/Tip";
 import { api } from "../lib/api";
 import { exhaustedText, readItemAutonomy } from "../lib/autonomy";
 import { PRODUCT_LABEL, REVIEW_LABEL, actorName } from "../lib/labels";
@@ -124,19 +125,28 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
           </div>
           <div className="mt-2 flex items-center gap-2">
             {cardReview ? (
-              <span className="text-body text-ink-2" title={t("assignForm.editInAutomationSettingsBelow")}>
-                {t("assignForm.review")}{REVIEW_LABEL[cardReview]}
-              </span>
+              <Tip content={t("assignForm.editInAutomationSettingsBelow")}>
+                <span className="text-body text-ink-2">
+                  {t("assignForm.review")}{REVIEW_LABEL[cardReview]}
+                </span>
+              </Tip>
             ) : (
-              <label className="flex items-center gap-1.5 text-body text-ink-2" title={t("assignForm.completeTheTaskAutomaticallyOnSubmission")}>
-                <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
-                {t("labels.noReview")}
-              </label>
+              <Tip content={t("assignForm.completeTheTaskAutomaticallyOnSubmission")}>
+                <label className="flex items-center gap-1.5 text-body text-ink-2">
+                  <input type="checkbox" checked={skipReview} disabled={disabled} onChange={(event) => setSkipReview(event.target.checked)} />
+                  {t("labels.noReview")}
+                </label>
+              </Tip>
             )}
-            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId || budget?.exhausted === true} title={disabled ? t("api.unavailable") : budget?.exhausted ? t("assignForm.budgetOut") : undefined}>
-              <Play size={13} aria-hidden="true" />
-              {busy ? t("assignForm.assigning") : t("assignForm.assign")}
-            </button>
+            {/* The span carries the hint: a disabled button gets no hover. */}
+            <Tip content={disabled ? t("api.unavailable") : budget?.exhausted ? t("assignForm.budgetOut") : null}>
+              <span className="ml-auto inline-flex">
+                <button type="submit" className="btn btn-primary" disabled={disabled || busy || !agentId || budget?.exhausted === true}>
+                  <Play size={13} aria-hidden="true" />
+                  {busy ? t("assignForm.assigning") : t("assignForm.assign")}
+                </button>
+              </span>
+            </Tip>
           </div>
           {/* Below the button on purpose: the box grows when the (slow) answer lands, and must not move what you are about to click. */}
           <div className="mt-2">

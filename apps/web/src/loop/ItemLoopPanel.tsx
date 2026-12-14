@@ -2,6 +2,7 @@ import { t } from "../lib/i18n";
 import { readKeelPayload, readWorkingFiles, type BoardItem, type PendingEscalation } from "@keel/shared";
 import { AlertTriangle, Hourglass } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
+import { Tip } from "../app/Tip";
 import { resolveAutonomy } from "../lib/autonomy";
 import { HUMAN_ID, actorName, relativeTime } from "../lib/labels";
 import { lastReview, needsApproval } from "../lib/loop-types";
@@ -126,10 +127,12 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
             {!wrappingUp && <CancelButton runId={live.runId} disabled={locked} />}
           </div>
           {progress && (
-            <p className="mt-1 text-body text-ink-2" title={progress.fromOutput ? t("itemLoopPanel.noProgressUpdatesShowingTheLatestOutput") : undefined}>
-              {progress.fromOutput ? "… " : "› "}
-              {progress.text}
-            </p>
+            <Tip content={progress.fromOutput ? t("itemLoopPanel.noProgressUpdatesShowingTheLatestOutput") : null}>
+              <p className="mt-1 text-body text-ink-2">
+                {progress.fromOutput ? "… " : "› "}
+                {progress.text}
+              </p>
+            </Tip>
           )}
         </div>
       )}

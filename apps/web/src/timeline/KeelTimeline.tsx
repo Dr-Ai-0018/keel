@@ -1,6 +1,7 @@
 import { t, localized, formatDate, formatNumber } from "../lib/i18n";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Tip } from "../app/Tip";
 import { useUi } from "../app/ui";
 import { PRODUCT_LABEL, actorName, describeEvent } from "../lib/labels";
 import { useNeedsYou } from "../loop/needs-you";
@@ -103,15 +104,16 @@ export function KeelTimeline() {
         )}
         {!open && latest && (latestCard ? (
           // On the canvas this flies to the card; in the other views it opens it.
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate rounded-[6px] px-1 text-left text-body text-ink-3 hover:bg-ink/[0.04] hover:text-ink-2"
-            title={t("keelTimeline.goToCard")}
-            onClick={(event) => (ui.view === "canvas" ? ui.focusItem(latestCard) : ui.openItem(latestCard, { returnFocus: event.currentTarget }))}
-          >
-            <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
-            {describeEvent(latest, items, agents)}
-          </button>
+          <Tip content={t("keelTimeline.goToCard")}>
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate rounded-[6px] px-1 text-left text-body text-ink-3 hover:bg-ink/[0.04] hover:text-ink-2"
+              onClick={(event) => (ui.view === "canvas" ? ui.focusItem(latestCard) : ui.openItem(latestCard, { returnFocus: event.currentTarget }))}
+            >
+              <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
+              {describeEvent(latest, items, agents)}
+            </button>
+          </Tip>
         ) : (
           <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
             <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>

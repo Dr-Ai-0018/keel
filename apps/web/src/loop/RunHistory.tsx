@@ -2,6 +2,7 @@ import { t, localized, formatScore, formatNumber } from "../lib/i18n";
 import { type BoardItem, type RunPurpose } from "@keel/shared";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { Tip } from "../app/Tip";
 import { Chip, type ChipTone } from "../canvas/nodes/parts";
 import { ApiError, api, errorText } from "../lib/api";
 import { type PeerReview } from "../lib/autonomy";
@@ -123,15 +124,19 @@ export function RunHistory({ item }: { item: BoardItem }) {
                   <span className="shrink-0 font-medium">{actorName(agentId)}</span>
                   {state && <Chip tone={state.tone}>{state.text}</Chip>}
                   {run?.effort && (
-                    <span title={run.effortNote ?? undefined}>
-                      <Chip tone="neutral">{run.effortNote ? t("runHistory.effortUnsupported") : run.effort === "max" ? t("runHistory.effortMax") : t("runHistory.effortHigh")}</Chip>
-                    </span>
+                    <Tip content={run.effortNote}>
+                      <span>
+                        <Chip tone="neutral">{run.effortNote ? t("runHistory.effortUnsupported") : run.effort === "max" ? t("runHistory.effortMax") : t("runHistory.effortHigh")}</Chip>
+                      </span>
+                    </Tip>
                   )}
                   <span className="min-w-0 flex-1 truncate text-ink-3">{summary}</span>
                   {usage && run && (
-                    <span className="shrink-0 font-mono text-meta text-ink-3" title={usageParts(run.usage).join(" · ")} aria-label={t("runHistory.usage", { value1: usage })}>
-                      {usage}
-                    </span>
+                    <Tip content={usageParts(run.usage).join(" · ")}>
+                      <span className="shrink-0 font-mono text-meta text-ink-3" aria-label={t("runHistory.usage", { value1: usage })}>
+                        {usage}
+                      </span>
+                    </Tip>
                   )}
                   <span className="shrink-0 text-meta text-ink-3">{row.at ? relativeTime(row.at) : ""}</span>
                 </button>
@@ -145,13 +150,15 @@ export function RunHistory({ item }: { item: BoardItem }) {
       {lastRec && (
         <ul className="mt-1.5 overflow-hidden rounded-[8px] border border-dashed border-line" aria-label={t("runHistory.recommendationHistory")}>
           <li data-purpose="recommend">
+            {/* The wrapper carries the hint: a disabled button gets no hover. */}
+            <Tip content={recRun ? t("runHistory.viewTheAssistantSFullRecommendation") : lastRec.fallbackReason}>
+            <div>
             <button
               type="button"
               disabled={!recRun}
               aria-expanded={recRun ? open === recRun.runId : undefined}
               onClick={() => recRun && setOpen(open === recRun.runId ? null : recRun.runId)}
               className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-label enabled:hover:bg-ink/[0.03] disabled:cursor-default"
-              title={recRun ? t("runHistory.viewTheAssistantSFullRecommendation") : lastRec.fallbackReason}
             >
               {recRun ? open === recRun.runId ? <ChevronDown size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <ChevronRight size={13} className="shrink-0 text-ink-3" aria-hidden="true" /> : <span className="w-[13px] shrink-0" aria-hidden="true" />}
               <PurposeChip purpose="recommend" />
@@ -162,6 +169,8 @@ export function RunHistory({ item }: { item: BoardItem }) {
               {recRun && usageTag(recRun.usage) && <span className="shrink-0 font-mono text-meta text-ink-3">{usageTag(recRun.usage)}</span>}
               <span className="shrink-0 text-meta text-ink-3">{relativeTime(lastRec.at)}</span>
             </button>
+            </div>
+            </Tip>
             {recRun && open === recRun.runId && <RunDetailView runId={recRun.runId} state={recRun.state} />}
           </li>
         </ul>

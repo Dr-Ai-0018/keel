@@ -2,9 +2,10 @@ import { t, formatDate } from "../lib/i18n";
 import type { AutonomyConfig, BudgetLimits, ReviewPolicy } from "@keel/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { Tip } from "../app/Tip";
 import { api, errorText } from "../lib/api";
 import { budgetLines, exhaustedText } from "../lib/autonomy";
-import { REVIEW_LABEL } from "../lib/labels";
+import { REVIEW_LABEL, actorName } from "../lib/labels";
 import { society, useSociety } from "../store/society";
 import { Sheet } from "../ui/Sheet";
 
@@ -113,9 +114,13 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
           <button type="button" className="btn btn-ghost ml-auto" onClick={onClose}>
             {t("autonomySheet.close")}
           </button>
-          <button type="submit" form="autonomy-settings" className="btn btn-primary" disabled={saving || !ready} title={unsupported ? t("api.unavailable") : undefined}>
-            {saving ? t("autonomySheet.saving") : t("autonomySheet.save")}
-          </button>
+          <Tip content={unsupported ? t("api.unavailable") : null}>
+            <span className="inline-flex">
+              <button type="submit" form="autonomy-settings" className="btn btn-primary" disabled={saving || !ready}>
+                {saving ? t("autonomySheet.saving") : t("autonomySheet.save")}
+              </button>
+            </span>
+          </Tip>
         </div>
       }
     >
@@ -184,13 +189,15 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             {t("autonomySheet.automaticallyApproveMemberCreatedSubtasks")}
           </label>
           {worktree && (
-            <label className="flex items-center gap-1.5 text-body text-ink-2" title={t("autonomySheet.useAnIsolatedWorkingCopyForEachTask")}>
-              <input type="checkbox" checked={worktreeOn ?? worktree.enabled} onChange={(e) => setWorktreeOn(e.target.checked)} />
-              {t("autonomySheet.enableWorkingCopies")}{worktree.targetBranch ? t("autonomySheet.mergeInto", { value1: worktree.targetBranch }) : ""}
-            </label>
+            <Tip content={t("autonomySheet.useAnIsolatedWorkingCopyForEachTask")}>
+              <label className="flex items-center gap-1.5 text-body text-ink-2">
+                <input type="checkbox" checked={worktreeOn ?? worktree.enabled} onChange={(e) => setWorktreeOn(e.target.checked)} />
+                {t("autonomySheet.enableWorkingCopies")}{worktree.targetBranch ? t("autonomySheet.mergeInto", { value1: worktree.targetBranch }) : ""}
+              </label>
+            </Tip>
           )}
           {view.secretaryBrainAgentId !== undefined && (
-            <p className="text-meta text-ink-3">{t("itemNode.assistant")}{view.secretaryBrainAgentId ?? t("autonomySheet.notConfiguredRuleBasedRankingOnly")}{view.secretaryBrainTimeoutMs ? t("autonomySheet.waitUpToSeconds", { value1: Math.round(view.secretaryBrainTimeoutMs / 1000) }) : ""}</p>
+            <p className="text-meta text-ink-3">{view.secretaryBrainAgentId ? t("autonomySheet.suggestionsFrom", { value1: actorName(view.secretaryBrainAgentId) }) : t("autonomySheet.notConfiguredRuleBasedRankingOnly")}{view.secretaryBrainTimeoutMs ? t("autonomySheet.waitUpToSeconds", { value1: Math.round(view.secretaryBrainTimeoutMs / 1000) }) : ""}</p>
           )}
         </fieldset>
 

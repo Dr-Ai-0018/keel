@@ -150,7 +150,9 @@ test("a self-claimable card is marked on the canvas and the list; with autonomy 
   await page.keyboard.press("Escape");
   const node = page.getByRole("group", { name: `${title}，单击或按回车查看详情` });
   await expect(node).toContainText("可主动认领");
-  await expect(node.getByTitle(/项目自治已关闭/)).toBeVisible();
+  const mark = node.locator('[data-hint="autonomy-off"]');
+  await mark.hover({ force: true });
+  await expect(page.locator("[data-tip]")).toContainText(/项目自治已关闭/);
   await page.getByRole("button", { name: "列表", exact: true }).click();
   await expect(page.getByRole("main").getByRole("button", { name: new RegExp(title) })).toContainText("可主动认领");
 });

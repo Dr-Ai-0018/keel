@@ -47,18 +47,22 @@ function BudgetPill() {
   if (!display) return null;
   if (display.kind === "unsupported") {
     return (
-      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-label text-ink-3" title={t("topBar.automationAndBudgetSettingsAreUnavailableOnThis")} aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
-        <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
-        {t("topBar.budget")}{t("api.unavailable")}
-      </button>
+      <Tip content={t("topBar.automationAndBudgetSettingsAreUnavailableOnThis")} side="bottom">
+        <span className="mr-1 inline-flex">
+          <button type="button" disabled className="flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-label text-ink-3" aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
+            <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
+            {t("topBar.budget")}{t("api.unavailable")}
+          </button>
+        </span>
+      </Tip>
     );
   }
   const { budget, autonomy, all, text, warn, label } = display;
   return (
+    <Tip content={t("topBar.openAutomationAndBudget", { value1: all })} side="bottom">
     <button
       type="button"
       onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}
-      title={t("topBar.openAutomationAndBudget", { value1: all })}
       aria-label={label}
       className={`mr-1 flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-label tabular-nums transition-colors ${
         budget.exhausted
@@ -73,6 +77,7 @@ function BudgetPill() {
       <span className={budget.exhausted ? "text-white/85" : ""}>{budget.exhausted ? exhaustedText(budget) : text}</span>
       {autonomy?.enabled && !budget.exhausted && <span className="rounded-full bg-intent-soft px-1.5 text-meta leading-[18px] text-intent">{t("keelTimeline.automation")}</span>}
     </button>
+    </Tip>
   );
 }
 
@@ -111,28 +116,33 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
       <div className="flex min-w-0 flex-1 items-center gap-2.5 max-md:gap-2 md:min-w-48">
         <span className="text-heading font-semibold tracking-tight">Keel</span>
         {(demo || LOOP_MOCK || sample) && (
-          <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-label font-medium leading-5 text-attention"
-            title={LOOP_MOCK ? t("topBar.reloadToResetDemoData") : demo ? t("topBar.restartTheDemoServerToResetData") : t("topBar.thisViewUsesSampleDataActionsStillUpdate")}>
-            {t("topBar.demoData")}
-          </span>
+          <Tip content={LOOP_MOCK ? t("topBar.reloadToResetDemoData") : demo ? t("topBar.restartTheDemoServerToResetData") : t("topBar.thisViewUsesSampleDataActionsStillUpdate")} side="bottom">
+            <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-label font-medium leading-5 text-attention">
+              {t("topBar.demoData")}
+            </span>
+          </Tip>
         )}
         {intent && (
-          <button
-            type="button"
-            onClick={(event) => ui.openItem(intent.id, { returnFocus: event.currentTarget })}
-            className="min-w-0 truncate text-body text-ink-2 hover:text-ink"
-            title={t("topBar.viewProjectGoal")}
-          >
-            {intent.title}
-          </button>
+          <Tip content={t("topBar.viewProjectGoal")} side="bottom">
+            <button
+              type="button"
+              onClick={(event) => ui.openItem(intent.id, { returnFocus: event.currentTarget })}
+              className="min-w-0 truncate text-body text-ink-2 hover:text-ink"
+            >
+              {intent.title}
+            </button>
+          </Tip>
         )}
       </div>
 
       <div className="ml-auto flex shrink-0 items-center gap-1 md:max-w-full md:flex-wrap">
-        <span className="mr-2 flex items-center gap-1.5 text-label text-ink-2 max-md:mr-1" role="status" aria-live="polite" title={status.text}>
-          <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
-          <span className="max-md:sr-only">{status.text}</span>
-        </span>
+        {/* On phones only the dot shows, so the words come up on hover. */}
+        <Tip content={narrow ? status.text : null} side="bottom">
+          <span className="mr-2 flex items-center gap-1.5 text-label text-ink-2 max-md:mr-1" role="status" aria-live="polite">
+            <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
+            <span className="max-md:sr-only">{status.text}</span>
+          </span>
+        </Tip>
         {/* Wide screens: every action in the bar. Phones: the same actions behind "More". */}
         {confirmDialog}
         <div className="flex flex-wrap items-center gap-1 max-md:hidden">

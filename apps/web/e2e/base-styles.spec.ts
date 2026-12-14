@@ -30,6 +30,38 @@ test("scrollbars, check boxes, drop-downs and number fields use the page's own l
   expect(look.number).toBe("textfield");
 });
 
+test("no browser hint boxes are left: every hover hint is the page's own, zoom buttons included", async ({ page }) => {
+  const titled = () => page.evaluate(() => [...document.querySelectorAll("[title]")].map((el) => `${el.tagName}: ${el.getAttribute("title")}`));
+  await page.goto("/");
+  await expect(page.getByRole("status").first()).toHaveText(/实时/);
+  expect(await titled()).toEqual([]);
+
+  const zoomIn = page.getByRole("button", { name: "放大", exact: true });
+  await zoomIn.hover();
+  await expect(page.locator("[data-tip]")).toHaveText("放大");
+  await page.getByRole("button", { name: /预算/ }).first().hover();
+  await expect(page.locator("[data-tip]")).toContainText("自治与预算");
+
+  // The settings name who makes the suggestions, never a member id.
+  await page.getByRole("button", { name: /预算/ }).first().click();
+  const sheet = page.getByRole("dialog", { name: "自治与预算" });
+  await expect(sheet).toContainText("Token 用量");
+  await expect(sheet).not.toContainText("pi-secretary");
+  expect(await titled()).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  // A task drawer with its run history, then the roadmap and the list.
+  await page.getByRole("button", { name: "列表", exact: true }).click();
+  await page.getByRole("main").getByRole("button").filter({ hasText: "读写脉冲" }).first().click();
+  await expect(page.getByRole("dialog", { name: "读写脉冲" })).toBeVisible();
+  for (const summary of await page.getByRole("dialog").locator("summary").all()) await summary.click();
+  expect(await titled()).toEqual([]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "路线图", exact: true }).click();
+  await expect(page.locator("[data-node]").first()).toBeVisible();
+  expect(await titled()).toEqual([]);
+});
+
 test("resetting the layout asks first only when cards were moved by hand, and icon buttons show the page's own hint", async ({ page }) => {
   await page.goto("/?loop=mock");
   await expect(page.getByRole("status").first()).toHaveText(/实时/);

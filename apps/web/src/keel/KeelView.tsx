@@ -2,6 +2,7 @@ import { t, useLanguage } from "../lib/i18n";
 import { LocateFixed } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Tip } from "../app/Tip";
 import { useUi } from "../app/ui";
 import { useSociety } from "../store/society";
 import { DragonAtlas } from "./atlas/DragonAtlas";
@@ -311,20 +312,20 @@ export function KeelView() {
         <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
           <div role="group" aria-label={t("keelView.roadmapDisplay")} className="panel flex items-center gap-0.5 rounded-full p-0.5 text-body shadow-[var(--shadow-float)]">
             {(["structure", "atlas"] as const).map((l) => (
-              <button
-                key={l}
-                type="button"
-                aria-pressed={look === l}
-                onClick={() => setLook(l)}
-                title={l === "structure" ? t("keelView.exploreTheTaskHierarchy") : t("keelView.viewTheFullRoadmap")}
-                className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
-              >
-                {l === "structure" ? t("keelView.structure") : t("keelView.illustration")}
-              </button>
+              <Tip key={l} content={l === "structure" ? t("keelView.exploreTheTaskHierarchy") : t("keelView.viewTheFullRoadmap")} side="bottom">
+                <button
+                  type="button"
+                  aria-pressed={look === l}
+                  onClick={() => setLook(l)}
+                  className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
+                >
+                  {l === "structure" ? t("keelView.structure") : t("keelView.illustration")}
+                </button>
+              </Tip>
             ))}
           </div>
           {look === "structure" && (
-            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)} title={t("keelView.locateCurrentTasks")}>
+            <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)}>
               <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />
               {t("keelView.locateCurrentTasks")}
             </button>
