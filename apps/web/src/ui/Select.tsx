@@ -35,7 +35,7 @@ function Item({ option }: { option: SelectOption }) {
       <BaseSelect.ItemIndicator className="absolute left-2 inline-flex text-intent">
         <Check size={14} strokeWidth={2.25} aria-hidden="true" />
       </BaseSelect.ItemIndicator>
-      <BaseSelect.ItemText className="min-w-0 flex-1 truncate">{option.label}</BaseSelect.ItemText>
+      <BaseSelect.ItemText className="min-w-0 flex-1 break-words">{option.label}</BaseSelect.ItemText>
     </BaseSelect.Item>
   );
 }
@@ -54,7 +54,7 @@ export function Select({ id, value, onChange, options = [], groups = [], disable
       <BaseSelect.Trigger
         id={id}
         aria-label={rest["aria-label"]}
-        className={`field flex cursor-pointer items-center gap-2 text-left data-[disabled]:cursor-not-allowed data-[disabled]:bg-surface-muted data-[disabled]:text-ink-3 data-[popup-open]:border-intent ${className}`}
+        className={`field flex cursor-pointer items-center gap-2 text-left data-[popup-open]:border-intent ${className}`}
       >
         <BaseSelect.Value className="min-w-0 flex-1 truncate">{(v: unknown) => labelOf(v)}</BaseSelect.Value>
         <BaseSelect.Icon className="inline-flex shrink-0 text-ink-3 transition-transform duration-150 data-[popup-open]:rotate-180">
@@ -63,7 +63,7 @@ export function Select({ id, value, onChange, options = [], groups = [], disable
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
         <BaseSelect.Positioner side="bottom" align="start" sideOffset={4} collisionPadding={8} alignItemWithTrigger={false} className="z-[80] outline-none">
-          <BaseSelect.Popup className="panel max-w-[calc(100vw-16px)] origin-[var(--transform-origin)] p-1 outline-none transition-[opacity,scale] duration-120 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0">
+          <BaseSelect.Popup className="panel w-[var(--anchor-width)] max-w-[calc(100vw-16px)] origin-[var(--transform-origin)] p-1 outline-none transition-[opacity,scale] duration-120 data-[ending-style]:scale-[0.98] data-[ending-style]:opacity-0 data-[starting-style]:scale-[0.98] data-[starting-style]:opacity-0">
             <BaseSelect.List className="max-h-[min(320px,var(--available-height))] min-w-[var(--anchor-width)] overflow-y-auto overscroll-contain">
               {options.map((o) => (
                 <Item key={o.value} option={o} />

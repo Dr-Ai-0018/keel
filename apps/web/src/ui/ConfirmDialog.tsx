@@ -56,8 +56,8 @@ export function ConfirmDialog({ open, options, onAnswer }: { open: boolean; opti
               <AlertDialog.Title className="text-heading leading-snug font-semibold text-ink">{options.title}</AlertDialog.Title>
               {options.description && <AlertDialog.Description className="mt-1.5 text-body leading-relaxed text-ink-2">{options.description}</AlertDialog.Description>}
               <div className="mt-5 flex justify-end gap-2">
-                <AlertDialog.Close className="btn btn-text">{options.cancelLabel}</AlertDialog.Close>
-                <button type="button" className={`btn ${options.tone === "danger" ? "btn-danger" : "btn-primary"}`} onClick={() => onAnswer(true)}>
+                <AlertDialog.Close className="btn">{options.cancelLabel}</AlertDialog.Close>
+                <button type="button" className={`btn ${options.tone === "danger" ? "btn-danger-solid" : "btn-primary"}`} onClick={() => onAnswer(true)}>
                   {options.confirmLabel}
                 </button>
               </div>

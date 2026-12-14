@@ -105,6 +105,8 @@ export const zh = {
   "topBar.reloadToResetDemoData": "刷新页面后重置演示数据",
   "topBar.restartTheDemoServerToResetData": "重启演示内核后重置数据",
   "topBar.thisViewUsesSampleDataActionsStillUpdate": "当前视图展示示例，操作仍会写入已连接的项目",
+  "topBar.language": "界面语言",
+  "runHistory.showAll": "全部 {value1} 条",
   "topBar.demoData": "演示数据",
   "topBar.viewProjectGoal": "查看项目目标",
   "topBar.fitCanvas": "适配全部",

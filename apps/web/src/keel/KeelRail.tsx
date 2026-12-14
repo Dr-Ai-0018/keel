@@ -138,21 +138,21 @@ export function KeelRail({
         <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-experiment bg-attention-soft" />} text={t("keelRail.experiment")} />
         <span className="col-span-2 flex items-center gap-1.5">
           <svg width="28" height="10" aria-hidden="true">
-            <path d="M0 9 C8 9,8 1,16 1 H28" fill="none" stroke="var(--color-side)" strokeWidth="1.6" />
+            <path d="M0 9 C8 9,8 1,16 1 H28" fill="none" stroke="var(--color-intent)" strokeWidth="1.6" />
           </svg>
           {t("keelRail.branchDivergesFromMainThenMerges")}
         </span>
         {/* Same ends as on the bone: an open ring while it is still going, a cross once abandoned. */}
         <span className="col-span-2 flex items-center gap-1.5">
           <svg width="28" height="10" aria-hidden="true">
-            <path d="M0 1 C8 1,8 6,14 6 H22" fill="none" stroke="var(--color-experiment)" strokeWidth="1.6" strokeDasharray="3 2" />
-            <circle cx="25" cy="6" r="2.6" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
+            <path d="M0 1 C8 1,8 6,14 6 H22" fill="none" stroke="var(--color-ink-3)" strokeWidth="1.6" strokeDasharray="3 2" />
+            <circle cx="25" cy="6" r="2.6" fill="var(--color-surface)" stroke="var(--color-ink-3)" strokeWidth="1.3" />
           </svg>
           {t("keelRail.experimentEndsWithoutMerging")}<svg width="9" height="9" aria-hidden="true">
-            <circle cx="4.5" cy="4.5" r="3" fill="var(--color-surface)" stroke="var(--color-experiment)" strokeWidth="1.3" />
+            <circle cx="4.5" cy="4.5" r="3" fill="var(--color-surface)" stroke="var(--color-ink-3)" strokeWidth="1.3" />
           </svg>
           {t("keelRail.inProgress")}<svg width="9" height="9" aria-hidden="true">
-            <path d="M1 1l7 7M8 1l-7 7" stroke="var(--color-experiment)" strokeWidth="1.4" />
+            <path d="M1 1l7 7M8 1l-7 7" stroke="var(--color-ink-3)" strokeWidth="1.4" />
           </svg>
           {t("describe.abandoned")}
         </span>

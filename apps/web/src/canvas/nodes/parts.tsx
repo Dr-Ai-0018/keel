@@ -34,30 +34,12 @@ export function SideHandles() {
   );
 }
 
-export type ChipTone = "neutral" | "write" | "attention" | "decision" | "intent" | "muted" | "danger";
+export { Chip, type ChipTone } from "../../ui/Chip";
 
-const CHIP_TONE: Record<ChipTone, string> = {
-  neutral: "bg-ink/[0.06] text-ink-2",
-  muted: "bg-transparent text-ink-3 border border-dashed border-line-strong",
-  write: "bg-write-soft text-write",
-  attention: "bg-attention-soft text-attention",
-  decision: "bg-decision-soft text-decision",
-  intent: "bg-intent-soft text-intent",
-  danger: "bg-danger-soft text-danger",
-};
-
-export function Chip({ tone = "neutral", children }: { tone?: ChipTone; children: React.ReactNode }) {
-  return (
-    <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-px text-meta leading-[18px] ${CHIP_TONE[tone]}`}>
-      {children}
-    </span>
-  );
-}
-
-/** A still ring around a card that waits on you; only cards someone is working on move. */
+/** A thin still outline around a card that waits on you; only cards someone is working on move. */
 export function Beacon({ tone = "attention" }: { tone?: "attention" | "danger" }) {
-  const color = tone === "danger" ? "border-danger/50" : "border-attention-line";
-  return <span aria-hidden="true" className={`pointer-events-none absolute -inset-[6px] rounded-[15px] border-2 ${color}`} />;
+  const color = tone === "danger" ? "border-danger/60" : "border-attention";
+  return <span aria-hidden="true" data-waiting="" className={`pointer-events-none absolute -inset-[3px] rounded-[calc(var(--radius-card)+3px)] border ${color}`} />;
 }
 
 const WORK_PERIOD = 4.2;

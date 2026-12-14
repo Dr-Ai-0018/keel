@@ -107,6 +107,8 @@ export const en = {
   "topBar.reloadToResetDemoData": "Reload to reset demo data",
   "topBar.restartTheDemoServerToResetData": "Restart the demo server to reset data",
   "topBar.thisViewUsesSampleDataActionsStillUpdate": "This view uses sample data. Actions still update the connected project.",
+  "topBar.language": "Language",
+  "runHistory.showAll": "Show all {value1}",
   "topBar.demoData": "Demo data",
   "topBar.viewProjectGoal": "View project goal",
   "topBar.fitCanvas": "Fit canvas",

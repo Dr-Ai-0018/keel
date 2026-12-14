@@ -59,9 +59,9 @@ const EDGE: Record<Tone, string> = {
   rib: LINE,
   "rib-plan": "var(--color-ink-3)",
   "spine-future": "var(--color-ink-3)",
-  side: "var(--color-side)",
-  "side-plan": "var(--color-side)",
-  experiment: "var(--color-experiment)",
+  side: "var(--color-intent)",
+  "side-plan": "var(--color-intent)",
+  experiment: "var(--color-ink-3)",
 };
 
 /** SVG attributes for one laid-out path. */

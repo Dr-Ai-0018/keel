@@ -8,12 +8,12 @@ import type { Rect,Spot } from "./spots";
 export type PulseKind = "read" | "write" | "mail" | "attention" | "danger" | "decision";
 
 const COLOR: Record<PulseKind, string> = {
-  read: "var(--color-read)",
+  read: "var(--color-pulse-read)",
   write: "var(--color-write)",
-  mail: "var(--color-mail)",
+  mail: "var(--color-pulse-mail)",
   attention: "var(--color-pulse-attention)",
   danger: "var(--color-danger)",
-  decision: "var(--color-decision)",
+  decision: "var(--color-intent)",
 };
 
 type Point = { x: number; y: number };

@@ -2,8 +2,14 @@
 @import "@xyflow/react/dist/base.css";
 
 /*
- * Visual thesis: a quiet shared ground. Activity appears as pulses along real
- * relations; strong color is reserved for the human anchor and for attention.
+ * Colors, one meaning each (the full rules are in src/ui/README.md):
+ * - ink, grey and line: structure, text and ordinary buttons. The default.
+ * - intent (indigo): what you picked or focus on, links, switches that are on, and the goal card.
+ * - attention (amber): only "waiting on you".
+ * - danger (red): stuck, failed, destructive.
+ * - write (green): done, passed, live, submitted.
+ * - member colors: only the avatar ring and the dot by a member's name.
+ * - pulse colors: only the moving pulses along canvas links.
  */
 @theme {
   --text-meta: 11px;
@@ -17,6 +23,8 @@
   --color-member-grok: #3f3f46;
   --color-member-deepseek: #4f6bd8;
   --color-member-pi: #be185d;
+  --color-pulse-read: #2563eb;
+  --color-pulse-mail: #7c3aed;
   --color-pulse-attention: #d38a1c;
   --color-progress-track: #ebe8e1;
   --color-progress-complete: #f3faf6;
@@ -37,20 +45,13 @@
 
   --color-intent: #4338ca;
   --color-intent-soft: #eef0fd;
-  --color-read: #2563eb;
   --color-write: #0d8a63;
   --color-write-soft: #e6f4ee;
-  --color-mail: #7c3aed;
   --color-attention: #b45309;
   --color-attention-soft: #fdf3e3;
   --color-attention-line: #f0b766;
-  --color-decision: #3f6b12;
-  --color-decision-soft: #eef5e3;
   --color-danger: #b91c1c;
   --color-danger-soft: #fdecec;
-  /* Small keels: side quests branch off and merge back; experiments may never return. */
-  --color-side: #4338ca;
-  --color-experiment: #b45309;
   /* Bone faces of the keel: light from above, ink outline. */
   --color-bone: #eeece6;
   --color-bone-shade: #c9c5bb;
@@ -81,9 +82,10 @@
     line-height: 1.5;
     font-feature-settings: "tnum" 0;
   }
+  /* One focus ring everywhere: 2px indigo, 1px away from the edge. */
   :focus-visible {
     outline: 2px solid var(--color-intent);
-    outline-offset: 2px;
+    outline-offset: 1px;
   }
   button {
     cursor: pointer;
@@ -171,10 +173,6 @@
     box-shadow: inset 0 0 0 3.5px var(--color-surface);
     background: var(--color-intent);
   }
-  input[type="checkbox"]:focus-visible,
-  input[type="radio"]:focus-visible {
-    outline-offset: 2px;
-  }
   input[type="checkbox"]:disabled,
   input[type="radio"]:disabled {
     cursor: not-allowed;
@@ -237,9 +235,17 @@
 }
 
 @layer components {
+  /*
+   * Buttons, by what they do (see src/ui/README.md). Two sizes only: 32px and .btn-sm 28px.
+   * .btn on its own is the secondary button: white, thin frame, ink text.
+   *   .btn-primary   the one main action of a block: solid ink, white text
+   *   .btn-quiet     toolbar and in-line actions: no frame, pale grey on hover
+   *   .btn-icon      a quiet square button holding one icon
+   *   .btn-danger    red text on the secondary shape; .btn-danger-solid for the go-ahead in a confirm box
+   */
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-body font-medium text-ink transition-colors duration-150;
-    min-height: 32px;
+    @apply inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-body font-medium whitespace-nowrap text-ink transition-colors duration-150;
+    height: 32px;
   }
   .btn:hover {
     @apply bg-surface-muted border-ink-3;
@@ -250,60 +256,135 @@
   .btn-primary:hover {
     @apply bg-ink-2 border-transparent;
   }
+  .btn-quiet,
+  .btn-icon {
+    @apply border-transparent bg-transparent text-ink-2;
+  }
+  .btn-quiet:hover,
+  .btn-icon:hover {
+    @apply bg-ink/5 border-transparent text-ink;
+  }
+  .btn-icon {
+    @apply px-0;
+    width: 32px;
+  }
+  .btn-danger {
+    @apply text-danger;
+  }
+  .btn-danger:hover {
+    @apply border-danger/60 bg-danger-soft;
+  }
+  .btn-danger-solid {
+    @apply border-transparent bg-danger text-white;
+  }
+  .btn-danger-solid:hover {
+    @apply border-transparent bg-danger/90;
+  }
   .btn:disabled,
   .btn:disabled:hover {
     @apply cursor-not-allowed border-line bg-surface-muted text-ink-3;
   }
-  /*
-   * Three kinds of button. Primary: solid, the one thing to do here (one or two per screen).
-   * Plain .btn: secondary, outlined on white. Text: no frame, for "cancel", "mark as read" and
-   * actions repeated down a list. .btn-ghost is the older name for the text button.
-   */
-  .btn-text,
-  .btn-ghost {
-    @apply border-transparent bg-transparent text-ink-2;
-  }
-  .btn-text:hover,
-  .btn-ghost:hover {
-    @apply bg-ink/5 border-transparent text-ink;
-  }
-  .btn-text:disabled,
-  .btn-text:disabled:hover,
-  .btn-ghost:disabled,
-  .btn-ghost:disabled:hover {
-    @apply border-transparent bg-transparent;
+  .btn-quiet:disabled,
+  .btn-quiet:disabled:hover,
+  .btn-icon:disabled,
+  .btn-icon:disabled:hover {
+    @apply border-transparent bg-transparent text-ink-3 opacity-60;
   }
   .btn-sm {
-    @apply h-7 px-2.5;
-    min-height: 0;
+    @apply px-2.5 text-label;
+    height: 28px;
   }
-  .btn-danger {
-    @apply border-transparent bg-danger text-white;
+  .btn-sm.btn-icon {
+    @apply px-0;
+    width: 28px;
   }
-  .btn-danger:hover {
-    @apply border-transparent bg-danger/90;
+
+  /* Links: one kind, indigo text, underlined on hover. */
+  .link {
+    @apply rounded-[4px] text-intent underline-offset-2 hover:underline;
   }
-  .icon-btn {
-    @apply inline-flex size-8 items-center justify-center rounded-[var(--radius-control)] text-ink-2 transition-colors duration-150;
+
+  /*
+   * Switches: pick one of a few. A pale track with the chosen one raised in white; the white
+   * piece slides (see SegmentedControl).
+   */
+  .segmented {
+    @apply relative inline-flex shrink-0 items-center rounded-[var(--radius-control)] bg-ink/[0.06] p-0.5;
   }
-  .icon-btn:hover {
+  .segmented-thumb {
+    @apply absolute top-0.5 bottom-0.5 rounded-[6px] bg-surface;
+    box-shadow: 0 1px 2px rgb(29 28 26 / 0.12);
+    transition:
+      left 180ms var(--ease-out-soft),
+      width 180ms var(--ease-out-soft);
+  }
+  .segmented-item {
+    @apply relative z-[1] inline-flex items-center justify-center gap-1 rounded-[6px] px-2.5 text-body text-ink-3 transition-colors duration-150 hover:text-ink aria-pressed:text-ink aria-pressed:font-medium;
+    height: 28px;
+  }
+  .segmented-sm .segmented-item {
+    @apply px-2 text-label;
+    height: 24px;
+  }
+
+  /* Status entries: show a state and open its details. Not a button shape: icon or dot plus words. */
+  .status-entry {
+    @apply inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] px-2 text-label whitespace-nowrap text-ink-2 tabular-nums transition-colors duration-150;
+    height: 32px;
+  }
+  button.status-entry:hover,
+  a.status-entry:hover {
     @apply bg-ink/5 text-ink;
   }
-  .field {
-    @apply w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 py-2 text-body text-ink placeholder:text-ink-3;
+
+  /* Chips: one size and one radius. Grey by default; state chips use the state's pale ground. */
+  .chip {
+    @apply inline-flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 text-meta font-medium whitespace-nowrap;
+    height: 18px;
   }
+  .chip-neutral {
+    @apply bg-ink/[0.06] text-ink-2;
+  }
+  .chip-attention {
+    @apply bg-attention-soft text-attention;
+  }
+  .chip-danger {
+    @apply bg-danger-soft text-danger;
+  }
+  .chip-write {
+    @apply bg-write-soft text-write;
+  }
+  .chip-intent {
+    @apply bg-intent-soft text-intent;
+  }
+
+  /* Text fields, text areas and the drop-down share height, radius, frame and placeholder. */
   .field {
+    @apply w-full rounded-[var(--radius-control)] border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-ink-3;
+    min-height: 32px;
+    padding-top: 5px;
+    padding-bottom: 5px;
     transition: border-color 120ms;
+  }
+  textarea.field {
+    @apply py-2 leading-relaxed;
+    resize: none;
   }
   .field:hover:not(:disabled) {
     @apply border-ink-3;
   }
   .field:focus-visible {
-    outline-offset: 0;
     border-color: var(--color-intent);
   }
-  .field:disabled {
-    @apply cursor-not-allowed bg-surface-muted text-ink-3;
+  .field:disabled,
+  .field[data-disabled] {
+    @apply cursor-not-allowed border-line bg-surface-muted text-ink-3;
+  }
+
+  /* A block that waits on you: pale amber with an amber bar on the left. */
+  .waiting-box {
+    @apply rounded-[var(--radius-control)] border border-attention-line/70 bg-attention-soft;
+    box-shadow: inset 3px 0 0 var(--color-attention);
   }
   .panel {
     @apply rounded-[12px] border border-line bg-surface;
@@ -357,6 +438,11 @@
 .react-flow__node:focus-visible {
   outline: none;
 }
+/* The card you opened: a thin indigo frame, gone again when it closes. */
+.keel-selected {
+  outline: 1.5px solid var(--color-intent);
+  outline-offset: 2px;
+}
 .react-flow__node:focus-visible > .keel-node {
   outline: 2px solid var(--color-intent);
   outline-offset: 3px;
@@ -368,14 +454,6 @@
   height: 6px;
   min-width: 0;
   min-height: 0;
-}
-.react-flow__attribution {
-  background: transparent;
-  font-size: var(--text-meta);
-  opacity: 0.55;
-}
-.react-flow__attribution a {
-  color: var(--color-ink-3);
 }
 
 /*
