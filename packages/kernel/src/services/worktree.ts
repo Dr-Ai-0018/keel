@@ -117,6 +117,27 @@ function porcelainPath(line: string): string {
   return line.replace(/^\s*\S{1,2}\s+/, "").trim();
 }
 
+/** Entries of `git worktree list --porcelain -z`. */
+function listedWorktrees(stdout: string): Array<{ path: string; branch: string | null }> {
+  return stdout.split("\0\0").flatMap((entry) => {
+    const [root, ...fields] = entry.replace(/^\0+/, "").split("\0");
+    if (!root?.startsWith("worktree ")) return [];
+    const branch = fields.find((field) => field.startsWith("branch "))?.slice(7) ?? null;
+    return [{ path: root.slice(9), branch }];
+  });
+}
+
+function samePath(left: string, right: string): boolean {
+  return path.relative(path.resolve(left), path.resolve(right)) === "";
+}
+
+function isInside(child: string, parent: string): boolean {
+  const relative = path.relative(path.resolve(parent), path.resolve(child));
+  return relative !== "" && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+const MAIN_STASH_NOTE = /keel: 合并 (\S+) 前暂存主目录改动/;
+
 export function formatCommitMessage(template: string, item: Pick<BoardItem, "id" | "title">): string {
   const cleanTitle = item.title.replace(/[\r\n]+/g, " ").trim() || item.id;
   return template.replace(/\{title\}/g, cleanTitle).replace(/\{itemId\}/g, item.id);
@@ -214,10 +235,10 @@ export class WorktreeService {
       return { ...cached, created: false };
     }
 
-    // Reuse if directory already exists as a valid git worktree
+    // Reuse an existing folder only when it is this repository's copy on the card's branch.
     if (fs.existsSync(worktreePath)) {
-      const verify = runGit(worktreePath, ["rev-parse", "--is-inside-work-tree"]);
-      if (verify.status === 0 && verify.stdout === "true") {
+      const listed = runGit(repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+      if (this.existingCopyUsable(listed, worktreePath, branch)) {
         const info: WorktreeInfo = {
           itemId: item.id,
           repoRoot,
@@ -233,6 +254,8 @@ export class WorktreeService {
 
     fs.mkdirSync(baseDir, { recursive: true });
     const branchExists = runGit(repoRoot, ["show-ref", "--verify", `refs/heads/${branch}`]).status === 0;
+    // A branch that already exists keeps merging into the branch it was started from.
+    const baseBranch = branchExists ? this.originalTarget(item.id, targetBranch) : targetBranch;
     const addArgs = branchExists
       ? ["worktree", "add", worktreePath, branch]
       : ["worktree", "add", "-b", branch, worktreePath, targetBranch];
@@ -245,7 +268,7 @@ export class WorktreeService {
       itemId: item.id,
       repoRoot,
       branch,
-      targetBranch,
+      targetBranch: baseBranch,
       path: worktreePath,
       created: true,
     };
@@ -258,7 +281,7 @@ export class WorktreeService {
         itemId: item.id,
         branch,
         path: worktreePath,
-        baseBranch: targetBranch,
+        baseBranch,
       },
       item.id,
     );
@@ -306,22 +329,24 @@ export class WorktreeService {
     }
     const baseDir = this.resolveWorktreeBaseDir(repoRoot);
     const worktreePath = path.join(baseDir, sanitizeSegment(item.id));
+    let branchExists = false;
     const reuse = (created: boolean): WorktreeInfo => {
       const info: WorktreeInfo = {
         itemId: item.id, repoRoot, branch, path: worktreePath, created,
-        targetBranch: created ? targetBranch : this.originalTarget(item.id, targetBranch),
+        // A branch that already exists keeps merging into the branch it was started from.
+        targetBranch: created && !branchExists ? targetBranch : this.originalTarget(item.id, targetBranch),
       };
       this.activeWorktrees.set(item.id, info);
       return info;
     };
 
     if (fs.existsSync(worktreePath)) {
-      const verify = await runGitAsync(worktreePath, ["rev-parse", "--is-inside-work-tree"]);
-      if (verify.status === 0 && verify.stdout === "true") return reuse(false);
+      const listed = await runGitAsync(repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+      if (this.existingCopyUsable(listed, worktreePath, branch)) return reuse(false);
     }
 
     await fs.promises.mkdir(baseDir, { recursive: true });
-    const branchExists =
+    branchExists =
       (await runGitAsync(repoRoot, ["show-ref", "--verify", `refs/heads/${branch}`])).status === 0;
     const added = await runGitAsync(
       repoRoot,
@@ -339,10 +364,29 @@ export class WorktreeService {
     this.board.appendEvent(
       "tianqing-secretary",
       "worktree.created",
-      { itemId: item.id, branch, path: worktreePath, baseBranch: targetBranch },
+      { itemId: item.id, branch, path: worktreePath, baseBranch: info.targetBranch },
       item.id,
     );
     return info;
+  }
+
+  /**
+   * An existing folder at the card's path is reused only when it is this repository's
+   * copy on the card's branch. An empty leftover folder is replaced by a new copy;
+   * anything else stops with an explanation instead of working in the wrong place.
+   */
+  private existingCopyUsable(listed: GitResult, worktreePath: string, branch: string): boolean {
+    const entry = listed.status === 0
+      ? listedWorktrees(listed.stdout).find((candidate) => samePath(candidate.path, worktreePath))
+      : undefined;
+    if (entry?.branch === `refs/heads/${branch}`) return true;
+    if (!entry && fs.readdirSync(worktreePath).length === 0) return false;
+    const found = entry ? `它在分支 ${entry.branch?.replace(/^refs\/heads\//, "") ?? "（分离的 HEAD）"} 上` : "它不是本仓库的工作副本";
+    throw new KernelError(
+      `任务工作副本的位置 ${worktreePath} 已有文件夹，但${found}，不是任务分支 ${branch}。请检查后移走或删除这个文件夹再重试。`,
+      409,
+      "WORKTREE_MISMATCH",
+    );
   }
 
   rememberSharedBase(item: BoardItem, cwd: string): void {
@@ -492,6 +536,66 @@ export class WorktreeService {
     return dirtyFiles;
   }
 
+  /**
+   * Clean up after a kernel that stopped in the middle of a check or a merge: remove throwaway
+   * check copies and put back main-checkout changes that a merge set aside.
+   */
+  recoverAfterRestart(workspaceDir: string): void {
+    const repoRoot = this.detectRepoRoot(workspaceDir);
+    if (!repoRoot) return;
+    this.removeLeftoverScratch(repoRoot);
+    this.restoreLeftoverStashes(repoRoot);
+  }
+
+  private removeLeftoverScratch(repoRoot: string): void {
+    const scratchDir = path.join(this.resolveWorktreeBaseDir(repoRoot), "_scratch");
+    const listed = runGit(repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+    for (const entry of listedWorktrees(listed.stdout)) {
+      if (isInside(entry.path, scratchDir)) runGit(repoRoot, ["worktree", "remove", "--force", entry.path]);
+    }
+    if (fs.existsSync(scratchDir)) {
+      for (const name of fs.readdirSync(scratchDir)) {
+        try {
+          fs.rmSync(path.join(scratchDir, name), { recursive: true, force: true, maxRetries: 3 });
+        } catch {
+          // Still in use; the next start tries again.
+        }
+      }
+    }
+    runGit(repoRoot, ["worktree", "prune"]);
+  }
+
+  private restoreLeftoverStashes(repoRoot: string): void {
+    const listed = runGit(repoRoot, ["stash", "list", "--format=%H%x00%gs"]);
+    if (listed.status !== 0 || !listed.stdout) return;
+    const leftovers = listed.stdout.split(/\r?\n/).flatMap((line) => {
+      const [hash, subject = ""] = line.split("\0");
+      const itemId = MAIN_STASH_NOTE.exec(subject)?.[1];
+      return hash && itemId ? [{ hash, itemId }] : [];
+    });
+    for (const { hash, itemId } of leftovers) {
+      const index = runGit(repoRoot, ["stash", "list", "--format=%H"]).stdout.split(/\r?\n/).indexOf(hash);
+      if (index < 0) continue;
+      const ref = `stash@{${index}}`;
+      // Only put changes back into a clean main checkout, so nothing there gets mixed or overwritten.
+      const status = runGit(repoRoot, ["status", "--porcelain"]);
+      const merging = runGit(repoRoot, ["rev-parse", "--verify", "MERGE_HEAD"]).status === 0;
+      const restored = status.status === 0 && !status.stdout && !merging &&
+        runGit(repoRoot, ["stash", "pop", "--index", ref]).status === 0;
+      this.noteMainCheckout(itemId, restored
+        ? `上次合并时暂存的主目录改动已放回主目录（原暂存项 ${hash}）。`
+        : `上次合并时暂存的主目录改动没能自动放回，仍保存在 ${ref}（${hash}）。请检查 git status 后用 git stash pop 放回。`);
+    }
+  }
+
+  private noteMainCheckout(itemId: string, note: string): void {
+    if (this.board.getItem(itemId)) {
+      this.board.flagHighlight(itemId, "tianqing-secretary", note);
+    } else {
+      this.board.appendEvent("tianqing-secretary", "highlight.flagged", { title: "主目录暂存的改动", note }, null);
+    }
+  }
+
   private listUnmergedFiles(repoRoot: string): string[] {
     const res = runGit(repoRoot, ["diff", "--name-only", "--diff-filter=U"]);
     return res.stdout ? res.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean) : [];
@@ -563,10 +667,8 @@ export class WorktreeService {
     }
 
     const registered = runGit(info.repoRoot, ["worktree", "list", "--porcelain", "-z"]);
-    const matches = registered.stdout.split("\0\0").some((entry) => {
-      const [root, ...fields] = entry.split("\0");
-      return root?.startsWith("worktree ") && path.relative(info.path, root.slice(9)) === "" && fields.includes(`branch refs/heads/${info.branch}`);
-    });
+    const matches = listedWorktrees(registered.stdout).some((entry) =>
+      samePath(entry.path, info.path) && entry.branch === `refs/heads/${info.branch}`);
     if (registered.status !== 0 || !matches) return this.blockedMerge(info, "工作副本与任务分支不匹配，请检查后重试。");
 
     const head = runGit(info.repoRoot, ["symbolic-ref", "--short", "HEAD"]);
@@ -613,7 +715,7 @@ export class WorktreeService {
           this.board.appendEvent(
             "tianqing-secretary",
             "worktree.main_dirty_stashed",
-            { itemId: item.id, branch: info.branch, targetBranch: info.targetBranch, files: stash.files, blockedFiles },
+            { itemId: item.id, branch: info.branch, targetBranch: info.targetBranch, files: stash.files, blockedFiles, stash: stash.hash },
             item.id,
           );
           merge = runGit(info.repoRoot, mergeArgs);

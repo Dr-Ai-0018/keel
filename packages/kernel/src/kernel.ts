@@ -102,6 +102,8 @@ export function createKernel(
     runtime.registerAgent(config.demo ? { ...agent, adapter: "mock" } : agent);
   }
   board.migrateLegacyDoneTasks();
+  // Before interrupted checks start again, so their new throwaway copies are not removed.
+  worktree.recoverAfterRestart(config.workspaceDir);
   runtime.recoverInterruptedRuns();
   if (projectConfig.autonomy.claimMode === "cascade") autonomy.scheduleSwarmCheck();
 
