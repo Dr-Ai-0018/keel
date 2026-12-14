@@ -1,9 +1,10 @@
 import type { AgentDescriptor, BoardItem } from "@keel/shared";
 import type { AgentRun } from "../../store/society";
+import type { LedgerRun } from "../../store/loop-runs";
 import { restSpot } from "../layout";
 
 export type Rect = { x: number; y: number; w: number; h: number };
-export type Spot = { x: number; y: number; mode: "owner" | "visiting" | "resting"; sliceId: string | null };
+export type Spot = { x: number; y: number; mode: "owner" | "visiting" | "reviewing" | "resting"; sliceId: string | null };
 
 const MEMBER_ORDER = ["codex-member", "claude-member", "agy-member", "grok-member", "dsh-member", "pi-member"];
 
@@ -19,14 +20,15 @@ export function membersOf(agents: AgentDescriptor[]): AgentDescriptor[] {
 
 /**
  * Where each member stands on the shared ground:
- * on the card it owns (single-owner lock), beside a card it is reading for a run,
- * or in the rest area when it has nothing in hand.
+ * beside the card it is running on right now (its own, or one it reviews or reads),
+ * else on the card it holds, else in the rest area beside the goal.
  */
 export function computeSpots(
   members: AgentDescriptor[],
   items: Map<string, BoardItem>,
   running: Record<string, AgentRun>,
   rectOf: (id: string) => Rect | null,
+  runs: Record<string, LedgerRun> = {},
 ): Map<string, Spot> {
   const spots = new Map<string, Spot>();
   const owned = new Map<string, string>();
@@ -34,23 +36,34 @@ export function computeSpots(
     if (item.owner && item.status === "active") owned.set(item.owner, item.id);
   }
   const visitorsPerSlice = new Map<string, number>();
-  members.forEach((agent, index) => {
+  const resting: AgentDescriptor[] = [];
+  members.forEach((agent) => {
     const ownId = owned.get(agent.id);
+    const run = running[agent.id];
+    const runSlice = run?.sliceId ?? null;
+    const visitRect = runSlice && runSlice !== ownId ? rectOf(runSlice) : null;
+    if (runSlice && visitRect) {
+      const n = visitorsPerSlice.get(runSlice) ?? 0;
+      visitorsPerSlice.set(runSlice, n + 1);
+      const reviewing = runs[run!.runId]?.purpose === "review";
+      spots.set(agent.id, {
+        x: visitRect.x + visitRect.w - 46 - n * 40,
+        y: visitRect.y + 2,
+        mode: reviewing ? "reviewing" : "visiting",
+        sliceId: runSlice,
+      });
+      return;
+    }
     const ownRect = ownId ? rectOf(ownId) : null;
     if (ownId && ownRect) {
       spots.set(agent.id, { x: ownRect.x + ownRect.w - 4, y: ownRect.y + 2, mode: "owner", sliceId: ownId });
       return;
     }
-    const runSlice = running[agent.id]?.sliceId ?? null;
-    const visitRect = runSlice ? rectOf(runSlice) : null;
-    if (runSlice && visitRect) {
-      const n = visitorsPerSlice.get(runSlice) ?? 0;
-      visitorsPerSlice.set(runSlice, n + 1);
-      spots.set(agent.id, { x: visitRect.x + visitRect.w - 46 - n * 40, y: visitRect.y + 2, mode: "visiting", sliceId: runSlice });
-      return;
-    }
-    const rest = restSpot(index, members.length);
-    spots.set(agent.id, { ...rest, mode: "resting", sliceId: null });
+    resting.push(agent);
+  });
+  // Those resting close up, so nobody leaves a hole when they go to work.
+  resting.forEach((agent, index) => {
+    spots.set(agent.id, { ...restSpot(index, resting.length, members.length), mode: "resting", sliceId: null });
   });
   return spots;
 }

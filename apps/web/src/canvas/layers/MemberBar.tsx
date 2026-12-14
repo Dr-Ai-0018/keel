@@ -18,7 +18,8 @@ function nameOf(agent: AgentDescriptor): string {
   return actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
 }
 
-function statusText(activity: Activity, title: (id: string) => string): string {
+/** One line on what a member is doing; the bar and the token on the canvas say the same thing. */
+export function statusText(activity: Activity, title: (id: string) => string): string {
   switch (activity.kind) {
     case "reviewing":
       return activity.ownerId

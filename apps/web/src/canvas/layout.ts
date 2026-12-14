@@ -41,11 +41,25 @@ export const TERRITORIES: Territory[] = [
 /** Superseded intents trail below the anchor like a wake. */
 const WAKE_ORIGIN = { x: -NODE_W / 2, y: INTENT_H / 2 + 56 };
 
-export const REST_Y = 640;
+const SEAT = 64;
+const REST_H = 92;
+/** Room between the goal card and the rest area. */
+const REST_GAP = 60;
 
-export function restSpot(index: number, count: number): { x: number; y: number } {
-  const spacing = 64;
-  return { x: -((count - 1) * spacing) / 2 + index * spacing, y: REST_Y };
+/**
+ * Members without a card wait right beside the goal, on the side facing the tasks:
+ * close enough to be in the first view, and a short walk to work.
+ * Sized for every member, so it does not change shape as they come and go.
+ */
+export function restArea(members: number): Rect {
+  const w = Math.max(1, members) * SEAT + 48;
+  return { x: INTENT_POS.x - REST_GAP - w, y: -REST_H / 2, w, h: REST_H };
+}
+
+/** The seat of the index-th resting member: those resting sit side by side, centred, with no gaps. */
+export function restSpot(index: number, resting: number, members: number): { x: number; y: number } {
+  const area = restArea(members);
+  return { x: area.x + area.w / 2 + (index - (resting - 1) / 2) * SEAT, y: area.y + 34 };
 }
 
 export function nodeSize(item: BoardItem): { w: number; h: number } {

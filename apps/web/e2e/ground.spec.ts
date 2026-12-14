@@ -29,9 +29,17 @@ test("the canvas opens with readable tasks and the project goal before fitting e
     parseFloat(getComputedStyle(element).fontSize) * element.getBoundingClientRect().width / element.clientWidth,
   );
   await expect.poll(titleSize).toBeGreaterThanOrEqual(11);
+  // Idle members wait beside the goal, in the first view.
+  const rest = page.locator('[data-id="rest-area"]');
+  await expect(rest).toBeInViewport(fullyVisible);
   await page.getByRole("button", { name: "适配全部" }).click();
   await expect(tasks).toBeInViewport(fullyVisible);
-  await expect(page.locator('[data-id="rest-area"]')).toBeInViewport(fullyVisible);
+  await expect(rest).toBeInViewport(fullyVisible);
+  // Zoomed all the way out, members are still big enough to tell apart.
+  const tokens = page.locator("[data-agent] > span");
+  await expect(tokens.first()).toBeVisible();
+  const widths = await tokens.evaluateAll((els) => els.map((el) => el.getBoundingClientRect().width));
+  expect(Math.min(...widths)).toBeGreaterThanOrEqual(23.5);
 });
 
 test("the member bar stays in the corner, says what each member is doing and brings one into view", async ({ page }) => {

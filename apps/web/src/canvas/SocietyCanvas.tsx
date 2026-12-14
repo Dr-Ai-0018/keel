@@ -28,11 +28,11 @@ import { MemberBar } from "./layers/MemberBar";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
-  REST_Y,
   TERRITORIES,
   TERRITORY_PAD,
   computeLayout,
   loadManualPositions,
+  restArea,
   nodeSize,
   saveManualPositions,
   type Positions,
@@ -142,12 +142,12 @@ export function SocietyCanvas({
 
   const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary" && !agent.retired).length, [agents]);
   const restNode = useMemo<RestNodeType>(() => {
-    const w = Math.max(1, memberCount) * 64 + 48;
+    const area = restArea(memberCount);
     return {
       id: "rest-area",
       type: "rest",
-      position: { x: -w / 2, y: REST_Y - 34 },
-      data: { w, h: 92 },
+      position: { x: area.x, y: area.y },
+      data: { w: area.w, h: area.h },
       draggable: false,
       selectable: false,
       focusable: false,
@@ -268,7 +268,9 @@ export function SocietyCanvas({
     if (!cards.length || cards.some((node) => !node.measured?.width || !node.measured.height)) return;
     const goal = cards.find((node) => node.type === "intent");
     const focus = cards.filter((node) => node === goal || node.data.item.zone === "tasks");
-    const bounds = flow.getNodesBounds(focus.length ? focus : cards);
+    // The rest area sits beside the goal: framed with it, so idle members are in the first view.
+    const rest = nodes.find((node) => node.type === "rest");
+    const bounds = flow.getNodesBounds([...(focus.length ? focus : cards), ...(rest ? [rest] : [])]);
     const frame = requestAnimationFrame(() => {
       const { clientWidth: width, clientHeight: height } = pane;
       const edge = 40;
@@ -277,7 +279,9 @@ export function SocietyCanvas({
       let x = width / 2 - (bounds.x + bounds.width / 2) * zoom;
       let y = height / 2 - (bounds.y + bounds.height / 2) * zoom;
       if (goal) {
-        const rect = flow.getNodesBounds([goal]);
+        // Keep the goal and the rest area beside it whole; on a narrow screen only the goal fits.
+        const both = rest ? flow.getNodesBounds([goal, rest]) : null;
+        const rect = both && both.width * zoom <= width - 2 * edge ? both : flow.getNodesBounds([goal]);
         const right = (rect.x + rect.width) * zoom;
         x = Math.max(edge - rect.x * zoom, Math.min(x, width - edge - right));
         const aboveMap = !narrow && x + right > width - MINIMAP_STYLE.width - edge;
@@ -291,7 +295,17 @@ export function SocietyCanvas({
   }, [nodes, flow]);
 
   const members = useMemo(() => membersOf(agents), [agents]);
-  const spots = useMemo(() => computeSpots(members, items, running, rectOf), [members, items, running, rectOf, nodes]);
+  const runs = useSociety((s) => s.runs);
+  const spots = useMemo(() => computeSpots(members, items, running, rectOf, runs), [members, items, running, rectOf, runs, nodes]);
+  /** Where the cards are right now, for members to walk around. */
+  const cardRects = useCallback(
+    () =>
+      nodesRef.current
+        .filter((node) => node.type !== "territory" && node.type !== "rest")
+        .map((node) => rectOf(node.id))
+        .filter((rect): rect is NonNullable<typeof rect> => rect !== null),
+    [rectOf],
+  );
   const resolver = useRef<PulseResolver>({ rectOf, spotOf: () => null, secretary: () => null });
   resolver.current = {
     rectOf,
@@ -442,7 +456,7 @@ export function SocietyCanvas({
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={MINIMAP_STYLE}
           />}
-          <AgentLayer members={members} spots={spots} />
+          <AgentLayer members={members} spots={spots} cards={cardRects} />
           <MemberBar members={members} onPick={pickMember} />
           <PulseLayer resolver={resolver} />
           {children}

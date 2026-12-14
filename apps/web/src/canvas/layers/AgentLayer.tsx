@@ -1,80 +1,167 @@
 import { t } from "../../lib/i18n";
 import type { AgentDescriptor } from "@keel/shared";
-import { ViewportPortal } from "@xyflow/react";
-import { motion, useReducedMotion } from "motion/react";
+import { ViewportPortal, useViewport } from "@xyflow/react";
+import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from "motion/react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import { useUi } from "../../app/ui";
-import { actorName, agentInitials } from "../../lib/labels";
+import { actorName, agentColor, agentInitials } from "../../lib/labels";
+import { useSociety } from "../../store/society";
 import { useScene } from "../scene";
-import type { Spot } from "./spots";
+import { activityOf } from "./activity";
+import { statusText } from "./MemberBar";
+import type { Rect, Spot } from "./spots";
+import { WALK_EASE, arcBetween, idleRhythm, walkSeconds } from "./walk";
 
 const SIZE = 36;
+const MIN_ON_SCREEN = 24;
+const STILL = { x: 0, y: 0 };
+const SETTLE = { duration: 0.3 };
 
-function describe(agent: AgentDescriptor, spot: Spot, sliceTitle: string | undefined, running: boolean): string {
-  const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
-  if (spot.mode === "owner") return t("agentLayer.assigned", { value1: name, value2: sliceTitle ?? t("agentLayer.task"), value3: running ? t("agentLayer.running") : "" });
-  if (spot.mode === "visiting") return t("agentLayer.reading", { value1: name, value2: sliceTitle ?? t("agentLayer.task") });
-  return running ? t("agentLayer.runningAfterBeingNotified", { value1: name }) : t("agentLayer.idle", { value1: name });
+interface WalkerProps {
+  agent: AgentDescriptor;
+  spot: Spot;
+  label: string;
+  running: boolean;
+  error: boolean;
+  queued: number;
+  showName: boolean;
+  /** Scale that keeps the token at least MIN_ON_SCREEN pixels across at the current zoom. */
+  grow: number;
+  cards: () => Rect[];
+  onOpen: (el: HTMLElement) => void;
 }
 
-/** Members as tokens on the shared ground. They walk; they are not seated by the UI. */
-export function AgentLayer({ members, spots }: { members: AgentDescriptor[]; spots: Map<string, Spot> }) {
-  const { level, running, items, queues } = useScene();
-  const ui = useUi();
+/**
+ * One member on the ground. It walks to where it is needed along an arc that steers
+ * round the cards, quick at first and slowing as it arrives; at rest it sways a little.
+ * Positions go straight to motion values, so walking never re-renders React.
+ */
+const Walker = memo(function Walker({ agent, spot, label, running, error, queued, showName, grow, cards, onOpen }: WalkerProps) {
   const reduce = useReducedMotion();
+  const x = useMotionValue(spot.x - SIZE / 2);
+  const y = useMotionValue(spot.y - SIZE / 2);
+  const walk = useRef<AnimationPlaybackControls | null>(null);
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+
+  useEffect(() => {
+    const to = { x: spot.x - SIZE / 2, y: spot.y - SIZE / 2 };
+    walk.current?.stop();
+    const from = { x: x.get(), y: y.get() };
+    if (reduce || (from.x === to.x && from.y === to.y)) {
+      x.set(to.x);
+      y.set(to.y);
+      return;
+    }
+    // The arc is planned on the token's centre, against the cards as they are now.
+    const half = SIZE / 2;
+    const at = arcBetween({ x: from.x + half, y: from.y + half }, { x: to.x + half, y: to.y + half }, cardsRef.current());
+    walk.current = animate(0, 1, {
+      duration: walkSeconds(from, to),
+      ease: WALK_EASE,
+      onUpdate: (p) => {
+        const pt = at(p);
+        x.set(pt.x - half);
+        y.set(pt.y - half);
+      },
+    });
+    return () => walk.current?.stop();
+  }, [spot.x, spot.y, reduce, x, y]);
+
+  const idle = spot.mode === "resting" && !reduce;
+  const { swayTo, swayFor } = useMemo(() => {
+    const r = idleRhythm(agent.id);
+    return {
+      swayTo: { x: [0, r.dx, 0], y: [0, r.dy, 0] },
+      swayFor: { duration: r.seconds, delay: r.delay, repeat: Infinity, repeatType: "mirror" as const, ease: "easeInOut" as const },
+    };
+  }, [agent.id]);
+  const ring =
+    spot.mode === "owner"
+      ? "border-2"
+      : spot.mode === "reviewing"
+        ? "border-2 border-dashed"
+        : spot.mode === "visiting"
+          ? "border-2 border-dashed opacity-90"
+          : "border";
+
+  return (
+    <motion.button
+      type="button"
+      data-agent={agent.id}
+      data-mode={spot.mode}
+      aria-label={t("agentLayer.openMemberDetails", { value1: label })}
+      title={label}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className="group nodrag nopan pointer-events-auto absolute top-0 left-0 flex flex-col items-center focus-visible:outline-none"
+      style={{ width: SIZE, zIndex: 10, x, y }}
+    >
+      <motion.span
+        className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
+        style={{ width: SIZE, height: SIZE, scale: grow, borderColor: spot.mode === "resting" ? "var(--color-line-strong)" : agentColor(agent.id) }}
+        initial={false}
+        animate={idle ? swayTo : STILL}
+        transition={idle ? swayFor : SETTLE}
+      >
+        {agentInitials(agent)}
+        {queued > 0 && (
+          <span
+            aria-hidden="true"
+            data-queue={queued}
+            className="absolute -top-1.5 -right-2 min-w-[18px] rounded-full border-2 border-surface bg-ink px-1 text-meta leading-[14px] font-semibold text-white tabular-nums"
+          >
+            +{queued}
+          </span>
+        )}
+        {(running || error) && (
+          <span
+            aria-hidden="true"
+            className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${error && !running ? "bg-danger" : "bg-write keel-breathe"}`}
+          />
+        )}
+      </motion.span>
+      {showName && (
+        <span className="rounded bg-canvas/80 px-1 text-meta whitespace-nowrap text-ink-2" style={{ marginTop: 4 + (SIZE * (grow - 1)) / 2 }}>
+          {actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}
+        </span>
+      )}
+    </motion.button>
+  );
+});
+
+/** Members as tokens on the shared ground. They walk; they are not seated by the UI. */
+export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor[]; spots: Map<string, Spot>; cards: () => Rect[] }) {
+  const { level, running, items, queues } = useScene();
+  const runs = useSociety((s) => s.runs);
+  const ui = useUi();
+  const title = (id: string) => items.get(id)?.title ?? id;
+  // However far out the canvas is zoomed, a member stays at least MIN_ON_SCREEN pixels across.
+  const { zoom } = useViewport();
+  const grow = Math.round(Math.max(1, MIN_ON_SCREEN / (SIZE * zoom)) * 50) / 50;
 
   return (
     <ViewportPortal>
       {members.map((agent) => {
         const spot = spots.get(agent.id);
         if (!spot) return null;
-        const isRunning = Boolean(running[agent.id]);
-        const sliceTitle = spot.sliceId ? items.get(spot.sliceId)?.title : undefined;
         const queued = queues.get(agent.id) ?? 0;
-        const label = `${describe(agent, spot, sliceTitle, isRunning)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
-        const ring =
-          spot.mode === "owner" ? "border-write border-2" : spot.mode === "visiting" ? "border-read/60 border-2 border-dashed" : "border-line-strong";
+        const name = actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
+        const status = statusText(activityOf(agent, items, running, runs), title);
+        const label = `${t("memberBar.nameStatus", { value1: name, value2: status })}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
         return (
-          <motion.button
+          <Walker
             key={agent.id}
-            type="button"
-            aria-label={t("agentLayer.openMemberDetails", { value1: label })}
-            title={label}
-            onClick={(event) => ui.openAgent(agent.id, { returnFocus: event.currentTarget })}
-            className="group nodrag nopan pointer-events-auto absolute top-0 left-0 flex flex-col items-center focus-visible:outline-none"
-            style={{ width: SIZE, zIndex: 10 }}
-            initial={false}
-            animate={{ x: spot.x - SIZE / 2, y: spot.y - SIZE / 2 }}
-            transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 90, damping: 18, mass: 0.9 }}
-          >
-            <span
-              className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
-              style={{ width: SIZE, height: SIZE }}
-            >
-              {agentInitials(agent)}
-              {queued > 0 && (
-                <span
-                  aria-hidden="true"
-                  data-queue={queued}
-                  className="absolute -top-1.5 -right-2 min-w-[18px] rounded-full border-2 border-surface bg-ink px-1 text-meta leading-[14px] font-semibold text-white tabular-nums"
-                >
-                  +{queued}
-                </span>
-              )}
-              {(isRunning || agent.status === "error") && (
-                <span
-                  aria-hidden="true"
-                  className={`absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface ${
-                    agent.status === "error" && !isRunning ? "bg-danger" : "bg-write keel-breathe"
-                  }`}
-                />
-              )}
-            </span>
-            {level !== "overview" && (
-              <span className="mt-1 rounded bg-canvas/80 px-1 text-meta whitespace-nowrap text-ink-2">
-                {actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}
-              </span>
-            )}
-          </motion.button>
+            agent={agent}
+            spot={spot}
+            label={label}
+            running={Boolean(running[agent.id])}
+            error={agent.status === "error"}
+            queued={queued}
+            showName={level !== "overview"}
+            grow={grow}
+            cards={cards}
+            onOpen={(el) => ui.openAgent(agent.id, { returnFocus: el })}
+          />
         );
       })}
     </ViewportPortal>
