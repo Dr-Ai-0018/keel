@@ -27,13 +27,31 @@ export function Sheet({
   const reduce = useReducedMotion();
   const headingId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const sheetRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   useEffect(() => {
     headingRef.current?.focus();
   }, []);
 
+  // The sheet is non-modal, so focus may be on the canvas or top bar: Esc there closes it too,
+  // unless the key is for a field being typed in.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target && sheetRef.current?.contains(target)) return;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <motion.section
+      ref={sheetRef}
       role="dialog"
       aria-modal="false"
       aria-labelledby={headingId}

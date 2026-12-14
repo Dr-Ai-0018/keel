@@ -58,6 +58,7 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
         autonomy: milestone ? undefined : autonomy, critical: !milestone && critical,
         allowedPaths: milestone ? undefined : allowedPaths,
       });
+      society.showItem(item);
       society.refreshNow();
       toast.success(t("createItemSheet.created", { value1: item.title }));
       // Straight to its drawer: the next step is usually to hand it to someone.

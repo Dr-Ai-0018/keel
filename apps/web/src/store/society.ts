@@ -151,6 +151,8 @@ export class SocietyStore {
   private boardTimer: ReturnType<typeof setTimeout> | null = null;
   private briefingTimer: ReturnType<typeof setTimeout> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private catchUpTimer: ReturnType<typeof setTimeout> | null = null;
+  private catchUpDelay = 1000;
   private retryDelay = 1000;
   private stopped = false;
 
@@ -183,7 +185,7 @@ export class SocietyStore {
     this.stopped = true;
     this.source?.close();
     this.source = null;
-    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.agentsTimer, this.budgetTimer]) {
+    for (const timer of [this.boardTimer, this.briefingTimer, this.retryTimer, this.catchUpTimer, this.agentsTimer, this.budgetTimer]) {
       if (timer) clearTimeout(timer);
     }
     if (this.autonomyPoll) clearInterval(this.autonomyPoll);
@@ -311,6 +313,9 @@ export class SocietyStore {
   private async catchUp(refreshSnapshots: boolean): Promise<void> {
     if (this.catchingUp) return;
     this.catchingUp = true;
+    if (this.catchUpTimer) clearTimeout(this.catchUpTimer);
+    this.catchUpTimer = null;
+    let failed = false;
     try {
       if (refreshSnapshots && this.state.lastSeq > 0) {
         // Same ledger? The event we last saw must still be there with the same id.
@@ -338,11 +343,18 @@ export class SocietyStore {
         this.set({ agents, items: boardSnapshot(items, structure), briefings, demo: health.demo === true });
         void this.refreshAutonomy();
       }
+      this.catchUpDelay = 1000;
       this.set({ connection: "live", error: null });
     } catch (err) {
-      this.set({ error: err instanceof Error ? err.message : String(err) });
+      // The stream is back but the kernel did not answer: keep saying so and try again, backing off.
+      failed = true;
+      this.set({ connection: "reconnecting", error: err instanceof Error ? err.message : String(err) });
     } finally {
       this.catchingUp = false;
+      if (failed && !this.stopped) {
+        this.catchUpTimer = setTimeout(() => void this.catchUp(refreshSnapshots), this.catchUpDelay);
+        this.catchUpDelay = Math.min(this.catchUpDelay * 2, 15_000);
+      }
       this.flushPending();
     }
   }
@@ -495,6 +507,14 @@ export class SocietyStore {
   /** An action came back 404: the kernel predates the loop, so stop offering it. */
   markLoopUnsupported(): void {
     if (this.state.loopSupport !== "no") this.set({ loopSupport: "no" });
+  }
+
+  /** Show a card the kernel just returned before the next board refresh arrives. */
+  showItem(item: BoardItem): void {
+    if (this.state.items.has(item.id)) return;
+    const items = Object.assign(new Map(this.state.items), { keelNodes: this.state.items.keelNodes });
+    items.set(item.id, item);
+    this.set({ items });
   }
 
   /** Optimistically refresh after a human action instead of waiting for the next event. */

@@ -62,12 +62,18 @@ const CODE_TEXT: Record<string, string> = localized(() => ({
 
   BUDGET_EXHAUSTED: t("api.budgetExhaustedRaiseTheLimitOrResetUsage"),
   WORKTREE_CONFLICT: t("api.theWorkingCopyCouldNotMergeIntoThe"),
+  WORKTREE_MERGE_BLOCKED: t("api.mergeBlockedByMainCheckout"),
+  AGENT_RETIRED: t("api.memberRemovedFromConfig"),
 }));
 
 /** Turn any thrown value into a line a person can read; unsupported routes get the same short hint everywhere. */
 export function errorText(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.unsupported) return t("api.thisConnectionDoesNotSupportThisAction");
-  if (err instanceof ApiError && err.code && CODE_TEXT[err.code]) return CODE_TEXT[err.code]!;
+  if (err instanceof ApiError) {
+    // Kernel reasons already written for people (Chinese) pass through; internal English ones never reach the page.
+    if (/[\u4e00-\u9fff]/.test(err.message)) return err.message;
+    return (err.code && CODE_TEXT[err.code]) || fallback;
+  }
   return err instanceof Error ? err.message : fallback;
 }
 

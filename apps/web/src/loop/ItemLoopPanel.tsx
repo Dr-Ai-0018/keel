@@ -28,6 +28,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
   const items = useSociety((s) => s.items);
   const events = useSociety((s) => s.events);
   const support = useSociety((s) => s.loopSupport);
+  const connection = useSociety((s) => s.connection);
   const hasWorktree = useSociety((state) => Boolean(state.autonomyLedger.worktrees[item.id]));
   const latest = useLatestRuns().get(item.id);
   const live = latest && (latest.state === "queued" || latest.state === "running") ? latest : undefined;
@@ -74,6 +75,9 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
 
   if (item.zone !== "tasks") return null;
   const unsupported = support === "no";
+  // Writes made while the kernel is unreachable fail anyway; hold them until it is back.
+  const offline = connection !== "live";
+  const locked = unsupported || offline;
   const legacyDone = item.status === "active" && item.ownerState === "done";
 
   return (
@@ -83,14 +87,19 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
           {t("itemLoopPanel.actionsUnavailable")}
         </p>
       )}
+      {!unsupported && offline && (
+        <p role="status" className="rounded-[8px] border border-dashed border-line-strong px-3 py-2 text-body text-ink-3">
+          {t("itemLoopPanel.offline")}
+        </p>
+      )}
 
-      {needsApproval(item) && <ApproveSubtask item={item} disabled={unsupported} />}
+      {needsApproval(item) && <ApproveSubtask item={item} disabled={locked} />}
 
       <SelfClaimNote item={item} />
       <EscalationNotice item={item} />
 
       {(reviewing || legacyDone) && !peerLive && live?.purpose !== "self_check" && (
-        <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={unsupported || legacyDone} legacy={legacyDone} peer={peerCard} />
+        <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={locked || legacyDone} legacy={legacyDone} peer={peerCard} />
       )}
 
       {live && (
@@ -111,7 +120,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
                   ? t("itemLoopPanel.submittedFinishingTheRun")
                   : t("itemLoopPanel.runningStarted", { value1: relativeTime(live.at) })}
             </span>
-            {!wrappingUp && <CancelButton runId={live.runId} disabled={unsupported} />}
+            {!wrappingUp && <CancelButton runId={live.runId} disabled={locked} />}
           </div>
           {progress && (
             <p className="mt-1 text-body text-ink-2" title={progress.fromOutput ? t("itemLoopPanel.noProgressUpdatesShowingTheLatestOutput") : undefined}>
@@ -156,7 +165,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
         </p>
       )}
 
-      {item.status === "active" && !reviewing && !live && <AssignForm item={item} parent={hasChildren(item, items) || readKeelPayload(item).keel.kind === "milestone"} disabled={unsupported} />}
+      {item.status === "active" && !reviewing && !live && <AssignForm item={item} parent={hasChildren(item, items) || readKeelPayload(item).keel.kind === "milestone"} disabled={locked} />}
 
       {!unsupported && (
         <DetailGroup title={t("itemLoopPanel.runAndRecommendationHistory")}>

@@ -110,6 +110,49 @@ test("skip review: a submit is a finish", async ({ page }) => {
   await expect(runRows(drawer).first().getByLabel(/^用量 /)).toHaveText(/^出 [\d,]+ token$/);
 });
 
+test("sending back without a comment is announced, and Esc closes the drawer from outside it", async ({ page }) => {
+  await open(page);
+  const title = `退回提示 ${Date.now()}`;
+  const drawer = await createCard(page, title);
+  await assign(drawer, "Claude");
+  const review = drawer.getByRole("group", { name: "审核", exact: true });
+  await expect(review).toBeVisible({ timeout: 10_000 });
+
+  await review.getByRole("button", { name: "退回" }).click();
+  await expect(review.getByRole("alert")).toContainText("请填写退回意见");
+  const comment = review.getByLabel("审核意见（退回时必填）");
+  await expect(comment).toBeFocused();
+  await expect(comment).toHaveAttribute("aria-describedby", /.+/);
+
+  // Focus leaves the drawer (as after clicking the canvas); Esc still closes it.
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+});
+
+test("run history that failed to load offers a retry", async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const mod = "/src/lib/api.ts";
+    const { api } = await import(/* @vite-ignore */ mod);
+    const runs = api.runs;
+    // Only the drawer's list (by task) fails, until the test lets it through; the store's support probe asks without a task.
+    (window as unknown as { failRuns: boolean }).failRuns = true;
+    api.runs = (...args: [{ itemId?: string }?]) => {
+      if ((window as unknown as { failRuns: boolean }).failRuns && args[0]?.itemId) {
+        return Promise.reject(new Error("读取运行记录失败（测试）"));
+      }
+      return runs(...args);
+    };
+  });
+  const drawer = await createCard(page, `运行记录重试 ${Date.now()}`);
+  await expect(drawer).toContainText("读取运行记录失败（测试）");
+  await page.evaluate(() => { (window as unknown as { failRuns: boolean }).failRuns = false; });
+  await drawer.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(drawer).toContainText("暂无运行记录");
+  await expect(drawer.getByRole("button", { name: "重试", exact: true })).toHaveCount(0);
+});
+
 test("review guard: reviewing a card that is not awaiting review is a readable 409", async ({ page }) => {
   await open(page, "/?loop=mock&tick=5000");
   const title = `审核守卫 ${Date.now()}`;

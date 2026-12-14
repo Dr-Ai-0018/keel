@@ -43,7 +43,13 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
     if (storedTimeout !== null) setHours(String(roundHours(storedTimeout)));
   }, [storedTimeout]);
   const [busy, setBusy] = useState(false);
-  const blocked = parent ? t("assignForm.thisTaskHasSubtasksOrIsAMilestone") : needsApproval(item) ? t("assignForm.approveThisSubtaskBeforeAssigningIt") : null;
+  const blocked = parent
+    ? t("assignForm.thisTaskHasSubtasksOrIsAMilestone")
+    : needsApproval(item)
+      ? t("assignForm.approveThisSubtaskBeforeAssigningIt")
+      : members.length === 0
+        ? t("assignForm.noMembers")
+        : null;
 
   useEffect(() => {
     if (!agentId && members[0]) setAgentId(members[0].id);
@@ -127,7 +133,7 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
                 {t("labels.noReview")}
               </label>
             )}
-            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId} title={disabled ? t("api.unavailable") : undefined}>
+            <button type="submit" className="btn btn-primary ml-auto" disabled={disabled || busy || !agentId || budget?.exhausted === true} title={disabled ? t("api.unavailable") : budget?.exhausted ? t("assignForm.budgetOut") : undefined}>
               <Play size={13} aria-hidden="true" />
               {busy ? t("assignForm.assigning") : t("assignForm.assign")}
             </button>

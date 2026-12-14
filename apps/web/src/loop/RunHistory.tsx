@@ -38,6 +38,9 @@ export function RunHistory({ item }: { item: BoardItem }) {
   const [runs, setRuns] = useState<RunSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
+  // Bumped by the retry button; coming back online also reloads.
+  const [attempt, setAttempt] = useState(0);
+  const online = useSociety((s) => s.connection === "live");
   const reviews = useSociety((s) => s.autonomyLedger.reviews[item.id]);
   const recommendations = useSociety((s) => s.autonomyLedger.recommendations[item.id]);
   const offers = useSociety((s) => s.autonomyLedger.offers);
@@ -77,14 +80,19 @@ export function RunHistory({ item }: { item: BoardItem }) {
     return () => {
       cancelled = true;
     };
-  }, [item.id, key, support]);
+  }, [item.id, key, support, attempt, online]);
 
   if (support === "no") return null;
   return (
     <div>
       <h3 className="mt-1 mb-1 text-body font-medium text-ink-2">{t("runHistory.runHistory")}</h3>
       {error ? (
-        <p className="text-body text-danger">{error}</p>
+        <p className="flex flex-wrap items-center gap-2 text-body text-danger">
+          {error}
+          <button type="button" className="btn py-0.5 text-label" onClick={() => setAttempt((n) => n + 1)}>
+            {t("runHistory.retry")}
+          </button>
+        </p>
       ) : rows === null ? (
         <p className="text-body text-ink-3">{t("runHistory.loading")}</p>
       ) : rows.length === 0 ? (
@@ -226,7 +234,11 @@ function RunDetailView({ runId, state }: { runId: string; state: RunState }) {
     let cancelled = false;
     api
       .run(runId)
-      .then((run) => !cancelled && setDetail(run))
+      .then((run) => {
+        if (cancelled) return;
+        setDetail(run);
+        setError(null);
+      })
       .catch((err) => !cancelled && setError(errorText(err, t("runHistory.couldNotLoadRunDetails"))));
     return () => {
       cancelled = true;

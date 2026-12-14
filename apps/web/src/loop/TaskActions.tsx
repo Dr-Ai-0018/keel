@@ -1,7 +1,7 @@
 import { t } from "../lib/i18n";
 import { type BoardItem } from "@keel/shared";
 import { Eye, Square } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "../lib/api";
 import { actorName } from "../lib/labels";
@@ -76,6 +76,8 @@ export function ApproveSubtask({ item, disabled }: { item: BoardItem; disabled: 
 
 export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }: { item: BoardItem; summary?: string; by: string | null; disabled: boolean; legacy: boolean; peer?: boolean }) {
   const commentId = useId();
+  const errorId = useId();
+  const commentRef = useRef<HTMLTextAreaElement>(null);
   const [comment, setComment] = useState("");
   const [busy, setBusy] = useState<"approve" | "changes" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,6 +85,7 @@ export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }:
   const send = async (verdict: "approve" | "changes") => {
     if (verdict === "changes" && !comment.trim()) {
       setError(t("taskActions.enterAChangeRequestSoTheMemberCan"));
+      commentRef.current?.focus();
       return;
     }
     setBusy(verdict);
@@ -118,18 +121,20 @@ export function ReviewBox({ item, summary, by, disabled, legacy, peer = false }:
       </label>
       <textarea
         id={commentId}
+        ref={commentRef}
         rows={2}
         className="field mt-1 resize-none bg-surface"
         value={comment}
         disabled={disabled}
         aria-invalid={Boolean(error)}
+        aria-describedby={error ? errorId : undefined}
         onChange={(event) => {
           setComment(event.target.value);
           if (error) setError(null);
         }}
         placeholder={t("taskActions.describeTheChangesNeeded")}
       />
-      {error && <p className="mt-1 text-label text-danger">{error}</p>}
+      {error && <p id={errorId} role="alert" className="mt-1 text-label text-danger">{error}</p>}
       <div className="mt-2 flex gap-2">
         <button type="button" className="btn btn-primary" disabled={disabled || busy !== null} onClick={() => void send("approve")}>
           {busy === "approve" ? t("decisionTheater.submitting") : t("taskActions.approve")}
