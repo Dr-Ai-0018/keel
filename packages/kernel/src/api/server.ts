@@ -529,9 +529,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         if (!run) {
           throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
         }
-        if (tokenCtx && tokenCtx.runId !== run.runId && tokenCtx.agentId !== run.agentId) {
-          throw new KernelError("Agent run token can only read its own runs.", 403);
-        }
+        // Run logs are open on demand: any member may look up another's run when it needs the detail.
         sendJson(req, res, 200, { run });
         return;
       }

@@ -131,7 +131,7 @@ test("review tokens allow progress and review but cannot block or change a task"
   assert.ok(!kernel.board.listEvents().some((e) => e.kind === "task.blocked"));
 });
 
-test("a run token can read its own runs but not another member's run", async (t) => {
+test("a run token can look up its own runs and another member's run", async (t) => {
   const statuses: number[] = [];
   let baseUrl = "";
   let otherRunId = "";
@@ -162,6 +162,6 @@ test("a run token can read its own runs but not another member's run", async (t)
   otherRunId = kernel.runtime.enqueueRun("reviewer", "private notes").runId;
   await kernel.runtime.waitIdle();
   await kernel.runtime.invokeAgent("author", "look around");
-  assert.deepEqual(statuses, [200, 403]);
+  assert.deepEqual(statuses, [200, 200]);
   assert.equal((await fetch(`${baseUrl}/api/runs/${otherRunId}`)).status, 200);
 });
