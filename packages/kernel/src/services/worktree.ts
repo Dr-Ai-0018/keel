@@ -3,7 +3,8 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import type { BoardItem, ItemAutonomy, WorktreeConfig } from "@keel/shared";
 import { DEFAULT_WORKTREE_CONFIG } from "../config/agents.ts";
-import type { BlackboardService } from "./blackboard.ts";
+import { KernelError } from "../infrastructure/errors.ts";
+import { submissionRef, type BlackboardService } from "./blackboard.ts";
 
 export interface WorktreeInfo {
   itemId: string;
@@ -396,8 +397,24 @@ export class WorktreeService {
     return combined.length > maxChars ? `${combined.slice(0, maxChars)}\n... (diff truncated)` : combined;
   }
 
+  snapshotSubmission(item: BoardItem, workspaceDir: string): string | null {
+    const info = this.findOrRecoverWorktree(item.id, workspaceDir);
+    if (!info) {
+      if (this.board.latestItemEvent(item.id, "worktree.created")) {
+        throw new KernelError("请恢复任务工作副本后再提交。", 409, "WORKTREE_MERGE_BLOCKED");
+      }
+      return null;
+    }
+    const error = this.commitPendingWork(item, info);
+    if (error) throw new KernelError(error, 409, "WORKTREE_MERGE_FAILED");
+    const head = runGit(info.path, ["rev-parse", "HEAD"]);
+    if (head.status !== 0 || !head.stdout) throw new KernelError("无法读取工作副本的提交版本。", 409);
+    return head.stdout;
+  }
+
   private commitPendingWork(item: BoardItem, info: WorktreeInfo): string | null {
     const wtStatus = runGit(info.path, ["status", "--porcelain"]);
+    if (wtStatus.status !== 0) return `git status 失败：${wtStatus.stderr || "无法读取工作副本，请重试。"}`;
     if (wtStatus.stdout.length === 0) {
       return null;
     }
@@ -407,7 +424,7 @@ export class WorktreeService {
     }
     const msg = formatCommitMessage(this.config.commitMessageTemplate, item);
     const committed = runGit(info.path, ["commit", "-m", msg]);
-    if (committed.status !== 0 && !committed.stdout.includes("nothing to commit")) {
+    if (committed.status !== 0) {
       return `git commit failed in worktree: ${committed.stderr || committed.stdout}`;
     }
     return null;
@@ -437,8 +454,11 @@ export class WorktreeService {
     let ref = this.config.targetBranch?.trim() || "HEAD";
     if (item) {
       const info = this.findOrRecoverWorktree(item.id, workspaceDir);
-      if (info) {
-        this.commitPendingWork(item, info);
+      const commitSha = submissionRef(item).commitSha;
+      if (commitSha) {
+        ref = commitSha;
+      } else if (info) {
+        if (this.commitPendingWork(item, info)) return null;
         ref = info.branch;
       } else if (
         (await runGitAsync(repoRoot, ["show-ref", "--verify", `refs/heads/${this.branchNameFor(item.id)}`])).status === 0
@@ -516,11 +536,38 @@ export class WorktreeService {
     return { ok: false, blocked: true, blockedFiles, error: reason };
   }
 
+  mergeForApproval(item: BoardItem, workspaceDir: string): WorktreeMergeResult {
+    const result = this.mergeWorktree(item, workspaceDir);
+    if (!result.ok && !result.conflict && !result.blocked) {
+      const reason = result.error || "合并失败，请检查工作副本后重试。";
+      this.board.appendEvent("tianqing-secretary", "worktree.merge_blocked", { itemId: item.id, reason }, item.id);
+      this.board.flagHighlight(item.id, "tianqing-secretary", reason);
+      throw new KernelError(reason, 409, "WORKTREE_MERGE_FAILED");
+    }
+    return result;
+  }
+
   mergeWorktree(item: BoardItem, workspaceDir: string): WorktreeMergeResult {
     const info = this.findOrRecoverWorktree(item.id, workspaceDir);
     if (!info) {
+      const created = this.board.latestItemEvent(item.id, "worktree.created");
+      const repo = this.detectRepoRoot(workspaceDir);
+      const branch = this.branchNameFor(item.id);
+      const probe = repo && runGit(repo, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+      if (created || (probe && probe.status !== 1)) {
+        return this.blockedMerge({ itemId: item.id, branch, targetBranch: this.originalTarget(item.id, ""),
+          repoRoot: repo ?? workspaceDir, path: String(created?.payload.path ?? ""), created: false },
+          "无法找到任务的工作副本，请恢复原目录并检查任务分支后重试。");
+      }
       return { ok: true, skipped: true };
     }
+
+    const registered = runGit(info.repoRoot, ["worktree", "list", "--porcelain", "-z"]);
+    const matches = registered.stdout.split("\0\0").some((entry) => {
+      const [root, ...fields] = entry.split("\0");
+      return root?.startsWith("worktree ") && path.relative(info.path, root.slice(9)) === "" && fields.includes(`branch refs/heads/${info.branch}`);
+    });
+    if (registered.status !== 0 || !matches) return this.blockedMerge(info, "工作副本与任务分支不匹配，请检查后重试。");
 
     const head = runGit(info.repoRoot, ["symbolic-ref", "--short", "HEAD"]);
     if (head.status !== 0 || head.stdout !== info.targetBranch) {
@@ -531,9 +578,18 @@ export class WorktreeService {
       return this.blockedMerge(info, "主目录还有未完成的合并，请处理后重试。");
     }
 
-    const commitError = this.commitPendingWork(item, info);
-    if (commitError) {
-      return { ok: false, error: commitError };
+    const { version, commitSha: submitted } = submissionRef(item);
+    if (submitted) {
+      const status = runGit(info.path, ["status", "--porcelain"]);
+      if (status.status !== 0) return { ok: false, error: "git status 失败，请检查工作副本后重试。" };
+      const head = runGit(info.path, ["rev-parse", "HEAD"]);
+      if (head.status !== 0 || head.stdout !== submitted || status.stdout) {
+        this.board.appendEvent("tianqing-secretary", "review.stale", { version, commitSha: submitted }, item.id);
+        throw new KernelError("工作副本与待审版本不一致，请退回后重新提交。", 409, "STALE_REVIEW");
+      }
+    } else {
+      const commitError = this.commitPendingWork(item, info);
+      if (commitError) return { ok: false, error: commitError };
     }
 
     const filesRes = runGit(info.repoRoot, ["diff", "--name-only", `${info.targetBranch}...${info.branch}`]);
@@ -541,7 +597,8 @@ export class WorktreeService {
       ? filesRes.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
       : [];
 
-    let merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+    const mergeArgs = ["merge", "--no-ff", "--no-edit", submitted ?? info.branch];
+    let merge = runGit(info.repoRoot, mergeArgs);
     let conflictFiles: string[] = [];
     if (merge.status !== 0) {
       conflictFiles = this.listUnmergedFiles(info.repoRoot);
@@ -559,7 +616,7 @@ export class WorktreeService {
             { itemId: item.id, branch: info.branch, targetBranch: info.targetBranch, files: stash.files, blockedFiles },
             item.id,
           );
-          merge = runGit(info.repoRoot, ["merge", "--no-ff", "--no-edit", info.branch]);
+          merge = runGit(info.repoRoot, mergeArgs);
           if (merge.status !== 0) {
             conflictFiles = this.listUnmergedFiles(info.repoRoot);
             runGit(info.repoRoot, ["merge", "--abort"]);
@@ -655,7 +712,8 @@ export class WorktreeService {
     }
 
     if (fs.existsSync(info.path)) {
-      runGit(info.repoRoot, ["worktree", "remove", "--force", info.path]);
+      const removed = runGit(info.repoRoot, ["worktree", "remove", ...(reason === "merged" ? [] : ["--force"]), info.path]);
+      if (removed.status !== 0) return false;
     }
     runGit(info.repoRoot, ["worktree", "prune"]);
     runGit(info.repoRoot, ["branch", reason === "merged" ? "-d" : "-D", info.branch]);
@@ -685,7 +743,8 @@ export class WorktreeService {
       return null;
     }
     const baseDir = this.resolveWorktreeBaseDir(repoRoot);
-    const worktreePath = path.join(baseDir, sanitizeSegment(itemId));
+    const recorded = this.board.latestItemEvent(itemId, "worktree.created")?.payload.path;
+    const worktreePath = typeof recorded === "string" ? recorded : path.join(baseDir, sanitizeSegment(itemId));
     if (!fs.existsSync(worktreePath)) {
       return null;
     }

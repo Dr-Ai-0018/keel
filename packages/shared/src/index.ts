@@ -44,6 +44,7 @@ export type LedgerEventKind =
   | "review.self_check"
   | "review.spot_check"
   | "review.verdict"
+  | "review.stale"
   | "review.run_failed"
   | "review.stalled"
   | "swarm.offered"
@@ -134,6 +135,8 @@ export interface AutonomyConfig {
 }
 
 export interface BudgetLimits {
+  estimatedRunCostUsd?: number | null;
+  estimatedRunTokens?: number | null;
   maxTokens?: number | null;
   maxCostUsd?: number | null;
   maxRuns?: number | null;
@@ -148,6 +151,9 @@ export interface BudgetUsage {
 }
 
 export interface BudgetSnapshot {
+  reservedCostUsd?: number;
+  reservedTokens?: number;
+  unreportedCostUsd?: number;
   limits: BudgetLimits;
   used: BudgetUsage;
   exhausted: boolean;
@@ -550,7 +556,10 @@ export interface SecretaryBriefing {
   createdAt: string;
 }
 
+export type EnvironmentIssue = "login" | "key" | "command" | "config" | "rateLimit" | "network" | "timeout" | "server";
+
 export interface AgentDescriptor {
+  unavailable?: { reason: EnvironmentIssue; until: number };
   id: string;
   costTier?: 0 | 1 | 2 | 3;
   name: string;

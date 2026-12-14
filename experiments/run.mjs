@@ -539,7 +539,7 @@ export async function supervise({ api, quiesce, cwd, tasks, metadata, prices, lo
           await guardDispatch();
           try {
             const { item } = await api("POST", `${itemPath(id)}/review`, {
-              actor: human, verdict,
+              actor: human, verdict, version: byId.get(id)?.payload?.lastSubmission?.version,
               comment: result.passed ? "自动验收通过" : tailFeedback(result.output || "验收失败或超时"),
             });
             byId.set(id, item);

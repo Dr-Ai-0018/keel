@@ -183,7 +183,14 @@ test("core loop: assign -> token writeback -> review changes (session resume) ->
     assert.equal(attempt, 2);
     assert.deepEqual(seenSessions, [undefined, "sess_fixed_01"]);
 
-    // Review with "approve" -> status becomes resolved and owner is released
+    const staleRes = await fetch(`${baseUrl}/api/items/${task.id}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ verdict: "approve", version: 1 }),
+    });
+    assert.equal(staleRes.status, 409);
+    assert.equal(kernel.board.getItem(task.id)?.ownerState, "reviewing");
+
     const approveRes = await fetch(`${baseUrl}/api/items/${task.id}/review`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -191,6 +198,7 @@ test("core loop: assign -> token writeback -> review changes (session resume) ->
     });
     assert.equal(approveRes.status, 200);
     const resolvedItem = kernel.board.getItem(task.id)!;
+    assert.equal((resolvedItem.payload.lastReview as { version: number }).version, 2);
     assert.equal(resolvedItem.status, "resolved");
     assert.equal(resolvedItem.owner, null);
 

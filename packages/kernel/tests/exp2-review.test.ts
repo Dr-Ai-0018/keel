@@ -138,13 +138,13 @@ test("reviewer cost rank breaks ties between equally free reviewers", async () =
   assert.equal(await pick(["pricey", "cheap"]), "pricey");
 });
 
-test("an explicit cost order can select a busy reviewer with queue capacity", () => {
+test("a busy reviewer remains preferable to a more expensive tier", () => {
   const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false });
   try {
     kernel.db.prepare(`DELETE FROM agents WHERE id != 'tianqing-secretary'`).run();
     kernel.runtime.registerAgent({ id: "author", name: "author", adapter: "codex-cli", role: "member", capabilities: [], status: "idle" });
-    kernel.runtime.registerAgent({ id: "opus", name: "opus", adapter: "claude-cli", role: "member", capabilities: [], status: "idle" });
-    kernel.runtime.registerAgent({ id: "local", name: "local", adapter: "pi-cli", role: "member", capabilities: [], status: "idle" });
+    kernel.runtime.registerAgent({ id: "opus", name: "opus", adapter: "claude-cli", role: "member", capabilities: [], status: "idle", costTier: 3 });
+    kernel.runtime.registerAgent({ id: "local", name: "local", adapter: "pi-cli", role: "member", capabilities: [], status: "idle", costTier: 0 });
     kernel.autonomy.updateConfig({ reviewerCostRank: ["local", "opus"] });
     const pick = () => kernel.autonomy.reviews.pickPeerReviewer("author")?.id;
     assert.equal(pick(), "local");

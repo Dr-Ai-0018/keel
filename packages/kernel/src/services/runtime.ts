@@ -14,10 +14,11 @@ import type {
   RunUsage,
 } from "@keel/shared";
 import { KernelError } from "../infrastructure/errors.ts";
-import type { BlackboardService } from "./blackboard.ts";
+import { submissionRef, type BlackboardService } from "./blackboard.ts";
 import type { BudgetService } from "./budget.ts";
 import { parseKeelResultBlock, truncateSummary } from "./result-block.ts";
 import { RunInvocation } from "./run-invocation.ts";
+import { AdapterEnvironmentError, cooldownMs, invokeAdapter, recoveryStep } from "./availability.ts";
 import type { WorktreeService } from "./worktree.ts";
 
 export interface AdapterInvokeOptions {
@@ -43,6 +44,7 @@ export interface AgentAdapter {
 }
 
 export interface RunTokenContext {
+  reviewVersion?: number;
   runId: string;
   sharedCwd?: string;
   agentId: string;
@@ -61,6 +63,8 @@ export interface RunTokenContext {
 }
 
 export interface EnqueueRunOptions {
+  serverRetry?: boolean;
+  reviewVersion?: number;
   sliceId?: string;
   purpose?: RunPurpose;
   reviewItemId?: string;
@@ -176,6 +180,7 @@ export class RuntimeService {
 
   private readonly activeSessions = new Set<string>();
   private readonly activeTokens = new Map<string, RunTokenContext>();
+  private readonly unavailable = new Map<string, NonNullable<AgentDescriptor["unavailable"]>>();
   private readonly runIdToToken = new Map<string, string>();
   private readonly abortControllers = new Map<string, AbortController>();
   private readonly agentQueues = new Map<string, QueuedRunEntry[]>();
@@ -227,6 +232,8 @@ export class RuntimeService {
     timeoutMs: number,
     itemId?: string,
   ): Promise<string> {
+    this.budget?.assertWithinBudget();
+    if (agent.unavailable) throw new KernelError(recoveryStep(agent, agent.unavailable.reason), 409, "AGENT_UNAVAILABLE");
     const adapter = this.adapters.get(agent.adapter);
     if (!adapter) {
       throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
@@ -265,16 +272,21 @@ export class RuntimeService {
     };
 
     let settled = false;
+    let observedUsage: RunUsage | undefined;
     try {
-      const res = await adapter.invoke(agent, packet, {
+      const res = await invokeAdapter(adapter, agent, packet, {
         cwd: agent.cwd ?? this.workspaceDir,
         timeoutMs,
         envOverrides: agent.env,
+        onUsage: usage => {
+          observedUsage = usage;
+          this.budget?.observe(runId, usage);
+        },
       });
       const durationMs = Date.now() - startMs;
       const normalizedUsage = this.normalizeRunUsage(
         agent.adapter,
-        res.usage,
+        res.usage ?? observedUsage,
         res.sessionId,
         false,
         agent.id,
@@ -318,12 +330,14 @@ export class RuntimeService {
       return res.output;
     } catch (err) {
       const durationMs = Date.now() - startMs;
-      const error = err instanceof Error ? err.message : String(err);
+      const issue = err instanceof AdapterEnvironmentError ? err.issue : undefined;
+      if (issue) this.unavailable.set(agent.id, { reason: issue, until: Date.now() + cooldownMs });
+      const error = issue ? recoveryStep(agent, issue) : err instanceof Error ? err.message : String(err);
       this.db
         .prepare(
-          `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
+          `UPDATE runs SET status = 'failed', error = ?, duration_ms = ?, finished_at = ?, usage_json = ? WHERE id = ?`,
         )
-        .run(error, durationMs, new Date().toISOString(), runId);
+        .run(error, durationMs, new Date().toISOString(), observedUsage ? JSON.stringify(observedUsage) : null, runId);
       settled = true;
       this.board.appendEvent(
         agent.id,
@@ -341,8 +355,10 @@ export class RuntimeService {
         },
         itemId ?? null,
       );
+      if (issue) throw new KernelError(error, 409, "AGENT_UNAVAILABLE");
       throw err;
     } finally {
+      this.budget?.settle(runId);
       if (!settled) {
         const durationMs = Date.now() - startMs;
         this.db
@@ -387,7 +403,7 @@ export class RuntimeService {
 
   taskMembers(): AgentDescriptor[] {
     return this.listAgents()
-      .filter((agent) => agent.role === "member" && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
+      .filter((agent) => agent.role === "member" && !agent.unavailable && this.registrationOrder.has(agent.id) && this.adapters.has(agent.adapter))
       .map((agent) => this.runningAgents.has(agent.id) ? { ...agent, status: "running" as const } : agent)
       .sort((left, right) => this.registrationOrder.get(left.id)! - this.registrationOrder.get(right.id)!);
   }
@@ -397,8 +413,11 @@ export class RuntimeService {
     return rows.map((row) => {
       const id = String(row.id);
       const queue = this.agentQueues.get(id);
+      const pause = this.unavailable.get(id);
+      if (pause && pause.until <= Date.now()) this.unavailable.delete(id);
       return {
         id,
+        unavailable: this.unavailable.get(id),
         name: String(row.name),
         costTier: Number(row.cost_tier) as AgentDescriptor["costTier"],
         adapter: String(row.adapter) as AgentDescriptor["adapter"],
@@ -825,14 +844,17 @@ export class RuntimeService {
       throw new KernelError(`No adapter registered for ${agent.adapter}`, 400);
     }
 
+    if (agent.unavailable) throw new KernelError(recoveryStep(agent, agent.unavailable.reason), 409, "AGENT_UNAVAILABLE");
     const sessionLockKey = options.resumeSessionId ? `${agent.adapter}:${options.resumeSessionId}` : null;
     if (sessionLockKey && this.activeSessions.has(sessionLockKey)) {
       throw new KernelError(`Session ${sessionLockKey} already has an active run.`, 409);
     }
 
     const purpose: RunPurpose = options.purpose ?? "task";
-    if (purpose !== "recommend") {
-      this.budget?.assertWithinBudget();
+    this.budget?.assertWithinBudget();
+    if (purpose === "review" && options.reviewItemId) {
+      const item = this.board.getItem(options.reviewItemId);
+      if (item) options = { ...options, reviewVersion: submissionRef(item).version };
     }
     if (purpose === "task" && options.sliceId && options.timeoutMs === undefined) {
       const timeoutMs = this.board.getItem(options.sliceId)?.payload.timeoutMs;
@@ -908,7 +930,7 @@ export class RuntimeService {
     return done;
   }
 
-  cancelRun(runId: string, actor = "human-owner"): { run: RunDetail; item: BoardItem | null } {
+  cancelRun(runId: string, actor = "human-owner", reason = "Cancelled by user", budgetBlocked = false): { run: RunDetail; item: BoardItem | null } {
     const existing = this.getRun(runId);
     if (!existing) {
       throw new KernelError(`Run not found: ${runId}`, 400, "RUN_NOT_FOUND");
@@ -934,21 +956,21 @@ export class RuntimeService {
       const entry = queue.splice(queuedIdx, 1)[0]!;
       entry.cancelled = true;
       this.db
-        .prepare(`UPDATE runs SET status = 'cancelled', error = 'Cancelled by user', finished_at = ?, duration_ms = 0 WHERE id = ?`)
-        .run(now, runId);
+        .prepare(`UPDATE runs SET status = 'cancelled', error = ?, finished_at = ?, duration_ms = 0 WHERE id = ?`)
+        .run(reason, now, runId);
       this.board.appendEvent(
         actor,
         "run.cancelled",
-        { runId, agentId: existing.agentId, wasQueued: true },
+        { runId, agentId: existing.agentId, wasQueued: true, reason },
         existing.itemId,
       );
-      const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId);
+      const item = this.restoreClaimedOnCancel(existing.itemId, existing.agentId, budgetBlocked && existing.purpose === "task");
       entry.resolve({
         runId,
         agentId: existing.agentId,
         ok: false,
         output: "",
-        error: "Cancelled by user",
+        error: reason,
         durationMs: 0,
       });
       return { run: this.getRun(runId)!, item };
@@ -957,6 +979,7 @@ export class RuntimeService {
     // Case 2: Currently running
     const controller = this.abortControllers.get(runId);
     if (controller) {
+      this.budget?.markCancelling(runId);
       controller.abort();
     }
     this.db
@@ -972,11 +995,15 @@ export class RuntimeService {
     return { run: this.getRun(runId)!, item };
   }
 
-  private restoreClaimedOnCancel(itemId: string | null, agentId: string): BoardItem | null {
+  private restoreClaimedOnCancel(itemId: string | null, agentId: string, budgetBlocked = false): BoardItem | null {
     if (!itemId) {
       return null;
     }
     const item = this.board.getItem(itemId);
+    if (budgetBlocked) {
+      if (item?.owner !== agentId || item.ownerState !== "editing") return item;
+      return this.board.restoreOwnership(itemId, agentId, null, "idle", "budget-exhausted");
+    }
     if (item && item.status !== "resolved" && item.owner === agentId && item.ownerState !== "reviewing") {
       return this.board.restoreOwnership(itemId, agentId, agentId, "editing", "run-stopped");
     }
@@ -995,6 +1022,11 @@ export class RuntimeService {
     this.runningAgents.add(agentId);
     try {
       while (queue.length > 0) {
+        const blocked = this.budget?.getSnapshot(true).exhaustedReason;
+        if (blocked) {
+          this.cancelRun(queue[0]!.runId, "tianqing-secretary", blocked, true);
+          continue;
+        }
         const entry = queue.shift()!;
         if (entry.cancelled) {
           continue;
@@ -1045,6 +1077,7 @@ export class RuntimeService {
       signal: controller.signal, resumeId: effectiveResumeSessionId,
       baseCwd: options.cwd ?? agent.cwd ?? this.workspaceDir,
       timeoutMs: options.timeoutMs ?? agent.defaultTimeoutMs ?? this.defaultTimeoutMs,
+      onUsage: usage => this.budget?.observe(runId, usage),
       onSessionId: (sessionId) => {
         this.db.prepare(`UPDATE runs SET session_id = ? WHERE id = ?`).run(sessionId, runId);
         if (options.sliceId && !options.freshSession) this.saveSession(agentId, options.sliceId, sessionId);
@@ -1057,6 +1090,7 @@ export class RuntimeService {
       agent, options, tokenCtx, controller, invocation, startMs: Date.now(), resumeId: effectiveResumeSessionId,
     };
     try {
+      if (agent.unavailable) throw new Error(recoveryStep(agent, agent.unavailable.reason));
       const packet = this.buildContextPacket(agentId, prompt, options.sliceId, runId, purpose, options.reviewDiff);
       await invocation.prepareWorkspace(packet);
       this.recordRunStarted(active, packet);
@@ -1082,6 +1116,7 @@ export class RuntimeService {
       itemId: options.sliceId ?? null,
       purpose,
       reviewItemId: options.reviewItemId,
+      reviewVersion: options.reviewVersion,
       hop: options.hop ?? 0,
       skipReview: options.skipReview ?? false,
       submitted: false,
@@ -1141,7 +1176,12 @@ export class RuntimeService {
     this.db
       .prepare(`UPDATE runs SET duration_ms = ?, session_id = ?, usage_json = ?, error = 'Cancelled by user' WHERE id = ?`)
       .run(durationMs, cancelledSid, cancelledUsageJson, runId);
+    this.budget?.settle(runId);
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
+    this.board.appendEvent(agentId, "run.finished", {
+      runId, ok: false, purpose: active.tokenCtx.purpose, state: "cancelled", durationMs,
+      ...(cancelledUsage ? { usage: cancelledUsage } : {}),
+    }, options.sliceId ?? null);
     return {
       runId,
       agentId,
@@ -1163,6 +1203,10 @@ export class RuntimeService {
     }
 
     const resultBlock = parseKeelResultBlock(result.output);
+    if (result.usage) {
+      invocation.observedUsage = result.usage;
+      this.budget?.observe(runId, result.usage);
+    }
     if (resultBlock) {
       this.applyResultBlock(tokenCtx, resultBlock);
     }
@@ -1205,6 +1249,7 @@ export class RuntimeService {
       );
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
 
+    this.budget?.settle(runId);
     if (isUnsubmitted && options.sliceId) {
       this.restoreClaimedOnCancel(options.sliceId, agentId);
       this.board.flagHighlight(
@@ -1247,7 +1292,11 @@ export class RuntimeService {
     const { observedSessionId, observedUsage } = invocation;
     const durationMs = Date.now() - startMs;
     const wasCancelled = controller.signal.aborted;
-    const error = wasCancelled
+    const issue = wasCancelled ? undefined : agent.unavailable?.reason ?? (err instanceof AdapterEnvironmentError ? err.issue : undefined);
+    const retryServer = issue === "timeout" && !agent.unavailable && !options.serverRetry &&
+      Boolean(options.sliceId) && !tokenCtx.submitted && (purpose === "task" || purpose === "review");
+    if (issue && !retryServer && !agent.unavailable) this.unavailable.set(agentId, { reason: issue, until: Date.now() + cooldownMs });
+    const error = issue ? recoveryStep(agent, issue) : wasCancelled
       ? "Cancelled by user"
       : err instanceof Error
         ? err.message
@@ -1272,6 +1321,7 @@ export class RuntimeService {
         `UPDATE runs SET status = ?, session_id = ?, usage_json = ?, error = ?, duration_ms = ?, finished_at = ? WHERE id = ?`,
       )
       .run(finalState, observedSessionId ?? null, failedUsageJson, error, durationMs, new Date().toISOString(), runId);
+    this.budget?.settle(runId);
     this.db.prepare(`UPDATE agents SET status = 'idle' WHERE id = ?`).run(agentId);
     this.board.appendEvent(
       agentId,
@@ -1286,6 +1336,7 @@ export class RuntimeService {
         durationMs,
         summary: error.slice(0, 400),
         submitted: tokenCtx.submitted,
+        ...(issue ? { environmentIssue: issue, retryServer } : {}),
         ...(failedUsage ? { usage: failedUsage } : {}),
       },
       options.sliceId ?? null,

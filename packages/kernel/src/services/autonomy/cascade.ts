@@ -1,6 +1,7 @@
 import type { AgentDescriptor, BoardItem, LedgerEvent, PendingEscalation } from "@keel/shared";
 import type { AutonomyContext } from "./context.ts";
 import { DEFAULT_AUTONOMY_CONFIG } from "../../config/agents.ts";
+import { cooldownMs, repeatWindowMs } from "../availability.ts";
 
 export function availableMembers(context: AutonomyContext, members: AgentDescriptor[]): AgentDescriptor[] {
   const load = new Map<string, number>();
@@ -16,7 +17,7 @@ export function availableMembers(context: AutonomyContext, members: AgentDescrip
 
 const secretary = "tianqing-secretary";
 
-function continueTask(context: AutonomyContext, item: BoardItem, reason: string): string {
+function continueTask(context: AutonomyContext, item: BoardItem, reason: string, serverRetry = false): string {
   const submission = item.payload.lastSubmission as { by: string; summary: string } | undefined;
   const feedback = context.board.rejectionReasons(item.id);
   const prompt = [
@@ -27,7 +28,7 @@ function continueTask(context: AutonomyContext, item: BoardItem, reason: string)
     'Inspect the current files, address the feedback and run `keel submit "<summary>"` when ready.',
   ].join("\n\n");
   return context.runtime.enqueueRun(item.owner!, prompt, {
-    sliceId: item.id, purpose: "task", requireSubmission: true,
+    sliceId: item.id, purpose: "task", requireSubmission: true, serverRetry,
     skipReview: context.resolveItemAutonomy(item).review === "none",
   }).runId;
 }
@@ -96,12 +97,65 @@ export function resumeEscalations(context: AutonomyContext): number | undefined 
   return Number.isFinite(nextDeadline) ? nextDeadline - Date.now() : undefined;
 }
 
+function replaceUnavailable(context: AutonomyContext, item: BoardItem): void {
+  const { board, runtime } = context;
+  const owner = item.owner!;
+  const tier = runtime.getAgent(owner)?.costTier ?? 2;
+  const members = runtime.taskMembers().filter(member => (member.costTier ?? 2) >= tier);
+  const next = availableMembers(context, members)[0] ?? members.find(member =>
+    member.id === owner && member.status === "idle" && !member.queueLength);
+  if (!next || context.budget.isExhausted() || !board.isLeafTaskClaimable(item)) return;
+  const previous = Array.isArray(item.payload.previousAuthors) ? item.payload.previousAuthors : [];
+  const reason = "成员暂时不可用，继续处理原任务。";
+  board.amendItem({ itemId: item.id, actor: secretary, reason: "task:replace-unavailable", payloadPatch: {
+    environmentWait: null, previousAuthors: [...new Set([...previous, owner])], selfCheck: null, spotCheck: null,
+  } });
+  const assigned = board.restoreOwnership(item.id, owner, next.id, "editing", reason);
+  if (assigned?.owner === next.id) continueTask(context, assigned, reason);
+}
+
+export function resumeUnavailableTasks(context: AutonomyContext): number | undefined {
+  let pending = false;
+  for (const item of context.board.listItems({ zone: "tasks", status: "active" })) {
+    if (item.ownerState === "reviewing" && item.payload.reviewWait && !context.budget.isExhausted()) {
+      if (!context.resumeReview(item)) pending = true;
+      continue;
+    }
+    if (!item.owner || item.ownerState !== "waiting" || item.payload.environmentWait !== item.owner) continue;
+    replaceUnavailable(context, item);
+    if (context.board.getItem(item.id)?.payload.environmentWait) pending = true;
+  }
+  return pending ? cooldownMs : undefined;
+}
+
+function handleEnvironmentFailure(context: AutonomyContext, item: BoardItem, event: LedgerEvent): void {
+  const reason = String(event.payload.error);
+  if (event.payload.retryServer && !context.budget.isExhausted()) {
+    continueTask(context, item, reason, true);
+    return;
+  }
+  const issue = String(event.payload.environmentIssue);
+  const history = (item.payload.environmentFailures ?? {}) as Record<string, number>;
+  const now = Date.now();
+  if (now - (history[issue] ?? 0) < repeatWindowMs) {
+    context.board.flagBlocked(item.id, secretary, `${event.actor}：${reason}`);
+    return;
+  }
+  context.board.amendItem({ itemId: item.id, actor: secretary, reason: "task:environment", payloadPatch: {
+    environmentFailures: { ...history, [issue]: now }, environmentWait: item.owner,
+  } });
+  const waiting = context.board.restoreOwnership(item.id, event.actor, event.actor, "waiting", reason);
+  if (waiting) replaceUnavailable(context, waiting);
+}
+
 export function handleTaskFailure(context: AutonomyContext, event: LedgerEvent): void {
-  if (context.config.claimMode !== "cascade" || !event.refId || event.payload.purpose !== "task" ||
+  if (!event.refId || event.payload.purpose !== "task" ||
       event.payload.state !== "failed" || event.payload.submitted || event.payload.interrupted) return;
   const item = context.board.getItem(event.refId);
   if (!item || item.zone !== "tasks" || item.status !== "active" || item.owner !== event.actor ||
       item.ownerState !== "editing" || item.payload.activeConflictRunId === event.payload.runId) return;
+  if (event.payload.environmentIssue) return handleEnvironmentFailure(context, item, event);
+  if (context.config.claimMode !== "cascade") return;
   const previous = item.payload.taskFailures as { by: string; count: number } | undefined;
   const count = (previous?.by === event.actor ? previous.count : 0) + 1;
   const reason = `${event.actor} 运行失败 ${count} 次：${String(event.payload.error ?? "未提供原因").slice(0, 400)}`;

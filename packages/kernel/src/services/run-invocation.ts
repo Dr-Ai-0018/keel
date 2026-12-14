@@ -7,6 +7,7 @@ import {
 } from "../infrastructure/keel-bin.ts";
 import type { BlackboardService } from "./blackboard.ts";
 import { RunOutputBuffer } from "./run-output.ts";
+import { AdapterEnvironmentError, invokeAdapter } from "./availability.ts";
 import type { AgentAdapter, AdapterInvokeResult, EnqueueRunOptions, RunTokenContext } from "./runtime.ts";
 import type { ScratchWorktree, WorktreeService } from "./worktree.ts";
 
@@ -22,6 +23,7 @@ interface InvocationConfig {
   timeoutMs: number;
   resumeId?: string;
   onSessionId(sessionId: string): void;
+  onUsage(usage: RunUsage): void;
   clearSavedSession(): void;
 }
 
@@ -96,14 +98,17 @@ export class RunInvocation {
   private async attempt(packet: ContextPacket, envOverrides: Record<string, string>): Promise<AdapterInvokeResult> {
     const { adapter, agent, signal, timeoutMs, onSessionId } = this.config;
     try {
-      return await adapter.invoke(agent, packet, {
+      return await invokeAdapter(adapter, agent, packet, {
         cwd: this.cwd, timeoutMs, resumeSessionId: this.usedResumeId, signal, envOverrides,
         onSessionId: (sessionId) => {
           if (!sessionId) return;
           this.observedSessionId = sessionId;
           onSessionId(sessionId);
         },
-        onUsage: (usage) => { this.observedUsage = usage; },
+        onUsage: (usage) => {
+          this.observedUsage = usage;
+          this.config.onUsage(usage);
+        },
         onStreamEvent: (event) => {
           if (!signal.aborted) this.output.push(event);
         },
@@ -122,7 +127,7 @@ export class RunInvocation {
     try {
       result = await this.attempt(packet, env);
     } catch (error) {
-      if (!autoResume || signal.aborted) throw error;
+      if (!autoResume || signal.aborted || error instanceof AdapterEnvironmentError) throw error;
       clearSavedSession();
       this.usedResumeId = undefined;
       return this.attempt(packet, env);

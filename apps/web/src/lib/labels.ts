@@ -58,6 +58,7 @@ export const LEDGER_KINDS = [
   "run.started",
   "run.output",
   "run.finished",
+  "review.stale",
 ] as const satisfies readonly LedgerEventKind[];
 
 const INITIALS: Record<string, string> = localized(() => ({
@@ -194,6 +195,8 @@ export function describeEvent(event: LedgerEvent, items: Map<string, BoardItem>,
       return t("labels.taskTransferred", {
         title, from: actorName(String(p.from), agents), to: actorName(String(p.to), agents), reason: String(p.reason),
       });
+    case "review.stale":
+      return t("labels.staleReview", { title });
     case "review.requested":
       return t("labels.assistantAskedToReview", { value1: actorName(String(p.reviewerId ?? ""), agents), value2: p.authorId ? t("labels.sSubmissionOf", { value1: actorName(String(p.authorId), agents) }) : "", value3: title });
     case "swarm.offered": {

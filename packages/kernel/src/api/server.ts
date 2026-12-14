@@ -12,6 +12,7 @@ import type {
 import { KernelError } from "../infrastructure/errors.ts";
 import type { KeelKernel } from "../kernel.ts";
 import type { RunTokenContext } from "../services/runtime.ts";
+import { submissionRef } from "../services/blackboard.ts";
 
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
@@ -102,6 +103,7 @@ const managedFields = new Set([
   "autonomy", "critical", "skipReview", "acceptanceCommand", "allowedPaths", "timeoutMs", "needsApproval",
   "rejectionCount", "selfCheck", "spotCheck", "failedReviewers", "reviewStalled",
   "rejectionAuthor", "taskFailures", "escalationChain", "pendingEscalation",
+  "previousAuthors", "environmentFailures", "environmentWait", "reviewWait", "reviewFailures", "budgetWait",
   "lastReview", "lastSubmission", "activeConflictRunId", "activeConflictDivergenceId",
   "conflictAttempts", "conflictExhausted", "conflictEscalationPath",
 ]);
@@ -186,6 +188,8 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         requireHuman(tokenCtx, "update budget limits");
         const body = await readJsonBody(req, kernel.config.maxBodyBytes);
         const snapshot = kernel.budget.updateLimits(body as Partial<BudgetLimits> & { reset?: boolean });
+        if (kernel.autonomy.getConfig().enabled) kernel.autonomy.scheduleSwarmCheck();
+        else if (!snapshot.exhausted) kernel.autonomy.reviews.resumeBudgetRevisions();
         sendJson(req, res, 200, snapshot);
         return;
       }
@@ -321,8 +325,12 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
         const verdict = body.verdict as ReviewVerdict;
         const comment = typeof body.comment === "string" ? body.comment : "";
         const existingItem = kernel.board.getItem(itemId);
+        if (existingItem) {
+          const version = body.version === undefined ? submissionRef(existingItem).version : body.version;
+          kernel.autonomy.reviews.checkVersion(existingItem, version, "human-owner");
+        }
         if (verdict === "approve" && existingItem && existingItem.ownerState === "reviewing") {
-          const merge = kernel.worktree.mergeWorktree(existingItem, kernel.runtime.getWorkspaceDir());
+          const merge = kernel.worktree.mergeForApproval(existingItem, kernel.runtime.getWorkspaceDir());
           if (merge.conflict) {
             sendJson(req, res, 409, {
               error: `Worktree merge conflict on files: ${(merge.conflictFiles ?? []).join(", ")}`,
@@ -353,7 +361,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
           ? kernel.autonomy.reviews.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, "human")
           : undefined;
         sendJson(req, res, 200, {
-          item: reviewed.item,
+          item: kernel.board.getItem(itemId),
           event: reviewed.event,
           ...(runId ? { runId } : {}),
         });
@@ -530,6 +538,7 @@ export function createHttpServer(kernel: KeelKernel): http.Server {
             auth.agentId,
             verdict,
             comment,
+            auth,
           );
           sendJson(req, res, 200, { ok: true, ...reviewed });
           return;

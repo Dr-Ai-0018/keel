@@ -24,6 +24,11 @@ import { KeelNodes, legacyKeelNodes } from "./keel-nodes.ts";
 const VALID_OWNER_STATES = new Set<OwnerState>(["idle", "editing", "waiting", "reviewing", "done"]);
 const VALID_ARTIFACT_KINDS = new Set<ArtifactKind>(["diff", "doc", "test", "note"]);
 
+export function submissionRef(item: BoardItem) {
+  const submission = item.payload.lastSubmission as { version?: number; commitSha?: string } | undefined;
+  return { version: submission?.version ?? 0, commitSha: submission?.commitSha ?? null };
+}
+
 function normalizeArtifactPath(rawPath: string): string {
   return rawPath.trim().replace(/\\/g, "/").replace(/^\.\//, "");
 }
@@ -511,8 +516,9 @@ export class BlackboardService {
     return this.transaction(() => {
       const clearTransfer = state !== "waiting" || owner !== item.owner;
       this.db.prepare(`UPDATE board_items SET owner = ?, owner_state = ?, updated_at = ?,
-        payload = CASE WHEN ? AND json_extract(payload, '$.pendingEscalation') IS NOT NULL
-          THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END WHERE id = ?`)
+        payload = CASE WHEN ? THEN json_remove(
+          CASE WHEN json_extract(payload, '$.pendingEscalation') IS NOT NULL
+            THEN json_set(payload, '$.pendingEscalation', NULL) ELSE payload END, '$.budgetWait') ELSE payload END WHERE id = ?`)
         .run(owner, state, nowIso(), Number(clearTransfer), item.id);
       if (owner === null) {
         this.appendEvent(actor, "owner.released", { previousOwner: item.owner, nextState: state }, item.id);
@@ -583,7 +589,7 @@ export class BlackboardService {
     itemId: string,
     actor: string,
     summary: string,
-    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean } = {},
+    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean; commitSha?: string | null } = {},
   ): { item: BoardItem; event: LedgerEvent } {
     const existing = this.getItem(itemId);
     if (!existing) {
@@ -597,11 +603,16 @@ export class BlackboardService {
     }
 
     const skipReview = !options.mergeFailed && (options.skipReview ?? existing.payload.skipReview === true);
+    const ref = { version: submissionRef(existing).version + 1, commitSha: options.commitSha ?? null };
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
+      ...(existing.payload.reviewWait ? { reviewWait: null } : {}),
+      ...(existing.payload.environmentWait ? { environmentWait: null } : {}),
+      ...(existing.payload.budgetWait ? { budgetWait: null } : {}),
       lastSubmission: {
+        ...ref,
         by: actor,
         summary,
         runId: options.runId ?? null,
@@ -609,12 +620,17 @@ export class BlackboardService {
       },
     };
 
+    delete nextPayload.reviewFailures;
+    delete nextPayload.environmentFailures;
+    delete nextPayload.reviewStalled;
+
     if (options.mergeFailed) {
       // Conflict handling may already have queued the owner to fix the merge.
       this.db.prepare("UPDATE board_items SET payload = ?, updated_at = ? WHERE id = ?")
         .run(JSON.stringify(nextPayload), now, itemId);
     } else if (skipReview) {
       nextPayload.lastReview = {
+        ...ref,
         verdict: "approve",
         comment: "skipReview enabled",
         by: "auto",
@@ -640,7 +656,7 @@ export class BlackboardService {
     const event = this.appendEvent(
       actor,
       "item.submitted",
-      { summary, runId: options.runId ?? null, skipReview },
+      { summary, runId: options.runId ?? null, skipReview, ...ref },
       itemId,
     );
 
@@ -654,7 +670,7 @@ export class BlackboardService {
       this.appendEvent(
         "human-owner",
         "item.reviewed",
-        { verdict: "approve", comment: "skipReview enabled", auto: true },
+        { verdict: "approve", comment: "skipReview enabled", auto: true, ...ref },
         itemId,
       );
     }
@@ -700,6 +716,7 @@ export class BlackboardService {
       ...existing.payload,
       ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
       lastReview: {
+        ...submissionRef(existing),
         verdict,
         comment,
         by: actor,
@@ -736,6 +753,7 @@ export class BlackboardService {
         comment,
         previousOwner,
         by: actor,
+        ...submissionRef(existing),
         ...(extra.rejectionCount !== undefined ? { rejectionCount: extra.rejectionCount } : {}),
       },
       itemId,
@@ -949,7 +967,7 @@ export class BlackboardService {
     }
     this.db
       .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
-        payload = json_remove(payload, '$.pendingEscalation') WHERE id = ?`)
+        payload = json_remove(payload, '$.pendingEscalation', '$.environmentWait', '$.reviewWait', '$.budgetWait') WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }

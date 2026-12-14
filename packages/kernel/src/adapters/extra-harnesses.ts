@@ -9,6 +9,7 @@ import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
 import {
   accumulateUsage,
+  cliFailure,
   extractGenericUsage,
   formatContextPrompt,
   parseClaudeEvents,
@@ -370,8 +371,11 @@ export function parseDshEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome 
     if (type.includes("complete") || type.includes("finish") || type.includes("end") || type === "result" || type === "done" || type === "final") {
       done = true;
     }
-    if (type === "error" || parsed.is_error === true || type.includes("fail")) {
-      reportedError = String(parsed.error ?? parsed.message ?? `dsh ${type}`);
+    if (type === "error" || type === "run.failed" || type === "failed" || (type === "result" && parsed.is_error === true)) {
+      const detail = parsed.error as { code?: string; message?: string } | string | undefined;
+      const code = typeof detail === "object" ? detail?.code : parsed.code;
+      const message = typeof detail === "string" ? detail : detail?.message;
+      reportedError = String(code === "MISSING_CREDENTIAL" ? code : message ?? parsed.message ?? code ?? `dsh ${type}`);
     }
   }
 
@@ -399,6 +403,7 @@ export function parsePiEvents(events: JsonlLineEvent[]): ParsedProtocolOutcome {
       sessionId = parsed.id;
     } else if (type === "message_end" && typeof parsed.message === "object" && parsed.message !== null) {
       const msg = parsed.message as Record<string, unknown>;
+      if (msg.role && msg.role !== "assistant") continue;
       if (msg.role === "assistant" && typeof msg.usage === "object" && msg.usage !== null) {
         const msgUsage = extractGenericUsage(msg.usage as Record<string, unknown>);
         if (msgUsage) {
@@ -516,9 +521,7 @@ export class AgyCliAdapter implements AgentAdapter {
 
       const outcome = parseAgyEvents(run.events);
       if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
-        throw new Error(
-          `agy CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing response")}`,
-        );
+        throw cliFailure("agy", run, outcome.reportedError, "missing response");
       }
       return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
@@ -606,9 +609,7 @@ export class GrokCliAdapter implements AgentAdapter {
           .trim();
 
       if (run.exitCode !== 0 || outcome.reportedError || !fallbackPlain) {
-        throw new Error(
-          `Grok CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "empty output")}`,
-        );
+        throw cliFailure("Grok", run, outcome.reportedError, "empty output");
       }
       return { output: fallbackPlain, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
@@ -699,9 +700,7 @@ export class DshCliAdapter implements AgentAdapter {
 
       const outcome = parseDshEvents(run.events);
       if (run.exitCode !== 0 || outcome.reportedError || outcome.finalMessage === null) {
-        throw new Error(
-          `DSH CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing output")}`,
-        );
+        throw cliFailure("DSH", run, outcome.reportedError, "missing output");
       }
       return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {
@@ -787,9 +786,7 @@ export class PiCliAdapter implements AgentAdapter {
 
       const outcome = parsePiEvents(run.events);
       if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
-        throw new Error(
-          `Pi CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing final message")}`,
-        );
+        throw cliFailure("Pi", run, outcome.reportedError, "missing final message");
       }
       return { output: outcome.finalMessage, sessionId: outcome.sessionId, usage: outcome.usage };
     } finally {

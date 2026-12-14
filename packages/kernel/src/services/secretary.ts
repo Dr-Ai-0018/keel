@@ -35,6 +35,7 @@ export type SovereignPostDecisionHandler = (
   rerunId?: string;
   dispatchedAgentId?: string;
   mergeConflict?: boolean;
+  mergeBlocked?: boolean;
 };
 
 export class SecretaryService {
@@ -177,6 +178,7 @@ export class SecretaryService {
   applySovereignDecision(input: SovereignDecisionInput): {
     divergence: BoardItem<DivergencePayload>;
     experimentTask: BoardItem | null;
+    mergeBlocked?: boolean;
     refItem?: BoardItem | null;
     rerunId?: string;
     mergeConflict?: boolean;
@@ -229,6 +231,10 @@ export class SecretaryService {
       resolutionPath: "human" as const,
     };
 
+    const followUp = this.onSovereignDecided?.(existing, input) ?? {};
+    if (followUp.mergeConflict || followUp.mergeBlocked) {
+      return { divergence: existing, experimentTask, ...followUp };
+    }
     const nextStatus = input.action === "debate" ? "active" : "resolved";
     const updated = this.board.amendItem({
       itemId: existing.id,
@@ -244,8 +250,6 @@ export class SecretaryService {
     }
 
     this.board.appendEvent(actor, "sovereign.decided", resolution, existing.id);
-
-    const followUp = this.onSovereignDecided?.(updated, input) ?? {};
 
     const participants = new Set(
       existing.payload.options

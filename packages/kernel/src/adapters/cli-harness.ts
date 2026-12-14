@@ -1,7 +1,7 @@
 import type { AgentDescriptor, ContextPacket, RunUsage } from "@keel/shared";
 import type { AdapterInvokeOptions, AdapterInvokeResult, AgentAdapter } from "../services/runtime.ts";
 import { discoverCodexLauncher, discoverNativeExecutable } from "../infrastructure/executable-discovery.ts";
-import { runManagedJsonlProcess } from "../infrastructure/process-runner.ts";
+import { runManagedJsonlProcess, type ManagedRunResult } from "../infrastructure/process-runner.ts";
 import type { JsonlLineEvent } from "../infrastructure/jsonl-stream.ts";
 
 export function formatContextPrompt(packet: ContextPacket): string {
@@ -67,6 +67,11 @@ export interface ParsedProtocolOutcome {
   done: boolean;
   reportedError: string | null;
   usage?: RunUsage;
+}
+
+export function cliFailure(tool: string, run: Pick<ManagedRunResult, "exitCode" | "stderr">, reportedError: string | null, missing: string): Error {
+  const diagnostic = reportedError ?? (run.exitCode !== 0 && run.stderr || missing);
+  return new Error(`${tool} CLI protocol failure (exit=${String(run.exitCode)}): ${diagnostic}`);
 }
 
 function toOptionalNum(value: unknown): number | undefined {
@@ -232,6 +237,9 @@ export function parseClaudeEvents(events: JsonlLineEvent[]): ParsedProtocolOutco
       parsed.session_id.length > 0
     ) {
       sessionId = parsed.session_id;
+    } else if (type === "error") {
+      const error = parsed.error as { message?: string } | string | undefined;
+      reportedError = typeof error === "string" ? error : String(error?.message ?? parsed.message ?? "CLI error");
     } else if (type === "assistant" && typeof parsed.message === "object" && parsed.message !== null) {
       const msg = parsed.message as Record<string, unknown>;
       const msgUsage = extractClaudeAssistantUsage(msg);
@@ -359,9 +367,7 @@ export class CodexCliAdapter implements AgentAdapter {
 
     const outcome = parseCodexEvents(run.events);
     if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
-      throw new Error(
-        `Codex CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing terminal agent_message")}`,
-      );
+      throw cliFailure("Codex", run, outcome.reportedError, "missing terminal agent_message");
     }
 
     return {
@@ -458,9 +464,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
 
     const outcome = parseClaudeEvents(run.events);
     if (run.exitCode !== 0 || outcome.reportedError || !outcome.done || outcome.finalMessage === null) {
-      throw new Error(
-        `Claude CLI protocol failure (exit=${String(run.exitCode)}): ${outcome.reportedError ?? (run.stderr || "missing terminal result event")}`,
-      );
+      throw cliFailure("Claude", run, outcome.reportedError, "missing terminal result event");
     }
 
     return {

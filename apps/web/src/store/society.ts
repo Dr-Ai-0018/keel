@@ -446,6 +446,7 @@ export class SocietyStore {
     window.addEventListener("focus", this.onPageBack);
     document.addEventListener("visibilitychange", this.onPageBack);
     this.autonomyPoll = setInterval(() => {
+      if (this.state.agents.some(agent => agent.unavailable && agent.unavailable.until <= Date.now())) this.scheduleAgents();
       if (this.bootstrapped && this.state.autonomySupport !== "no" && document.visibilityState === "visible") void this.refreshAutonomy();
     }, AUTONOMY_POLL_MS);
     if (typeof BroadcastChannel !== "undefined") {

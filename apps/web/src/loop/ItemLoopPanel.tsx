@@ -122,7 +122,16 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
         </div>
       )}
 
-      {item.ownerState === "waiting" && pending?.targetTier != null ? (
+      {reviewing && item.payload.reviewStalled === true && (
+        <Notice tone="attention" icon={<AlertTriangle size={14} aria-hidden="true" />}>
+          {t("itemLoopPanel.reviewStalled")}
+        </Notice>
+      )}
+      {item.ownerState === "waiting" && item.payload.budgetWait ? (
+        <Notice tone="attention" icon={<Hourglass size={14} aria-hidden="true" />}>
+          {t("itemLoopPanel.budgetWait")}
+        </Notice>
+      ) : item.ownerState === "waiting" && pending?.targetTier != null ? (
         <Notice tone="attention" icon={<Hourglass size={14} aria-hidden="true" />}>
           {t("labels.waitForTier", { tier: pending.targetTier })}
         </Notice>

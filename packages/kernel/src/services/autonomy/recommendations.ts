@@ -108,7 +108,7 @@ export class RecommendationService {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
 
-    const members = this.context.runtime.listAgents().filter((a) => a.role === "member");
+    const members = this.context.runtime.taskMembers();
     const ruleCandidates = this.scoreByRules(item, members);
     const brainId = this.context.config.secretaryBrainAgentId;
 
