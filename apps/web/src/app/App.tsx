@@ -43,6 +43,8 @@ export function App() {
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
   const sample = view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const empty = useSociety((state) => state.loaded && !state.demo && state.items.size === 0) && !sample;
+  // Nothing loaded yet and the kernel cannot be reached: say so instead of an empty canvas.
+  const loadFailed = useSociety((state) => !state.loaded && (state.error !== null || state.connection === "offline")) && !sample;
   const canvas = useRef<CanvasApi | null>(null);
   const secretaryAnchor = useRef<HTMLElement | null>(null);
   const onCanvasReady = useCallback((api: CanvasApi | null) => {
@@ -107,6 +109,8 @@ export function App() {
           <main className="relative min-h-0 flex-1">
             {empty ? (
               <EmptyProject />
+            ) : loadFailed ? (
+              <LoadProblem />
             ) : view === "canvas" ? (
               <SocietyCanvas onReady={onCanvasReady} onOpenItem={(id, returnFocus) => ui.openItem(id, { returnFocus })} />
             ) : view === "keel" ? (
@@ -131,5 +135,21 @@ export function App() {
         <Toaster containerAriaLabel={t("app.notifications")} position="bottom-center" toastOptions={{ className: "font-sans" }} />
       </ReactFlowProvider>
     </UiContext.Provider>
+  );
+}
+
+function LoadProblem() {
+  const error = useSociety((state) => state.error);
+  return (
+    <section role="alert" aria-labelledby="load-problem" className="grid h-full place-items-center overflow-y-auto px-5 py-8 text-center">
+      <div className="max-w-md">
+        <h1 id="load-problem" className="text-title font-semibold">{t("app.loadFailed")}</h1>
+        <p className="mt-2 text-body leading-6 text-ink-2">{t("app.loadFailedHint")}</p>
+        {error && <p className="mt-2 break-words text-label text-ink-3">{error}</p>}
+        <button type="button" className="btn mt-5" onClick={() => window.location.reload()}>
+          {t("app.reloadPage")}
+        </button>
+      </div>
+    </section>
   );
 }

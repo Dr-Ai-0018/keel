@@ -62,3 +62,13 @@ test("task details start with actions and link recent activity to the filtered t
   await page.getByRole("button", { name: /清除筛选/ }).click();
   await expect(page.getByRole("button", { name: /清除筛选/ })).toHaveCount(0);
 });
+
+test("a first load that fails says so and recovers on its own", async ({ page }) => {
+  await page.route("**/api/board", route => route.fulfill({ status: 500, json: { error: "board unavailable" } }));
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "项目数据没能加载出来" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "刷新页面", exact: true })).toBeVisible();
+  await page.unroute("**/api/board");
+  await expect(page.getByRole("heading", { name: "项目数据没能加载出来" })).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole("button", { name: "适配全部", exact: true })).toHaveCount(1);
+});
