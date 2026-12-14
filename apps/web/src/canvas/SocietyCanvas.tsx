@@ -129,8 +129,9 @@ export function SocietyCanvas({
   const flow = useReactFlow();
 
   const [hovered, setHovered] = useState<string | null>(null);
-  const [selected, setSelected] = useState<string | null>(null);
-  const focusId = hovered ?? selected;
+  // The card whose details are open is the selected one; closing the details clears it.
+  const { openedItem } = useUi();
+  const focusId = hovered ?? openedItem;
   const [manual, setManual] = useState<Positions>(() => loadManualPositions());
   const manualRef = useRef(manual);
   manualRef.current = manual;
@@ -237,11 +238,12 @@ export function SocietyCanvas({
             data: { item },
             ariaLabel: t("societyCanvas.pressEnterForDetails", { value1: item.title }),
             zIndex: item.zone === "intent" ? 2 : 1,
+            selected: item.id === openedItem,
           } as ItemFlowNode;
         });
       return [...territoryNodes, restNode, ...(stackNode ? [stackNode] : []), ...itemNodes];
     });
-  }, [itemList, layout, territoryNodes, restNode, stackNode, setNodes]);
+  }, [itemList, layout, territoryNodes, restNode, stackNode, setNodes, openedItem]);
 
   const rectOf = useCallback((id: string) => {
     const node = nodesRef.current.find((candidate) => candidate.id === id);
@@ -592,8 +594,8 @@ export function SocietyCanvas({
     return map;
   }, [itemList, events, attention]);
   const scene = useMemo(
-    () => ({ level, attention, needs: needs.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues }),
-    [level, attention, needs.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, language],
+    () => ({ level, attention, needs: needs.byItem, stages: stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues }),
+    [level, attention, needs.byItem, stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, language],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {
@@ -691,7 +693,6 @@ export function SocietyCanvas({
           onNodeDragStop={onNodeDragStop}
           onNodeMouseEnter={(_, node) => isCard(node) && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
-          onSelectionChange={({ nodes: picked }) => setSelected(picked[0]?.id ?? null)}
           onNodeClick={(event, node) => {
             // Buttons on a card (its decision, the goal's counts) do their own thing.
             const target = event.target as HTMLElement;
@@ -705,6 +706,8 @@ export function SocietyCanvas({
           nodesFocusable
           zoomOnDoubleClick={false}
           elevateNodesOnSelect={false}
+          elementsSelectable={false}
+          proOptions={{ hideAttribution: true }}
           aria-label={t("societyCanvas.projectCanvas")}
           ariaLabelConfig={ariaLabels}
         >
@@ -725,7 +728,7 @@ export function SocietyCanvas({
             pannable
             zoomable
             ariaLabel={t("societyCanvas.minimap")}
-            nodeColor={(node) => (node.type === "territory" || node.type === "rest" || node.type === "doneStack" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
+            nodeColor={(node) => (node.type === "territory" || node.type === "rest" || node.type === "doneStack" ? "transparent" : node.type === "intent" ? "var(--color-intent)" : "var(--color-bone-shade)")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={MINIMAP_STYLE}

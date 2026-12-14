@@ -4,7 +4,8 @@ import { useMemo } from "react";
 import { useUi } from "../app/ui";
 import { membersOf } from "../canvas/layers/spots";
 import { ZONE_ICON } from "../canvas/nodes/parts";
-import { PRODUCT_LABEL, ZONE_META, actorName, agentInitials, type ZoneKey } from "../lib/labels";
+import { PRODUCT_LABEL, ZONE_META, actorName, agentColor, agentInitials, type ZoneKey } from "../lib/labels";
+import { Chip } from "../ui/Chip";
 import { SelfClaimMark } from "../loop/AutonomyPanel";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { cardStatus } from "../loop/status";
@@ -52,7 +53,7 @@ export function ListView() {
 
   return (
     <div className="h-full overflow-y-auto">
-      <div className="mx-auto grid max-w-[980px] gap-6 px-4 pt-20 pb-5 md:px-6">
+      <div className="mx-auto grid max-w-[980px] gap-6 px-4 pt-20 pb-5 md:px-6 lg:pr-[344px] xl:pr-6">
         <div className="min-w-0 space-y-6">
           {intent && (
             <section aria-labelledby="list-intent" className="rounded-[14px] border-[1.5px] border-intent bg-surface p-4">
@@ -80,7 +81,7 @@ export function ListView() {
                       onClick={(e) => ui.openAgent(agent.id, { returnFocus: e.currentTarget })}
                       className="flex items-center gap-2 rounded-full border border-line bg-surface py-1 pr-3 pl-1 text-body hover:border-line-strong"
                     >
-                      <span className={`grid size-7 place-items-center rounded-full border text-meta font-semibold ${owned ? "border-write border-2" : "border-line-strong"}`}>
+                      <span className="grid size-7 place-items-center rounded-full border-2 bg-surface text-meta font-semibold" style={{ borderColor: agentColor(agent.id) }}>
                         {agentInitials(agent)}
                       </span>
                       <span className="text-left">
@@ -126,9 +127,7 @@ export function ListView() {
                             {item.summary && <span className="block truncate text-body text-ink-3">{item.summary}</span>}
                           </span>
                           {zone === "tasks" && <SelfClaimMark item={item} compact />}
-                          <span className={`shrink-0 text-label ${action || status?.needsYou ? "font-medium text-attention" : "text-ink-3"}`}>
-                            {action ? PRODUCT_LABEL.pendingDecision : (status?.text ?? "")}
-                          </span>
+                          {action ? <Chip tone="attention">{PRODUCT_LABEL.pendingDecision}</Chip> : status && <Chip tone={status.tone}>{status.text}</Chip>}
                         </button>
                       </li>
                     );

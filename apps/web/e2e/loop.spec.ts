@@ -327,7 +327,7 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
   // Back to the first card through the list view, and stop it too.
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "列表", exact: true }).click();
-  await page.getByRole("button", { name: new RegExp(first) }).click();
+  await page.getByRole("region", { name: /^任务/ }).getByRole("button", { name: new RegExp(first) }).click();
   drawer = page.getByRole("dialog", { name: first });
   await drawer.locator("summary").filter({ hasText: "运行与推荐记录" }).click();
   await drawer.getByRole("button", { name: "取消运行" }).click();

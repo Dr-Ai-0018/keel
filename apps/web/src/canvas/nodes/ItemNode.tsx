@@ -3,6 +3,7 @@ import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
 import { memo } from "react";
 import { actorName, kindLabel, zoneOf } from "../../lib/labels";
+import { Tip } from "../../app/Tip";
 import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { cardStatus } from "../../loop/status";
 import { NODE_W } from "../layout";
@@ -31,7 +32,7 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
 
 function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: NodeProps<ItemNodeType>) {
   const { item } = data;
-  const { level, attention, needs, blockedReasons, agentsById, latestRuns } = useScene();
+  const { level, attention, needs, stages, blockedReasons, agentsById, latestRuns } = useScene();
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
   const latestRun = latestRuns.get(item.id);
@@ -52,8 +53,9 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
           : faded
             ? "border-dashed border-line-strong bg-surface-muted"
             : "border-line bg-surface shadow-[var(--shadow-card)]"
-      } ${selected && !stuck ? "border-ink-3" : ""}`}
+      } ${selected ? "keel-selected" : ""}`}
       style={{ width: NODE_W }}
+      data-stage={stages.get(item.id)}
     >
       {working && !faded && <WorkGlow x={positionAbsoluteX} y={positionAbsoluteY} />}
       {waitingOnYou && <Beacon tone={waitingOnYou} />}
@@ -61,7 +63,11 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
       <div className="flex flex-wrap items-center gap-1.5 text-label text-ink-3">
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
         <span>{kindLabel(item)}</span>
-        {item.owner && <Lock size={11} strokeWidth={2} className="text-write" aria-label={t("itemNode.taskLocked")} />}
+        {item.owner && (
+          <Tip content={t("itemNode.taskLocked")}>
+            <Lock size={11} strokeWidth={2} className="text-ink-3" aria-label={t("itemNode.taskLocked")} />
+          </Tip>
+        )}
         <span className="ml-auto flex items-center gap-1">
           {item.zone === "tasks" && level !== "overview" && <SelfClaimMark item={item} compact />}
           {chip && (
@@ -94,7 +100,7 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
         </div>
       )}
       {briefing && !stuck && level !== "overview" && (
-        <div className="mt-2 text-label text-attention">{t("itemNode.assistant")}{briefing.headline}</div>
+        <div className="mt-2 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
       )}
     </div>
   );

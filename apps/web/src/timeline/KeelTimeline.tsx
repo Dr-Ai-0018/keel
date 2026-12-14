@@ -3,9 +3,11 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tip } from "../app/Tip";
 import { useUi } from "../app/ui";
-import { PRODUCT_LABEL, actorName, describeEvent } from "../lib/labels";
+import type { LedgerEvent } from "@keel/shared";
+import { PRODUCT_LABEL, actorName, describeEvent, relativeTime } from "../lib/labels";
 import { useNeedsYou } from "../loop/needs-you";
 import { useSociety } from "../store/society";
+import { SegmentedControl } from "../ui/SegmentedControl";
 
 const FILTERS = localized(() => ([
   { key: "all", label: t("keelTimeline.all"), kinds: null },
@@ -20,37 +22,37 @@ const FILTERS = localized(() => ([
   },
 ] as const));
 
+/**
+ * The dot says only what the state colors say: amber when it now waits on you, red when something
+ * is stuck or failed, green when something got done. Everything else is a grey dot.
+ */
 const DOT: Partial<Record<string, string>> = {
-  "secretary.recommended": "bg-intent",
-  "review.requested": "bg-attention",
   "task.escalated": "bg-attention",
   "task.escalation_waiting": "bg-attention",
-  "swarm.offered": "bg-mail",
-  "claim.contested": "bg-attention",
-  "budget.exhausted": "bg-danger",
-  "worktree.created": "bg-read",
-  "worktree.merged": "bg-decision",
-  "worktree.conflict": "bg-danger",
-  "owner.claimed": "bg-write",
-  "artifact.added": "bg-write",
   "item.submitted": "bg-attention",
-  "item.reviewed": "bg-decision",
-  "run.progress": "bg-read",
-  "item.created": "bg-write",
-  "item.amended": "bg-write",
-  "proposal.submitted": "bg-write",
-  "mail.sent": "bg-mail",
-  "run.started": "bg-read",
   "divergence.opened": "bg-attention",
-  "highlight.flagged": "bg-attention",
+  "budget.exhausted": "bg-danger",
+  "worktree.conflict": "bg-danger",
   "task.blocked": "bg-danger",
-  "sovereign.decided": "bg-decision",
-  "divergence.resolved": "bg-decision",
-  "intent.set": "bg-intent",
+  "worktree.merged": "bg-write",
+  "artifact.added": "bg-write",
+  "item.reviewed": "bg-write",
+  "sovereign.decided": "bg-write",
+  "divergence.resolved": "bg-write",
 };
 
-function time(iso: string): string {
-  return formatDate(iso, { timeStyle: "medium" });
+type Entry = { event: LedgerEvent; text: string; times: number };
+
+/** The same sentence several times in a row becomes one line with "×3". */
+function mergeRepeats(events: LedgerEvent[], describe: (event: LedgerEvent) => string): Entry[] {
+  const out: Entry[] = [];
+  for (const event of events) {
+    const text = describe(event);
+    const last = out.at(-1);
+    if (last && last.text === text && last.event.refId === event.refId) last.times += 1;
+    else out.push({ event, text, times: 1 });
+  }
+  return out;
 }
 
 /** The keel: the append-only ledger, newest first. Nothing here is ever rewritten. */
@@ -97,7 +99,7 @@ export function KeelTimeline() {
           {PRODUCT_LABEL.activity}
         </button>
         {target && (
-          <button type="button" className="btn h-7 min-h-0 max-w-[55%]" onClick={() => ui.openActivity(null)}>
+          <button type="button" className="btn btn-sm max-w-[55%]" onClick={() => ui.openActivity(null)}>
             <span className="truncate">{target.kind === "item" ? items.get(target.id)?.title ?? target.id : actorName(target.id, agents)}</span>
             <span className="shrink-0">{t("keelTimeline.clearFilter")}</span>
           </button>
@@ -110,48 +112,43 @@ export function KeelTimeline() {
               className="min-w-0 flex-1 truncate rounded-[6px] px-1 text-left text-body text-ink-3 hover:bg-ink/[0.04] hover:text-ink-2"
               onClick={(event) => (ui.view === "canvas" ? ui.focusItem(latestCard) : ui.openItem(latestCard, { returnFocus: event.currentTarget }))}
             >
-              <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
               {describeEvent(latest, items, agents)}
+              <span className="ml-2 text-meta">{relativeTime(latest.at)}</span>
             </button>
           </Tip>
         ) : (
           <p className="min-w-0 flex-1 truncate text-body text-ink-3" aria-live="off">
-            <span className="mr-2 font-mono text-meta tabular-nums">#{formatNumber(latest.seq)}</span>
             {describeEvent(latest, items, agents)}
+            <span className="ml-2 text-meta">{relativeTime(latest.at)}</span>
           </p>
         ))}
         {!open && needs.count > 0 && (
           <button
             type="button"
-            className="ml-auto h-6 shrink-0 rounded-full border border-attention-line bg-attention-soft px-2.5 text-label font-medium text-attention tabular-nums hover:border-attention"
+            className="status-entry ml-auto h-7"
             aria-label={t("keelTimeline.needsYouOpenAssistant", { value1: needs.count })}
             onClick={() => ui.openAssistant()}
           >
-            {t("keelTimeline.needsYou", { value1: needs.count })}
+            <span className="chip chip-attention">{t("keelTimeline.needsYou", { value1: needs.count })}</span>
           </button>
         )}
         {open && (
-          <div className="flex min-w-0 flex-1 gap-1 overflow-x-auto max-sm:basis-full" role="group" aria-label={t("keelTimeline.filterActivity")}>
-            {FILTERS.map((f) => (
-              <button
-                key={f.key}
-                type="button"
-                aria-pressed={filter === f.key}
-                onClick={() => setFilter(f.key)}
-                className={`h-6 shrink-0 rounded-full px-2.5 text-label ${filter === f.key ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5"}`}
-              >
-                {f.label}
-              </button>
-            ))}
+          <div className="flex min-w-0 flex-1 overflow-x-auto max-sm:basis-full">
+            <SegmentedControl
+              size="sm"
+              aria-label={t("keelTimeline.filterActivity")}
+              value={filter}
+              onChange={setFilter}
+              segments={FILTERS.map((f) => ({ value: f.key, label: f.label }))}
+            />
           </div>
         )}
       </div>
       {open && (
         <ol id="keel-ledger" className="max-h-[min(240px,32vh)] overflow-y-auto border-t border-line px-4 py-1.5">
           {visible.length === 0 && <li className="py-3 text-body text-ink-3">{t("keelTimeline.noActivityInThisCategoryYet")}</li>}
-          {visible.map((event) => {
+          {mergeRepeats(visible, (event) => describeEvent(event, items, agents)).map(({ event, text, times }) => {
             const target = event.refId && items.has(event.refId) ? event.refId : null;
-            const text = describeEvent(event, items, agents);
             return (
               <li key={event.seq}>
                 <button
@@ -160,10 +157,12 @@ export function KeelTimeline() {
                   onClick={(e) => target && ui.openItem(target, { returnFocus: e.currentTarget })}
                   className="flex w-full items-center gap-2.5 rounded-[6px] px-1.5 py-1 text-left text-body enabled:hover:bg-ink/[0.04] disabled:cursor-default"
                 >
-                  <span className="w-11 shrink-0 font-mono text-meta text-ink-3 tabular-nums">#{formatNumber(event.seq)}</span>
                   <span className={`size-1.5 shrink-0 rounded-full ${DOT[event.kind] ?? "bg-line-strong"}`} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-ink">{text}</span>
-                  <span className="shrink-0 font-mono text-meta text-ink-3">{time(event.at)}</span>
+                  {times > 1 && <span className="chip chip-neutral tabular-nums">×{formatNumber(times)}</span>}
+                  <Tip content={`#${formatNumber(event.seq)} · ${formatDate(event.at, { dateStyle: "medium", timeStyle: "medium" })}`}>
+                    <span className="shrink-0 text-meta text-ink-3">{relativeTime(event.at)}</span>
+                  </Tip>
                 </button>
               </li>
             );

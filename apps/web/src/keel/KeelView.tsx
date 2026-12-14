@@ -3,6 +3,7 @@ import { LocateFixed } from "lucide-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../app/Tip";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { useUi } from "../app/ui";
 import { useSociety } from "../store/society";
 import { DragonAtlas } from "./atlas/DragonAtlas";
@@ -19,7 +20,7 @@ import { useRoadmapCamera } from "./useRoadmapCamera";
 import { useRoadmapReplay } from "./useRoadmapReplay";
 
 const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
-const MARK = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" };
+const MARK = { main: "var(--color-ink)", side: "var(--color-intent)", experiment: "var(--color-ink-3)" };
 /** Two ways to look at the same keel: the working structure, or the whole dragon at a glance. */
 type Look = "structure" | "atlas";
 const LOOK_KEY = "keel.look";
@@ -310,20 +311,22 @@ export function KeelView() {
         )}
 
         <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
-          <div role="group" aria-label={t("keelView.roadmapDisplay")} className="panel flex items-center gap-0.5 rounded-full p-0.5 text-body shadow-[var(--shadow-float)]">
-            {(["structure", "atlas"] as const).map((l) => (
-              <Tip key={l} content={l === "structure" ? t("keelView.exploreTheTaskHierarchy") : t("keelView.viewTheFullRoadmap")} side="bottom">
-                <button
-                  type="button"
-                  aria-pressed={look === l}
-                  onClick={() => setLook(l)}
-                  className={`rounded-full px-3 py-1 ${look === l ? "bg-ink text-white" : "text-ink-2 hover:bg-ink/5 hover:text-ink"}`}
-                >
-                  {l === "structure" ? t("keelView.structure") : t("keelView.illustration")}
-                </button>
-              </Tip>
-            ))}
-          </div>
+          <span className="rounded-[var(--radius-control)] bg-surface shadow-[var(--shadow-float)]">
+            <SegmentedControl
+              aria-label={t("keelView.roadmapDisplay")}
+              value={look}
+              onChange={setLook}
+              segments={(["structure", "atlas"] as const).map((l) => ({
+                value: l,
+                label: l === "structure" ? t("keelView.structure") : t("keelView.illustration"),
+                wrap: (button) => (
+                  <Tip content={l === "structure" ? t("keelView.exploreTheTaskHierarchy") : t("keelView.viewTheFullRoadmap")} side="bottom">
+                    {button as React.ReactElement}
+                  </Tip>
+                ),
+              }))}
+            />
+          </span>
           {look === "structure" && (
             <button type="button" className="btn shadow-[var(--shadow-float)]" onClick={() => fit(layout)}>
               <LocateFixed size={14} strokeWidth={1.75} aria-hidden="true" />

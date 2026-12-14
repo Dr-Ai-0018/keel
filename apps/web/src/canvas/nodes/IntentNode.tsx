@@ -21,9 +21,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
 
   return (
     <div
-      className={`keel-node relative rounded-[14px] border-[1.5px] border-intent bg-surface px-4 pt-3 pb-3.5 ${
-        selected ? "ring-4 ring-intent/10" : ""
-      }`}
+      className={`keel-node relative rounded-[14px] border-[1.5px] border-intent bg-surface px-4 pt-3 pb-3.5 ${selected ? "keel-selected" : ""}`}
       style={{ width: INTENT_W, boxShadow: "var(--shadow-intent)" }}
     >
       <SideHandles />
@@ -52,41 +50,41 @@ function ProgressLine() {
   if (progress.total === 0) return null;
   // One card per click, round the list; with no card behind it (a budget report), the assistant has it.
   const visit = (ids: string[]) => (ids.length ? ui.focusItem(ids[next.current++ % ids.length]!) : ui.openAssistant());
+  // Each part carries its own leading dot, so a wrapped line never starts or ends with a stray "·".
   const link = (count: number, ids: string[], tone: string, text: string, label: string) =>
     count > 0 ? (
-      <button
-        type="button"
-        className={`nodrag rounded-[4px] font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-intent ${tone}`}
-        aria-label={label}
-        onClick={() => visit(ids)}
-      >
+      <button type="button" className={`nodrag rounded-[4px] underline-offset-2 hover:underline ${tone}`} aria-label={label} onClick={() => visit(ids)}>
         {text}
       </button>
     ) : (
       <span>{text}</span>
     );
+  const sep = <span aria-hidden="true" className="mr-1.5 text-ink-3">·</span>;
 
   return (
     <div className="keel-key mt-2 flex flex-wrap items-center gap-x-1.5 border-t whitespace-nowrap border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
       <span>{t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) })}</span>
-      <span aria-hidden="true">·</span>
-      <span>{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>
-      <span aria-hidden="true">·</span>
-      {link(
-        progress.blocked.length,
-        progress.blocked,
-        "text-danger",
-        t("intentNode.blocked", { value1: formatNumber(progress.blocked.length) }),
-        t("intentNode.visitBlocked", { value1: progress.blocked.length }),
-      )}
-      <span aria-hidden="true">·</span>
-      {link(
-        progress.needsYou,
-        progress.waiting,
-        "text-attention",
-        t("intentNode.waitingOnYou", { value1: formatNumber(progress.needsYou) }),
-        t("intentNode.visitWaiting", { value1: progress.needsYou }),
-      )}
+      <span>{sep}{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>
+      <span>
+        {sep}
+        {link(
+          progress.blocked.length,
+          progress.blocked,
+          "text-danger",
+          t("intentNode.blocked", { value1: formatNumber(progress.blocked.length) }),
+          t("intentNode.visitBlocked", { value1: progress.blocked.length }),
+        )}
+      </span>
+      <span>
+        {sep}
+        {link(
+          progress.needsYou,
+          progress.waiting,
+          "text-attention",
+          t("intentNode.waitingOnYou", { value1: formatNumber(progress.needsYou) }),
+          t("intentNode.visitWaiting", { value1: progress.needsYou }),
+        )}
+      </span>
     </div>
   );
 }

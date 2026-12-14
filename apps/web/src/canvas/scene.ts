@@ -4,6 +4,7 @@ import type { AgentDescriptor, BoardItem, SecretaryBriefing } from "@keel/shared
 import type { AgentRun } from "../store/society";
 import type { LedgerRun } from "../store/loop-runs";
 import type { NeedsTone } from "../loop/needs-you";
+import type { TaskStage } from "../loop/stages";
 
 /** Participation depth, expressed through zoom. */
 export type ZoomLevel = "overview" | "near" | "detail";
@@ -38,6 +39,8 @@ export interface SceneContextValue {
   attention: Map<string, SecretaryBriefing>;
   /** Cards with something waiting on you, and whether it is stuck (red) or just waiting. */
   needs: Map<string, NeedsTone>;
+  /** Where each task stands; the first view frames by it. */
+  stages: Map<string, TaskStage>;
   /** Stuck cards and why, in the member's words; empty when nobody said. */
   blockedReasons: Map<string, string>;
   progress: TaskProgress;

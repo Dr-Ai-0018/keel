@@ -24,7 +24,7 @@ function RelationEdgeImpl({ id, data, markerEnd, ...position }: EdgeProps<Relati
   const style = STYLE[data?.relation ?? "derives"];
   const emphasis = data?.emphasis ?? "rest";
   const opacity = emphasis === "focus" ? 1 : emphasis === "dim" ? 0.18 : data?.tier === "secondary" ? 0.42 : 0.9;
-  const stroke = emphasis === "focus" && data?.relation === "derives" ? "var(--color-ink-2)" : style.stroke;
+  const stroke = emphasis === "focus" && data?.relation === "derives" ? "var(--color-intent)" : style.stroke;
   const count = data?.count ?? 1;
   return (
     <>
@@ -34,18 +34,19 @@ function RelationEdgeImpl({ id, data, markerEnd, ...position }: EdgeProps<Relati
         markerEnd={markerEnd}
         style={{
           stroke,
-          strokeWidth: (emphasis === "focus" ? style.width + 0.5 : style.width) + (count > 1 ? 0.75 : 0),
+          strokeWidth: style.width + (count > 1 ? 0.75 : 0),
           strokeDasharray: style.dash,
           opacity,
           transition: "opacity 160ms ease, stroke 160ms ease",
         }}
         interactionWidth={0}
       />
-      {count > 1 && (
+      {/* The count only shows on the lines of the card in focus, so it is clear whose lines they are. */}
+      {count > 1 && emphasis === "focus" && (
         <EdgeLabelRenderer>
           <span
             className="pointer-events-none absolute rounded-full border border-line bg-surface px-1.5 text-meta leading-4 text-ink-2 tabular-nums"
-            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`, opacity: emphasis === "dim" ? 0.3 : 1 }}
+            style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`, }}
           >
             {t("relationEdge.lines", { value1: formatNumber(count) })}
           </span>

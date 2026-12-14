@@ -42,6 +42,7 @@ export function App() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
   const [assistantRequest, setAssistantRequest] = useState(0);
+  const openedItem = overlay?.kind === "item" ? overlay.id : null;
   const sample = view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const empty = useSociety((state) => state.loaded && !state.demo && state.items.size === 0) && !sample;
   // Nothing loaded yet and the kernel cannot be reached: say so instead of an empty canvas.
@@ -57,20 +58,20 @@ export function App() {
       view,
       setView,
       activityTarget,
+      openedItem,
       openActivity(target) {
         setOverlay(null);
         setActivityTarget(target);
         requestAnimationFrame(() => document.getElementById("activity-toggle")?.focus());
       },
+      // Opening a panel leaves the canvas where the person put it; only "go to" actions move it.
       openItem(id, opts) {
-        canvas.current?.flyTo(id);
         setOverlay({ kind: "item", id, returnFocus: opts?.returnFocus ?? null });
       },
       openAgent(id, opts) {
         setOverlay({ kind: "agent", id, returnFocus: opts?.returnFocus ?? null });
       },
       openTheater(id, opts) {
-        canvas.current?.flyTo(id, { zoom: 1.05, offsetY: 150 });
         setOverlay({ kind: "theater", id, returnFocus: opts?.returnFocus ?? null });
       },
       openCreate(opts) {
@@ -91,7 +92,7 @@ export function App() {
       },
       secretaryAnchor,
     }),
-    [view, activityTarget],
+    [view, activityTarget, openedItem],
   );
 
   const closeOverlay = useCallback(() => {

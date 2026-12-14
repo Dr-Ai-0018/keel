@@ -7,6 +7,8 @@ export interface UiActions {
   view: View;
   setView(view: View): void;
   activityTarget: ActivityTarget | null;
+  /** The card whose details panel is open, if any. */
+  openedItem: string | null;
   openActivity(target: ActivityTarget | null): void;
   /** Open the reading drawer for a board item (and fly to it on the canvas). */
   openItem(itemId: string, opts?: { returnFocus?: HTMLElement | null }): void;

@@ -54,14 +54,13 @@ export function todayText(tally: MemberTally, agentId: string, today: string): s
     : t("memberBar.todayNone");
 }
 
+/** Green and breathing while a member is busy, red when stuck; nothing otherwise (the words say the rest). */
 const DOT: Partial<Record<Activity["kind"], string>> = {
   working: "bg-write keel-breathe",
-  reviewing: "bg-decision keel-breathe",
-  reading: "bg-read keel-breathe",
-  running: "bg-read keel-breathe",
+  reviewing: "bg-write keel-breathe",
+  reading: "bg-write keel-breathe",
+  running: "bg-write keel-breathe",
   blocked: "bg-danger",
-  submitted: "bg-attention",
-  holding: "bg-write",
   error: "bg-danger",
 };
 
@@ -130,8 +129,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
           {!compact && (
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body leading-tight font-medium text-ink">{name}</span>
-              <span className={`block truncate text-label leading-snug ${stuck ? "font-medium text-danger" : "text-ink-2"}`}>{status}</span>
-              <span className="block truncate text-meta leading-snug text-ink-3 tabular-nums">{stats}</span>
+              <span className={`line-clamp-2 text-label leading-snug ${stuck ? "font-medium text-danger" : "text-ink-2"}`}>{status}</span>
             </span>
           )}
         </button>
@@ -152,7 +150,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
           <Tip content={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}>
             <button
               type="button"
-              className="grid size-7 place-items-center rounded-full text-ink-3 hover:bg-ink/5 hover:text-ink"
+              className="btn btn-quiet btn-icon btn-sm"
               aria-label={compact ? t("memberBar.showDetails") : t("memberBar.showAvatarsOnly")}
               aria-expanded={!compact}
               onClick={toggleCompact}

@@ -87,7 +87,8 @@ test("no browser hint boxes are left: every hover hint is the page's own, zoom b
 
   // A task drawer with its run history, then the roadmap and the list.
   await page.getByRole("button", { name: "列表", exact: true }).click();
-  await page.getByRole("main").getByRole("button").filter({ hasText: "读写脉冲" }).first().click();
+  // The task list only: a member's line can mention the same task ("assigned: …").
+  await page.getByRole("region", { name: /^任务/ }).getByRole("button").filter({ hasText: "读写脉冲" }).first().click();
   await expect(page.getByRole("dialog", { name: "读写脉冲" })).toBeVisible();
   for (const summary of await page.getByRole("dialog").locator("summary").all()) await summary.click();
   expect(await titled()).toEqual([]);

@@ -99,21 +99,29 @@ async function inClearView(page: Page, selector: string): Promise<boolean[]> {
   }, selector);
 }
 
-/** The task card nearest the goal: stuck or waiting on you first, so the one that matters most. */
+/**
+ * The card the first view promises to keep with the goal, picked in the page's own order: stuck or
+ * waiting on you first, then work under way, then unclaimed work; within a stage, the one nearest
+ * the canvas origin. Any other card may fall outside a phone-sized view, so picking it would make
+ * the check depend on where the demo data happened to put things.
+ */
 async function nearestTask(page: Page): Promise<string> {
   const id = await page.evaluate(() => {
-    const area = document.querySelector('[data-id="territory:tasks"]')!.getBoundingClientRect();
-    const goal = document.querySelector(".react-flow__node-intent")!.getBoundingClientRect();
+    const order = ["needsYou", "underway", "unclaimed"];
+    const viewport = document.querySelector<HTMLElement>(".react-flow__viewport")!;
+    const pane = document.querySelector(".react-flow")!.getBoundingClientRect();
+    const shift = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
+    const [ox, oy] = [pane.left + shift.e, pane.top + shift.f];
     const centre = (r: DOMRect) => [r.left + r.width / 2, r.top + r.height / 2] as const;
-    const [gx, gy] = centre(goal);
-    let best: [number, string] | null = null;
+    let best: [number, number, string] | null = null;
     for (const el of document.querySelectorAll<HTMLElement>(".react-flow__node-item")) {
+      const rank = order.indexOf(el.querySelector<HTMLElement>("[data-stage]")?.dataset.stage ?? "");
+      if (rank < 0) continue;
       const [x, y] = centre(el.getBoundingClientRect());
-      if (x < area.left || x > area.right || y < area.top || y > area.bottom) continue;
-      const d = Math.hypot(x - gx, y - gy);
-      if (!best || d < best[0]) best = [d, el.dataset.id!];
+      const d = Math.hypot(x - ox, y - oy);
+      if (!best || rank < best[0] || (rank === best[0] && d < best[1])) best = [rank, d, el.dataset.id!];
     }
-    return best?.[1] ?? "";
+    return best?.[2] ?? "";
   });
   expect(id).not.toBe("");
   return `.react-flow__node[data-id="${id}"]`;
@@ -196,7 +204,8 @@ test("the member bar stays in the corner, says what each member is doing and bri
   const bar = page.locator('section[aria-label="成员"]');
   await expect(bar).toBeInViewport({ ratio: 0.999 });
   await expect(bar).toContainText("Codex");
-  await expect(bar.getByText(/^今天/).first()).toBeVisible();
+  // The bar says what each member is doing; how today went is in the hover hint, not on every line.
+  await expect(bar.getByText(/^今天/)).toHaveCount(0);
   // Hovering a member, in the bar or on the canvas, shows who, what and how today went.
   const tip = page.locator("[data-tip]");
   const first = bar.locator("[data-member]").first();

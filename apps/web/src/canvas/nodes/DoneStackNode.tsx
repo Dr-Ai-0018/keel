@@ -30,7 +30,7 @@ function DoneStackNodeImpl({ data }: NodeProps<DoneStackNodeType>) {
           open ? "border-dashed border-line-strong bg-transparent" : "border-line bg-surface shadow-[var(--shadow-card)]"
         }`}
       >
-        <span className="flex items-center gap-1.5 text-label text-decision">
+        <span className="flex items-center gap-1.5 text-label text-write">
           <CheckCheck size={14} strokeWidth={2} aria-hidden="true" />
           {t("doneStack.count", { value1: formatNumber(count) })}
         </span>

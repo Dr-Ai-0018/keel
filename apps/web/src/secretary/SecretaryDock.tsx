@@ -29,7 +29,7 @@ const GROUPS = localized((): Record<GroupKey, GroupMeta> => ({
   approve: { icon: ListChecks, tone: "text-attention", label: t("secretaryDock.subtaskApprovalRequired"), action: t("secretaryDock.viewAndApprove") },
   unsubmitted: { icon: AlertTriangle, tone: "text-attention", label: t("secretaryDock.runEndedWithoutSubmission"), action: t("secretaryDock.viewDetails") },
   budget: { icon: Gauge, tone: "text-danger", label: t("secretaryDock.budget"), action: t("secretaryDock.adjustBudget") },
-  finding: { icon: Sparkles, tone: "text-attention", label: t("secretaryDock.finding"), action: t("secretaryDock.viewDetails") },
+  finding: { icon: Sparkles, tone: "text-ink-2 [&>svg]:text-intent", label: t("secretaryDock.finding"), action: t("secretaryDock.viewDetails") },
 }));
 const ORDER: GroupKey[] = ["blocked", "failed", "divergence", "review", "approve", "unsubmitted", "budget", "finding"];
 
@@ -142,7 +142,7 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
         onClick={() => setUserFolded(!folded)}
         className={`flex w-full shrink-0 items-center gap-2.5 text-left ${folded ? "rounded-full py-1.5 pr-3 pl-1.5" : "rounded-t-[inherit] px-3.5 pt-3 pb-2.5"} hover:bg-ink/[0.02]`}
       >
-        <span ref={ui.secretaryAnchor} className="grid size-8 shrink-0 place-items-center rounded-full bg-write-soft text-write" aria-hidden="true">
+        <span ref={ui.secretaryAnchor} className="grid size-8 shrink-0 place-items-center rounded-full bg-ink/[0.06] text-ink-2" aria-hidden="true">
           <Bot size={19} strokeWidth={1.75} />
         </span>
         <span className="min-w-0 flex-1">
@@ -150,7 +150,7 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
           <span className={`block truncate text-label ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>{status}</span>
         </span>
         {folded && pending > 0 && (
-          <span className="rounded-full bg-attention-soft px-2 py-px text-label font-medium text-attention tabular-nums" aria-hidden="true">
+          <span className="chip chip-attention tabular-nums" aria-hidden="true">
             {formatNumber(pending)}
           </span>
         )}
@@ -185,7 +185,7 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
                     >
                       <Icon size={13} strokeWidth={2} aria-hidden="true" />
                       <span>{meta.label}</span>
-                      <span className="rounded-full bg-ink/[0.05] px-1.5 text-meta leading-[18px] text-ink-2 tabular-nums">{formatNumber(rows.length)}</span>
+                      <span className="chip chip-neutral tabular-nums">{formatNumber(rows.length)}</span>
                       <ChevronDown size={14} strokeWidth={1.75} className={`ml-auto text-ink-3 transition-transform duration-150 ${open ? "" : "-rotate-90"}`} aria-hidden="true" />
                     </button>
                     {open && (
@@ -225,7 +225,7 @@ function DockRow({ row, action, acking, onAcknowledge }: { row: Row; action: str
         {open && <ChevronRight size={14} strokeWidth={1.75} className="shrink-0 text-ink-3 opacity-0 transition-opacity group-hover/row:opacity-100" aria-hidden="true" />}
       </button>
       {briefing && (
-        <button type="button" className="btn btn-text btn-sm shrink-0 px-1.5 text-label" disabled={acking} onClick={() => onAcknowledge(briefing)}>
+        <button type="button" className="btn btn-quiet btn-sm shrink-0 px-1.5 font-normal text-ink-3" disabled={acking} onClick={() => onAcknowledge(briefing)}>
           {acking ? t("secretaryDock.marking") : t("itemDrawer.markAsRead")}
         </button>
       )}
