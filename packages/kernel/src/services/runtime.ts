@@ -442,12 +442,17 @@ export class RuntimeService {
   }
 
   recoverInterruptedRuns(): number {
+    // One transaction: if the kernel stops midway, every run is still found on the next start.
+    // Records are broadcast after commit, so listeners that start replacement runs see the final state.
+    return this.board.atomically(() => this.recoverInterruptedRunsNow());
+  }
+
+  private recoverInterruptedRunsNow(): number {
     const now = new Date().toISOString();
     const staleRuns = this.db
       .prepare(`SELECT id, agent_id, slice_id, purpose, submitted FROM runs WHERE status IN ('queued', 'running')`)
       .all() as Array<{ id: string; agent_id: string; slice_id: string | null; purpose: string; submitted: number }>;
 
-    // Listeners may start replacement runs immediately.
     const error = "Interrupted by kernel restart";
     this.db.prepare(`UPDATE runs SET status = 'failed', error = ?, finished_at = ?
       WHERE status IN ('queued', 'running')`).run(error, now);

@@ -140,6 +140,11 @@ export class BlackboardService {
     this.keelNodes = new KeelNodes(db);
   }
 
+  /** Run writes from other services in one transaction; records are broadcast after commit. */
+  atomically<T>(write: () => T): T {
+    return this.transaction(write);
+  }
+
   /** Commit cards, structure and their ledger records before broadcasting any of them. */
   private transaction<T>(write: () => T): T {
     if (this.transactionEvents) return write();

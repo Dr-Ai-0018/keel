@@ -86,3 +86,35 @@ test("a failed member can receive the next task offer while the run remains fail
   assert.equal(offered, 1);
   assert.equal(kernel.runtime.getAgent("author")?.status, "idle");
 });
+
+test("a restart that stops midway leaves every interrupted run for the next start", (t) => {
+  const { kernel, item, interrupt } = setup(t);
+  const second = kernel.board.createItem({
+    zone: "tasks", kind: "task", title: "Second", summary: "", author: "human-owner",
+    payload: { autonomy: { review: "peer", selfClaim: false } },
+  });
+  kernel.board.claimOwner(second.id, "reviewer", "editing");
+  interrupt("first-run", "task", "author");
+  kernel.db.prepare(`INSERT INTO runs (id, agent_id, slice_id, purpose, status, started_at, submitted)
+    VALUES ('second-run', 'reviewer', ?, 'task', 'running', ?, 0)`).run(second.id, new Date().toISOString());
+
+  const release = kernel.board.releaseOwner.bind(kernel.board);
+  let calls = 0;
+  kernel.board.releaseOwner = ((...args: Parameters<typeof release>) => {
+    calls += 1;
+    if (calls === 2) throw new Error("stopped during recovery");
+    return release(...args);
+  }) as typeof release;
+  assert.throws(() => kernel.runtime.recoverInterruptedRuns(), /stopped during recovery/);
+  kernel.board.releaseOwner = release;
+
+  const active = kernel.db.prepare("SELECT COUNT(*) AS n FROM runs WHERE status IN ('queued', 'running')").get() as { n: number };
+  assert.equal(active.n, 2);
+  assert.equal(kernel.board.getItem(item.id)?.owner, "author");
+  assert.equal(kernel.board.listEvents().filter((e) => e.kind === "run.finished").length, 0);
+
+  assert.equal(kernel.runtime.recoverInterruptedRuns(), 2);
+  assert.equal(kernel.board.getItem(item.id)?.owner, null);
+  assert.equal(kernel.board.getItem(second.id)?.owner, null);
+  assert.equal(kernel.board.listEvents().filter((e) => e.kind === "run.finished").length, 2);
+});
