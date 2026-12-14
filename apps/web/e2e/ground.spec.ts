@@ -114,6 +114,10 @@ test("the first view keeps the goal and what waits on you, follows the window un
   await page.getByRole("button", { name: "回到当前进展" }).click();
   await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
   expect(await inClearView(page, first)).toEqual([true]);
+  // From far out it comes back to the very same view as on opening.
+  await page.getByRole("button", { name: "适配全部" }).click();
+  await page.getByRole("button", { name: "回到当前进展" }).click();
+  await expect.poll(() => viewport.getAttribute("style")).toBe(wide);
 });
 
 test.describe("on a phone", () => {

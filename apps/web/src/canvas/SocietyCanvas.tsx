@@ -416,16 +416,34 @@ export function SocietyCanvas({
 
   /** Set once the person pans or zooms; until then the view follows the window. */
   const moved = useRef(false);
+  const settle = useRef(0);
   const homeFrame = useCallback(
     (animate: boolean) => {
       const viewport = homeViewport();
       if (!viewport) return;
       moved.current = false;
       keyScale(viewport.zoom);
-      void flow.setViewport(viewport, { duration: animate && !prefersReducedMotion() ? 650 : 0 });
+      const duration = animate && !prefersReducedMotion() ? 650 : 0;
+      void flow.setViewport(viewport, { duration });
+      // Zoomed far out, cards are measured with their enlarged words and frame too small.
+      // Once they are measured at the new zoom, frame again so the view is the same every time.
+      window.clearTimeout(settle.current);
+      const check = (left: number, wait: number) => {
+        settle.current = window.setTimeout(() => {
+          const again = homeViewport();
+          if (!again || moved.current) return;
+          const now = flow.getViewport();
+          if (Math.abs(again.zoom - now.zoom) < 0.005 && Math.abs(again.x - now.x) < 2 && Math.abs(again.y - now.y) < 2) return;
+          keyScale(again.zoom);
+          void flow.setViewport(again, { duration: duration ? 200 : 0 });
+          if (left > 1) check(left - 1, (duration ? 200 : 0) + 150);
+        }, wait);
+      };
+      check(3, duration + 150);
     },
     [homeViewport, flow, keyScale],
   );
+  useEffect(() => () => window.clearTimeout(settle.current), []);
 
   const fitted = useRef(false);
   useEffect(() => {
