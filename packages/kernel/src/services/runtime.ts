@@ -520,6 +520,14 @@ export class RuntimeService {
         submitted: Boolean(row.submitted), interrupted: true,
       }, row.slice_id);
     }
+    // An acceptance check is not a run: the card itself records that a check was under way.
+    for (const item of this.board.listItems({ zone: "tasks", status: "active" })) {
+      const check = item.payload.pendingCheck as { version?: number } | undefined;
+      if (!check || item.ownerState !== "reviewing" || check.version !== submissionRef(item).version) continue;
+      this.board.appendEvent("tianqing-secretary", "review.check_interrupted", {
+        itemId: item.id, version: check.version,
+      }, item.id);
+    }
     return staleRuns.length;
   }
 

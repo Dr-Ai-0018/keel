@@ -246,6 +246,10 @@ export class AutonomyService {
             : "审核运行结束了，但没有用 keel review 给出结论";
         this.reviews.handleReviewRunFinished(event.refId, runId, event.actor, reason, event.payload);
       }),
+      this.bus.subscribe("review.check_interrupted", (event) => {
+        if (this.disposed || !event.refId) return;
+        this.reviews.resumeAcceptanceCheck(event.refId);
+      }),
       this.bus.subscribe("task.blocked", (event) => {
         if (!this.config.enabled || this.disposed || !event.refId) return;
         if (event.actor === "tianqing-secretary") return;

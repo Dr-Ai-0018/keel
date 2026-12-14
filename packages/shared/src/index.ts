@@ -41,6 +41,7 @@ export type LedgerEventKind =
   | "secretary.recommended"
   | "review.requested"
   | "review.check"
+  | "review.check_interrupted"
   | "review.self_check"
   | "review.spot_check"
   | "review.verdict"

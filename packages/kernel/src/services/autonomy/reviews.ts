@@ -228,19 +228,64 @@ export class ReviewService {
       typeof item.payload.acceptanceCommand === "string" ? item.payload.acceptanceCommand.trim() : "";
     if (this.context.config.preReviewCheck && acceptanceCommand) {
       // Free machine check first; only a passing submission costs a model review.
-      void this.checkThenReview(item, authorId, submitSummary, acceptanceCommand, preferredReviewer).catch((err) => {
-        const fresh = this.currentSubmission(item);
-        if (!fresh) return;
-        this.context.board.flagHighlight(
-          itemId,
-          "tianqing-secretary",
-          `自动验收出错，改为直接交叉审核：${err instanceof Error ? err.message : String(err)}`,
-        );
-        this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer);
-      });
+      this.startAcceptanceCheck(item, authorId, submitSummary, acceptanceCommand, preferredReviewer);
       return {};
     }
     return this.requestPeerReview(item, authorId, submitSummary, preferredReviewer);
+  }
+
+  /**
+   * The card remembers that a check is under way, so a restart before the result
+   * can find the card and run the check again.
+   */
+  private startAcceptanceCheck(
+    item: BoardItem,
+    authorId: string,
+    submitSummary: string,
+    command: string,
+    preferredReviewer?: string,
+  ): void {
+    const marked = this.context.board.amendItem({
+      itemId: item.id,
+      actor: "tianqing-secretary",
+      payloadPatch: { pendingCheck: { version: submissionRef(item).version, command } },
+      reason: "acceptance:started",
+    });
+    void this.checkThenReview(marked, authorId, submitSummary, command, preferredReviewer).catch((err) => {
+      const fresh = this.checkFinished(marked);
+      if (!fresh) return;
+      this.context.board.flagHighlight(
+        item.id,
+        "tianqing-secretary",
+        `自动验收出错，改为直接交叉审核：${err instanceof Error ? err.message : String(err)}`,
+      );
+      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer);
+    });
+  }
+
+  /** Returns the current submission with the check mark cleared, or null when the submission moved on. */
+  private checkFinished(item: BoardItem): BoardItem | null {
+    const fresh = this.currentSubmission(item);
+    if (!fresh || !fresh.payload.pendingCheck) return fresh;
+    return this.context.board.amendItem({
+      itemId: item.id, actor: "tianqing-secretary", payloadPatch: { pendingCheck: null }, reason: "acceptance:finished",
+    });
+  }
+
+  /** Run the acceptance check again for a card whose check was cut off by a restart. */
+  resumeAcceptanceCheck(itemId: string): void {
+    const item = this.context.board.getItem(itemId);
+    const pending = item?.payload.pendingCheck as { version?: number; command?: string } | undefined;
+    if (!item || item.status !== "active" || item.ownerState !== "reviewing") return;
+    if (!pending?.command || pending.version !== submissionRef(item).version) return;
+    if (!this.context.config.enabled || this.context.budget.isExhausted()) {
+      const cleared = this.checkFinished(item) ?? item;
+      this.stallReview(cleared, "自动验收因重启中断，请人工审核。");
+      return;
+    }
+    const summary = String((item.payload.lastSubmission as { summary?: string } | undefined)?.summary ?? "");
+    this.startAcceptanceCheck(item, this.submissionAuthor(item), summary, pending.command,
+      this.context.resolveItemAutonomy(item).reviewer);
   }
 
   private async checkThenReview(
@@ -252,7 +297,7 @@ export class ReviewService {
   ): Promise<void> {
     const scratch = await this.context.worktree.createScratchWorktree(this.context.runtime.getWorkspaceDir(), `check-${item.id}`, item);
     if (!scratch) {
-      const fresh = this.currentSubmission(item);
+      const fresh = this.checkFinished(item);
       if (fresh) this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer);
       return;
     }
@@ -262,7 +307,7 @@ export class ReviewService {
     } finally {
       await this.context.worktree.removeScratchWorktree(scratch);
     }
-    const fresh = this.currentSubmission(item);
+    const fresh = this.checkFinished(item);
     if (!fresh) return;
     const tail = result.output.slice(-1500);
     this.context.board.appendEvent(
