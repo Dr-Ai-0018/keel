@@ -196,13 +196,24 @@ test("budget: limits from the settings, the top bar turns red when spent, assign
   await expect(pill).toContainText("预算已用完");
   await expect(pill).toContainText("运行次数已用 1 次，上限 1 次");
 
-  drawer = await createCard(page, `预算二 ${Date.now()}`);
+  const second = `预算二 ${Date.now()}`;
+  drawer = await createCard(page, second);
   await expect(drawer.getByRole("form", { name: "分配任务" }).getByRole("alert")).toContainText("预算已用完");
-  await drawer.getByRole("button", { name: "分配" }).click();
-  const toast = page.locator("[data-sonner-toast]").filter({ hasText: "预算已耗尽" });
-  await expect(toast).toBeVisible();
-  await expect(toast).not.toContainText("BUDGET_EXHAUSTED");
-  await expect(toast).not.toContainText("409");
+  // The page holds the button back; a stale tab that still sends the request gets a Chinese refusal.
+  await expect(drawer.getByRole("button", { name: "分配" })).toBeDisabled();
+  const refusal = await page.evaluate(async (title) => {
+    const mod = "/src/lib/api.ts";
+    const { api, errorText } = await import(/* @vite-ignore */ mod);
+    const item = (await api.board()).find((i: { title: string }) => i.title === title);
+    try {
+      await api.assign(item.id, { agentId: "claude-member", skipReview: true });
+      return null;
+    } catch (err) {
+      return errorText(err, "") as string;
+    }
+  }, second);
+  expect(refusal).toContain("预算已耗尽");
+  expect(refusal).not.toContain("BUDGET_EXHAUSTED");
   await expect(runRows(drawer)).toHaveCount(0);
 
   // The secretary says it in the same Chinese as the top bar (the kernel's summary is English) and leads to the settings.
