@@ -383,6 +383,38 @@ test("failed acceptance checks go back to the same author and only reach a perso
   assert.match(decisions[0]!.summary, /自动验收已连续 3 次没通过/);
 });
 
+test("a rejection counted before switching to cascade still counts for the same author", async (context) => {
+  const { kernel, member, task } = setup(context, { mockHandler: () => "revised" });
+  member("local", 0);
+  member("expert", 3);
+  kernel.autonomy.updateConfig({ claimMode: "race", maxRejectionsBeforeEscalate: 2 });
+  const item = task();
+  kernel.board.claimOwner(item.id, "local");
+  kernel.board.submitItem(item.id, "local", "first");
+  kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+  await kernel.runtime.waitIdle();
+  kernel.db.prepare("UPDATE board_items SET payload = json_remove(payload, '$.rejectionAuthor') WHERE id = ?").run(item.id);
+  kernel.autonomy.updateConfig({ claimMode: "cascade" });
+  kernel.board.submitItem(item.id, "local", "second");
+  const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "still missing tests");
+  assert.equal(result.item.owner, "expert");
+  assert.ok(kernel.board.latestItemEvent(item.id, "task.escalated"));
+});
+
+test("a member cannot review their own submission", (context) => {
+  const { kernel, member, task } = setup(context);
+  member("author");
+  const item = task();
+  kernel.board.claimOwner(item.id, "author");
+  kernel.board.submitItem(item.id, "author", "draft");
+  for (const verdict of ["approve", "changes", "escalate"] as const) {
+    assert.throws(() => kernel.autonomy.submitPeerReview(item.id, "author", verdict, "looks good"), { statusCode: 403 });
+  }
+  assert.equal(kernel.board.latestItemEvent(item.id, "review.verdict"), null);
+  const sentBack = kernel.autonomy.submitPeerReview(item.id, "tianqing-secretary", "changes", "check failed");
+  assert.equal(sentBack.item.ownerState, "editing");
+});
+
 test("failed task runs retry per author and stop for a human only at the highest tier",async (context) => {
   const seen: string[] = [];
   const { kernel, member, task } = setup(context, { mockHandler: (agent) => {

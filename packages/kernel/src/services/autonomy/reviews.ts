@@ -10,6 +10,8 @@ import { escalateTask } from "./cascade.ts";
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
 const MAX_ACCEPTANCE_FAILURES = 3;
+/** The secretary sends work back on behalf of checks; people may review any card. */
+const SELF_REVIEW_ALLOWED = new Set(["tianqing-secretary", "human-owner", "human"]);
 type RevisionSource = "human" | { reviewerId: string } | { divergenceId: string };
 
 export class ReviewService {
@@ -523,6 +525,10 @@ export class ReviewService {
         "ITEM_NOT_REVIEWING",
       );
     }
+    const author = this.submissionAuthor(existing);
+    if (!SELF_REVIEW_ALLOWED.has(reviewerId) && (reviewerId === author || reviewerId === existing.owner)) {
+      throw new KernelError("不能审核自己提交的任务。", 403, "SELF_REVIEW");
+    }
 
     this.context.board.appendEvent(reviewerId, "review.verdict", { itemId, reviewerId, verdict, ...submissionRef(existing) }, itemId);
 
@@ -569,7 +575,9 @@ export class ReviewService {
 
     // verdict === "changes"
     const cascade = this.context.config.claimMode === "cascade";
-    const prevRejections = cascade && existing.payload.rejectionAuthor !== existing.owner
+    // A transfer clears both fields; a count without a recorded author belongs to the current author.
+    const counted = existing.payload.rejectionAuthor;
+    const prevRejections = typeof counted === "string" && counted !== author
       ? 0 : Number(existing.payload.rejectionCount ?? 0);
     const nextRejections = prevRejections + 1;
     if (nextRejections >= this.context.config.maxRejectionsBeforeEscalate || (cascade && this.context.budget.isExhausted())) {
@@ -590,7 +598,7 @@ export class ReviewService {
     this.context.board.amendItem({
       itemId,
       actor: reviewerId,
-      payloadPatch: { rejectionCount: nextRejections, ...(cascade ? { rejectionAuthor: existing.owner } : {}) },
+      payloadPatch: { rejectionCount: nextRejections, rejectionAuthor: author },
       reason: "peer-review:changes",
     });
     const reviewed = this.context.board.reviewItem(itemId, "changes", comment, reviewerId, {
@@ -619,6 +627,7 @@ export class ReviewService {
       actor: reviewerId,
       payloadPatch: {
         rejectionCount,
+        ...(verdict === "changes" ? { rejectionAuthor: this.submissionAuthor(item) } : {}),
         pendingEscalation: null,
         lastReview: {
           ...submissionRef(item),
