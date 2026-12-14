@@ -649,6 +649,7 @@ export class WorktreeService {
         item.id,
         "tianqing-secretary",
         `合并分支 ${info.branch} 到 ${info.targetBranch} 发生冲突：${fileList}`,
+        { keepTransfer: true },
       );
       this.board.openDivergence(
         "tianqing-secretary",

@@ -1,4 +1,4 @@
-import type { BoardItem, DivergencePayload } from "@keel/shared";
+import type { BoardItem, DivergencePayload, PendingEscalation } from "@keel/shared";
 import type { AutonomyContext } from "./context.ts";
 
 export class ConflictService {
@@ -70,8 +70,32 @@ export class ConflictService {
       escalationHint,
     ].join("\n");
 
-    const nextAttempts = prevAttempts + 1;
-    this.context.board.claimOwner(item.id, ownerId, "editing", { reason: "merge-conflict-auto-resolve" });
+    const { board } = this.context;
+    // Take the card back and count the attempt together, before queueing, so a repeated
+    // conflict event finds this one already in progress.
+    const started = board.atomically(() => {
+      const fresh = board.getItem(item.id);
+      if (!fresh || fresh.status !== "active" || fresh.payload.activeConflictDivergenceId === divergence.id) return null;
+      const attempts = Number(fresh.payload.conflictAttempts ?? 0) + 1;
+      if (attempts > maxAttempts) return "limit" as const;
+      const pending = fresh.payload.pendingEscalation as PendingEscalation | null | undefined;
+      // A card waiting for a higher tier member keeps waiting; its owner only fixes the merge meanwhile.
+      if (!(fresh.ownerState === "waiting" && pending && pending.from === fresh.owner)) {
+        board.claimOwner(item.id, ownerId, "editing", { reason: "merge-conflict-auto-resolve" });
+      }
+      return board.amendItem({
+        itemId: item.id,
+        actor: "tianqing-secretary",
+        payloadPatch: { activeConflictDivergenceId: divergence.id, activeConflictRunId: null, conflictAttempts: attempts },
+        reason: "conflict:auto_wake_owner",
+      });
+    });
+    if (!started) return;
+    if (started === "limit") {
+      this.escalateMergeConflict(item, divergence, `成员已尝试解决冲突 ${maxAttempts} 次，仍无法合并。已达到重试上限。`);
+      return;
+    }
+    const nextAttempts = Number(started.payload.conflictAttempts);
     let queuedRunId: string;
     try {
       const queued = this.context.runtime.enqueueRun(ownerId, prompt, {
@@ -84,19 +108,14 @@ export class ConflictService {
       queuedRunId = queued.runId;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      this.context.board.flagBlocked(item.id, "tianqing-secretary", `自动唤醒 ${ownerId} 解决合并冲突失败：${msg}`);
-      this.escalateMergeConflict(item, divergence, `自动唤醒成员 ${ownerId} 失败：${msg}`);
+      this.escalateMergeConflict(started, divergence, `自动唤醒成员 ${ownerId} 失败：${msg}`);
       return;
     }
 
-    this.context.board.amendItem({
+    board.amendItem({
       itemId: item.id,
       actor: "tianqing-secretary",
-      payloadPatch: {
-        activeConflictDivergenceId: divergence.id,
-        activeConflictRunId: queuedRunId,
-        conflictAttempts: nextAttempts,
-      },
+      payloadPatch: { activeConflictRunId: queuedRunId },
       reason: "conflict:auto_wake_owner",
     });
     this.context.board.amendItem({

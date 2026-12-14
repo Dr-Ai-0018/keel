@@ -612,7 +612,8 @@ export class BlackboardService {
     const now = nowIso();
     const nextPayload: Record<string, unknown> = {
       ...existing.payload,
-      ...(existing.payload.pendingEscalation ? { pendingEscalation: null } : {}),
+      // A submission that failed to merge still needs work, so a pending transfer stays.
+      ...(existing.payload.pendingEscalation && !options.mergeFailed ? { pendingEscalation: null } : {}),
       ...(existing.payload.reviewWait ? { reviewWait: null } : {}),
       ...(existing.payload.environmentWait ? { environmentWait: null } : {}),
       ...(existing.payload.budgetWait ? { budgetWait: null } : {}),
@@ -965,14 +966,18 @@ export class BlackboardService {
     };
   }
 
-  flagBlocked(itemId: string, actor: string, reason: string): LedgerEvent {
+  /** keepTransfer leaves a pending move to a higher tier member in place. */
+  flagBlocked(itemId: string, actor: string, reason: string, options: { keepTransfer?: boolean } = {}): LedgerEvent {
     const existing = this.getItem(itemId);
     if (!existing) {
       throw new KernelError(`Board item not found: ${itemId}`, 400, "ITEM_NOT_FOUND");
     }
+    const cleared = options.keepTransfer
+      ? "'$.environmentWait', '$.reviewWait', '$.budgetWait'"
+      : "'$.pendingEscalation', '$.environmentWait', '$.reviewWait', '$.budgetWait'";
     this.db
       .prepare(`UPDATE board_items SET owner_state = 'waiting', updated_at = ?,
-        payload = json_remove(payload, '$.pendingEscalation', '$.environmentWait', '$.reviewWait', '$.budgetWait') WHERE id = ?`)
+        payload = json_remove(payload, ${cleared}) WHERE id = ?`)
       .run(nowIso(), itemId);
     return this.appendEvent(actor, "task.blocked", { title: existing.title, reason }, itemId);
   }
