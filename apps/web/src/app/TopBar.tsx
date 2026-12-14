@@ -1,4 +1,4 @@
-import { t, localized, getLanguage, setLanguage } from "../lib/i18n";
+import { t, localized, getLanguage, setLanguage, useLanguage } from "../lib/i18n";
 import { Menu } from "@base-ui/react/menu";
 import { AlertTriangle, Gauge, GitCommitHorizontal, Languages, LayoutList, Map as MapIcon, Maximize, MoreHorizontal, Plus, RotateCcw, Target } from "lucide-react";
 import { useRef, type RefObject } from "react";
@@ -7,7 +7,9 @@ import { budgetHeadline, budgetLines, exhaustedText } from "../lib/autonomy";
 import { PRODUCT_LABEL } from "../lib/labels";
 import { LOOP_MOCK } from "../lib/transport";
 import { useSociety, type ConnectionState } from "../store/society";
+import { Chip } from "../ui/Chip";
 import { useConfirm } from "../ui/ConfirmDialog";
+import { SegmentedControl } from "../ui/SegmentedControl";
 import { Tip } from "./Tip";
 import { useNarrow, useUi } from "./ui";
 
@@ -48,8 +50,8 @@ function BudgetPill() {
   if (display.kind === "unsupported") {
     return (
       <Tip content={t("topBar.automationAndBudgetSettingsAreUnavailableOnThis")} side="bottom">
-        <span className="mr-1 inline-flex">
-          <button type="button" disabled className="flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-label text-ink-3" aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
+        <span className="inline-flex">
+          <button type="button" disabled className="status-entry text-ink-3" aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
             <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
             {t("topBar.budget")}{t("api.unavailable")}
           </button>
@@ -58,25 +60,21 @@ function BudgetPill() {
     );
   }
   const { budget, autonomy, all, text, warn, label } = display;
+  // A state with a way into its settings: icon and words, no frame. Red when spent; amber when close
+  // to the limit, since that is the point you need to look.
   return (
     <Tip content={t("topBar.openAutomationAndBudget", { value1: all })} side="bottom">
-    <button
-      type="button"
-      onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}
-      aria-label={label}
-      className={`mr-1 flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-label tabular-nums transition-colors ${
-        budget.exhausted
-          ? "border-danger bg-danger text-white hover:bg-danger/90"
-          : warn
-            ? "border-attention-line bg-attention-soft text-attention hover:border-attention"
-            : "border-line text-ink-2 hover:border-line-strong hover:text-ink"
-      }`}
-    >
-      {budget.exhausted ? <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" /> : <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />}
-      {budget.exhausted ? <b className="font-semibold">{t("autonomy.budgetExhausted")}</b> : <span>{t("secretaryDock.budget")}</span>}
-      <span className={budget.exhausted ? "text-white/85" : ""}>{budget.exhausted ? exhaustedText(budget) : text}</span>
-      {autonomy?.enabled && !budget.exhausted && <span className="rounded-full bg-intent-soft px-1.5 text-meta leading-[18px] text-intent">{t("keelTimeline.automation")}</span>}
-    </button>
+      <button
+        type="button"
+        data-budget
+        onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}
+        aria-label={label}
+        className={`status-entry ${budget.exhausted ? "font-medium text-danger" : warn ? "text-attention" : ""}`}
+      >
+        {budget.exhausted ? <AlertTriangle size={14} strokeWidth={2} aria-hidden="true" /> : <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />}
+        <span>{budget.exhausted ? `${t("autonomy.budgetExhausted")} · ${exhaustedText(budget)}` : text}</span>
+        {autonomy?.enabled && !budget.exhausted && <Chip tone="intent">{t("keelTimeline.automation")}</Chip>}
+      </button>
     </Tip>
   );
 }
@@ -93,6 +91,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
   const onCanvas = !empty && ui.view === "canvas";
   const narrow = useNarrow();
   const goalLabel = intent ? t("topBar.editProjectGoal") : t("projectGoal.setProjectGoal");
+  const language = useLanguage();
   const switchLanguage = () => setLanguage(getLanguage() === "zh" ? "en" : "zh");
   const [confirm, confirmDialog] = useConfirm();
   // Hand-placed cards are lost on reset, so ask first; with nothing moved there is nothing to lose.
@@ -117,7 +116,7 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
         <span className="text-heading font-semibold tracking-tight">Keel</span>
         {(demo || LOOP_MOCK || sample) && (
           <Tip content={LOOP_MOCK ? t("topBar.reloadToResetDemoData") : demo ? t("topBar.restartTheDemoServerToResetData") : t("topBar.thisViewUsesSampleDataActionsStillUpdate")} side="bottom">
-            <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-label font-medium leading-5 text-attention">
+            <span className="chip chip-neutral" data-demo-badge>
               {t("topBar.demoData")}
             </span>
           </Tip>
@@ -135,80 +134,79 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
         )}
       </div>
 
-      <div className="ml-auto flex shrink-0 items-center gap-1 md:max-w-full md:flex-wrap">
-        {/* On phones only the dot shows, so the words come up on hover. */}
-        <Tip content={narrow ? status.text : null} side="bottom">
-          <span className="mr-2 flex items-center gap-1.5 text-label text-ink-2 max-md:mr-1" role="status" aria-live="polite">
-            <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
-            <span className="max-md:sr-only">{status.text}</span>
-          </span>
-        </Tip>
-        {/* Wide screens: every action in the bar. Phones: the same actions behind "More". */}
+      {/*
+        Right side, in groups split by space rather than frames: states (live, budget), then actions
+        (secondary, then the primary), then quiet icon buttons, then switches (view, language).
+        The canvas-only icons stay in place, disabled, in the other views so nothing shifts.
+      */}
+      <div className="ml-auto flex shrink-0 items-center gap-4 max-md:gap-1 md:max-w-full md:flex-wrap md:gap-y-1">
         {confirmDialog}
-        <div className="flex flex-wrap items-center gap-1 max-md:hidden">
-          <Tip content={t("topBar.switchLanguage")} side="bottom">
-            <button type="button" className="btn h-8 min-h-0 px-2 font-medium" aria-label={t("topBar.switchLanguage")} onClick={switchLanguage}>
-              {t("topBar.otherLanguage")}
+        <div className="flex items-center gap-0.5" data-group="status">
+          {/* On phones only the dot shows, so the words come up on hover. */}
+          <Tip content={narrow ? status.text : null} side="bottom">
+            <span className="status-entry max-md:px-1" role="status" aria-live="polite">
+              <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
+              <span className="max-md:sr-only">{status.text}</span>
+            </span>
+          </Tip>
+          <span className="contents max-md:hidden">
+            <BudgetPill />
+          </span>
+        </div>
+        {/* Wide screens: every action in the bar. Phones: the same actions behind "More". */}
+        {canEdit && (
+          <div className="flex items-center gap-2 max-md:hidden" data-group="actions">
+            <button type="button" className="btn" onClick={(event) => ui.openGoal(event.currentTarget)}>
+              {goalLabel}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
+              <Plus size={15} strokeWidth={2} aria-hidden="true" />
+              {t("projectGoal.newTask")}
+            </button>
+          </div>
+        )}
+        <div className="flex items-center gap-0.5 max-md:hidden" data-group="tools">
+          <Tip content={onCanvas ? t("topBar.fitCanvas") : null} side="bottom">
+            <button type="button" className="btn btn-quiet btn-icon" disabled={!onCanvas} aria-label={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
+              <Maximize size={16} strokeWidth={1.75} />
             </button>
           </Tip>
-          <BudgetPill />
-          {canEdit && (
-            <>
-              <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
-                {goalLabel}
-              </button>
-              <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
-                <Plus size={15} strokeWidth={2} aria-hidden="true" />
-                {t("projectGoal.newTask")}
-              </button>
-            </>
-          )}
-          {onCanvas && (
-            <>
-              <Tip content={t("topBar.fitCanvas")} side="bottom">
-                <button type="button" className="icon-btn" aria-label={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
-                  <Maximize size={16} strokeWidth={1.75} />
-                </button>
-              </Tip>
-              <Tip content={t("topBar.resetLayout")} side="bottom">
-                <button type="button" className="icon-btn" aria-label={t("topBar.resetLayout")} onClick={() => void resetLayout()}>
-                  <RotateCcw size={16} strokeWidth={1.75} />
-                </button>
-              </Tip>
-            </>
-          )}
+          <Tip content={onCanvas ? t("topBar.resetLayout") : null} side="bottom">
+            <button type="button" className="btn btn-quiet btn-icon" disabled={!onCanvas} aria-label={t("topBar.resetLayout")} onClick={() => void resetLayout()}>
+              <RotateCcw size={16} strokeWidth={1.75} />
+            </button>
+          </Tip>
         </div>
-        <div className="ml-1 flex rounded-[var(--radius-control)] border border-line p-0.5 max-md:ml-0" role="group" aria-label={t("topBar.views")}>
-          {(
-            [
-              ["canvas", t("topBar.canvas"), MapIcon],
-              ["keel", PRODUCT_LABEL.roadmap, GitCommitHorizontal],
-              ["list", t("topBar.list"), LayoutList],
-            ] as const
-          ).map(([value, label, Icon]) => {
-            const button = (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={ui.view === value}
-                onClick={() => ui.setView(value)}
-                className={`flex h-7 items-center gap-1 rounded-[6px] px-2 text-body ${
-                  ui.view === value ? "bg-ink/[0.07] text-ink" : "text-ink-3 hover:text-ink"
-                }`}
-              >
-                <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
-                <span className="max-md:sr-only">{label}</span>
-              </button>
-            );
-            // On phones only the icon shows, so name it on hover; on wide screens the word is already there.
-            return narrow ? (
-              <Tip key={value} content={label} side="bottom">
-                {button}
-              </Tip>
-            ) : (
-              button
-            );
-          })}
+        <div className="flex items-center gap-2" data-group="switches">
+          <SegmentedControl
+            aria-label={t("topBar.views")}
+            value={ui.view}
+            onChange={ui.setView}
+            segments={(
+              [
+                ["canvas", t("topBar.canvas"), MapIcon],
+                ["keel", PRODUCT_LABEL.roadmap, GitCommitHorizontal],
+                ["list", t("topBar.list"), LayoutList],
+              ] as const
+            ).map(([value, label, Icon]) => ({
+              value,
+              icon: <Icon size={14} strokeWidth={1.75} aria-hidden="true" />,
+              label: <span className="max-md:sr-only">{label}</span>,
+              // On phones only the icon shows, so name it on hover; on wide screens the word is already there.
+              wrap: narrow ? (button) => <Tip content={label} side="bottom">{button as React.ReactElement}</Tip> : undefined,
+            }))}
+          />
+          <span className="max-md:hidden">
+            <SegmentedControl
+              aria-label={t("topBar.language")}
+              value={language}
+              onChange={setLanguage}
+              segments={[
+                { value: "zh", label: "中", ariaLabel: "中文" },
+                { value: "en", label: "EN", ariaLabel: "English" },
+              ]}
+            />
+          </span>
         </div>
         <MoreMenu
           canvas={canvas}
@@ -251,7 +249,7 @@ function MoreMenu({
     <Menu.Root>
       <Menu.Trigger
         ref={trigger}
-        className="icon-btn relative md:hidden"
+        className="btn btn-quiet btn-icon relative md:hidden"
         aria-label={exhausted ? `${t("topBar.more")}${t("common.separator")}${budget.label}` : t("topBar.more")}
       >
         <MoreHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />

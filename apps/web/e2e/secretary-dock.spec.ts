@@ -44,7 +44,7 @@ test("the assistant lists what waits on you one line each, grouped by kind, and 
   await expect(page.getByRole("dialog", { name: APPROVALS[0] })).toBeVisible();
 
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "切换到英文" }).click();
+  await page.getByRole("group", { name: "界面语言" }).getByRole("button", { name: "English" }).click();
   const dockEn = page.getByRole("complementary", { name: "Scheduling assistant" });
   await expect(dockEn.getByRole("button").first()).toContainText(/\d+ waiting on you/);
   await expect(dockEn.getByRole("button").first()).not.toContainText("Active members");

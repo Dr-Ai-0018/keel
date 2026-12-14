@@ -24,7 +24,7 @@ test("the member panel explains a login pause in both languages", async ({ page 
   await page.getByRole("button", { name: /Codex/ }).first().click();
   await expect(page.getByRole("dialog")).toContainText("暂时不可用：请在终端登录");
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "切换到英文" }).click();
+  await page.getByRole("group", { name: "界面语言" }).getByRole("button", { name: "English" }).click();
   await page.getByRole("button", { name: /Codex/ }).first().click();
   await expect(page.getByRole("dialog")).toContainText("Temporarily unavailable: sign in");
 });

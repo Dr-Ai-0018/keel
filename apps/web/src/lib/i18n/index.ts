@@ -14,8 +14,8 @@ function initialLanguage(): Language {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "zh" || saved === "en") return saved;
   } catch {}
-  const browser = navigator.languages?.[0] ?? navigator.language;
-  return browser.toLowerCase().startsWith("zh") ? "zh" : "en";
+  // Chinese until someone picks English: the people using it read Chinese even in an English browser.
+  return "zh";
 }
 
 let language = initialLanguage();
