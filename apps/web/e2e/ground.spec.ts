@@ -121,7 +121,10 @@ async function nearestTask(page: Page): Promise<string> {
 
 test("the first view keeps the goal and what waits on you, follows the window until moved, and comes back on request", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.goto("/");
+  // The first view follows the board. The shared demo kernel changes while this test runs (its own
+  // timer, other tests' writes), and then the right first view at the end is a different one.
+  // The in-page sample project belongs to this page alone, so the two views stay comparable.
+  await page.goto("/?loop=mock");
   await waitLive(page);
   const viewport = page.locator(".react-flow__viewport");
   await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
