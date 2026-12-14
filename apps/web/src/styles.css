@@ -163,6 +163,10 @@
   zoom: var(--title-scale, 1);
   -webkit-line-clamp: 1;
 }
+/* The goal's title grows by the same factor, so it stays a size above the task titles. */
+[data-level="overview"] .keel-goal-title {
+  zoom: var(--title-scale, 1);
+}
 /* A card that changes place (gets stuck, is finished) slides there instead of jumping. */
 .keel-ground .react-flow__node:not(.dragging) {
   transition: transform 450ms cubic-bezier(0.2, 0.7, 0.2, 1);

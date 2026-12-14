@@ -29,7 +29,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
         <span>{t("intentNode.projectGoal")}</span>
         <span className="ml-auto font-normal text-ink-3 tabular-nums">v{formatNumber(versions)}</span>
       </div>
-      <div className="mt-1.5 text-title leading-snug font-semibold text-ink">{item.title}</div>
+      <div className="keel-goal-title mt-1.5 text-title leading-snug font-semibold text-ink">{item.title}</div>
       {item.summary && <p className="mt-1.5 line-clamp-3 text-body leading-relaxed text-ink-2">{item.summary}</p>}
       <div className="mt-2.5 text-label text-ink-3">
         {t("intentNode.setBy", { author: actorName(item.author), time: relativeTime(item.createdAt) })}

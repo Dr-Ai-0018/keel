@@ -302,11 +302,16 @@ export function SocietyCanvas({
 
   const ui = useUi();
   const paneRef = useRef<HTMLDivElement>(null);
-  /** Zoomed far out, the words that matter (status, why it is stuck) are scaled back up to stay readable. */
+  /**
+   * Zoomed far out, the words that matter (status, why it is stuck, titles) are scaled back up,
+   * only as far as it takes to stay readable: about 10px on screen and no bigger, so a card
+   * a little zoomed out still looks like a card, and only the far view gets much help.
+   */
   const keyScale = useCallback((zoom: number) => {
-    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));
-    // Titles are longer, so they grow less and still fit the card.
-    paneRef.current?.style.setProperty("--title-scale", String(Math.min(2, Math.max(1, 1 / zoom))));  }, []);
+    const upTo = (px: number, natural: number, max: number) => String(Math.min(max, Math.max(1, px / (natural * zoom))));
+    paneRef.current?.style.setProperty("--key-scale", upTo(10, 11, 2.5));
+    paneRef.current?.style.setProperty("--title-scale", upTo(10.5, 15, 2));
+  }, []);
   /**
    * The room taken by what floats over the ground: the assistant in the top-right corner
    * and the member bar in the bottom-left. Each gives up whichever strip costs less
@@ -376,7 +381,9 @@ export function SocietyCanvas({
     const near = (r: { x: number; y: number; w: number; h: number }) => Math.hypot(r.x + r.w / 2, r.y + r.h / 2);
     const wanted: Array<{ tier: number; rect: ReturnType<typeof box> }> = [];
     for (const node of cards) if (node !== goal && tier(node) > 0) wanted.push({ tier: tier(node), rect: box(node) });
-    const rest = all.find((node) => node.type === "rest") as RestNodeType | undefined;
+    // On a phone the member bar already shows everyone; the idle area would only pull the
+    // view sideways and cut a column of cards in half.
+    const rest = narrow ? undefined : (all.find((node) => node.type === "rest") as RestNodeType | undefined);
     if (rest) wanted.push({ tier: 2, rect: { ...rest.position, w: rest.data.w, h: rest.data.h } });
     wanted.sort((a, b) => a.tier - b.tier || near(a.rect) - near(b.rect));
     // Without a goal, frame the cards nearest the middle instead.
@@ -385,10 +392,13 @@ export function SocietyCanvas({
     const width = pane.clientWidth;
     const height = pane.clientHeight;
     const edge = narrow ? 16 : 32;
+    // On a phone the side margin is smaller than the gap between two columns of cards,
+    // so the next column is fully off screen rather than showing a sliver.
+    const side = narrow ? 8 : edge;
     // Keep clear of the assistant, the member bar, the zoom buttons and the map.
     const room = insets();
-    const left = Math.max(edge, room.left);
-    const right = Math.max(edge, room.right);
+    const left = Math.max(side, room.left);
+    const right = Math.max(side, room.right);
     const top = Math.max(edge, room.top);
     const bottom = Math.max(edge, room.bottom);
     const roomW = Math.max(1, width - left - right);
@@ -409,7 +419,19 @@ export function SocietyCanvas({
     const frameH = frame.y1 - frame.y0;
     const zoom = Math.max(minZoom, Math.min(maxZoom, roomW / frameW, roomH / frameH));
     // Centred in the free room; if even the goal alone is too big, its top-left corner stays in view.
-    const x = frameW * zoom <= roomW ? left + (roomW - frameW * zoom) / 2 - frame.x0 * zoom : left - frame.x0 * zoom;
+    let x = frameW * zoom <= roomW ? left + (roomW - frameW * zoom) / 2 - frame.x0 * zoom : left - frame.x0 * zoom;
+    if (frameW * zoom < roomW - 1) {
+      // Room to spare across: slide within it so no card is left cut in half at a side.
+      const boxes = cards.map(box);
+      const cut = (at: number) =>
+        boxes.filter((b) => {
+          const l = at + b.x * zoom;
+          const r = at + (b.x + b.w) * zoom;
+          return (l < 0 && r > 0) || (l < width && r > width);
+        }).length;
+      const options = [x, left - frame.x0 * zoom, width - right - frame.x1 * zoom];
+      x = options.reduce((best, at) => (cut(at) < cut(best) ? at : best), x);
+    }
     const y = frameH * zoom <= roomH ? top + (roomH - frameH * zoom) / 2 - frame.y0 * zoom : top - frame.y0 * zoom;
     return { x, y, zoom };
   }, [insets, narrow, stages]);

@@ -142,6 +142,22 @@ test.describe("on a phone", () => {
     // Not shrunk past reading.
     const zoom = Number(/scale\(([\d.]+)\)/.exec((await page.locator(".react-flow__viewport").getAttribute("style")) ?? "")![1]);
     expect(zoom).toBeGreaterThanOrEqual(0.45);
+    // Card titles are helped up to readable, not blown up past the goal's own title.
+    const onScreen = (selector: string) =>
+      page.locator(selector).first().evaluate((el) => parseFloat(getComputedStyle(el).fontSize) * el.getBoundingClientRect().width / el.clientWidth);
+    const task = await onScreen(".react-flow__node-item .keel-title");
+    const goal = await onScreen(".react-flow__node-intent .keel-goal-title");
+    expect(task).toBeGreaterThanOrEqual(9.5);
+    expect(task).toBeLessThanOrEqual(11.5);
+    expect(goal).toBeGreaterThan(task);
+    // No card is left cut in half at either side.
+    const cut = await page.locator(".react-flow__node-item").evaluateAll((els) => {
+      const pane = document.querySelector(".react-flow")!.getBoundingClientRect();
+      return els
+        .map((el) => el.getBoundingClientRect())
+        .filter((r) => (r.left < pane.left && r.right > pane.left) || (r.left < pane.right && r.right > pane.right)).length;
+    });
+    expect(cut).toBe(0);
   });
 });
 
