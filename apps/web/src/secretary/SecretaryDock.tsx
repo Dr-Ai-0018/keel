@@ -3,7 +3,7 @@ import type { SecretaryBriefing } from "@keel/shared";
 import { AlertTriangle, Bot, ChevronDown, ChevronUp, Eye, Gauge, GitFork, ListChecks, Sparkles } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { useUi } from "../app/ui";
+import { useNarrow, useUi } from "../app/ui";
 import { api } from "../lib/api";
 import { briefingText, budgetReasonText } from "../lib/autonomy";
 import { PRODUCT_LABEL, actorName, relativeTime } from "../lib/labels";
@@ -40,6 +40,7 @@ export function SecretaryDock({ hidden }: { hidden: boolean }) {
   // null = follow the briefings (folded when quiet); a boolean is the human's own choice.
   const [userFolded, setUserFolded] = useState<boolean | null>(null);
   const bodyId = useId();
+  const narrow = useNarrow();
 
   const open = useMemo(
     () => briefings.filter((b) => b.status === "open").sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
@@ -58,7 +59,8 @@ export function SecretaryDock({ hidden }: { hidden: boolean }) {
     seen.current = pending;
   }, [pending]);
   if (hidden) return null;
-  const folded = userFolded ?? (pending === 0 && connection !== "offline");
+  // On a phone the open dock covers most of the screen: it stays a pill with its count until tapped.
+  const folded = userFolded ?? (narrow || (pending === 0 && connection !== "offline"));
   const status = connection === "offline" ? t("secretaryDock.disconnected") : pending > 0 ? t("secretaryDock.pendingItems", { value1: pending }) : t("secretaryDock.nothingPending");
 
   const acknowledge = async (briefing: SecretaryBriefing) => {

@@ -107,6 +107,7 @@ export const en = {
   "topBar.views": "Views",
   "topBar.canvas": "Canvas",
   "topBar.list": "List",
+  "topBar.more": "More",
   "scene.overviewProjectSummary": "Overview · project summary",
   "scene.progressTaskStatus": "Progress · task status",
   "scene.detailOutputsAndDiscussion": "Detail · outputs and discussion",

@@ -16,7 +16,7 @@ import { KeelTimeline } from "../timeline/KeelTimeline";
 import { ListView } from "../views/ListView";
 import { EmptyProject, ProjectGoalSheet } from "./ProjectGoal";
 import { TopBar } from "./TopBar";
-import { UiContext, type ActivityTarget, type UiActions, type View } from "./ui";
+import { UiContext, isNarrow, type ActivityTarget, type UiActions, type View } from "./ui";
 
 type Overlay =
   | { kind: "item"; id: string; returnFocus: HTMLElement | null }
@@ -37,7 +37,7 @@ export function App() {
   const [view, setView] = useState<View>(() => {
     // ?keel=… opens straight into the keel view (sample data, demos, e2e).
     if (new URLSearchParams(window.location.search).has("keel")) return "keel";
-    return window.matchMedia("(max-width: 767px)").matches ? "list" : "canvas";
+    return isNarrow() ? "list" : "canvas";
   });
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);

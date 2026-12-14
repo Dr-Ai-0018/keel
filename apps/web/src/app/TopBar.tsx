@@ -1,6 +1,7 @@
 import { t, localized, getLanguage, setLanguage } from "../lib/i18n";
-import { AlertTriangle, Gauge, GitCommitHorizontal, LayoutList, Map as MapIcon, Maximize, Plus, RotateCcw } from "lucide-react";
-import type { RefObject } from "react";
+import { Menu } from "@base-ui/react/menu";
+import { AlertTriangle, Gauge, GitCommitHorizontal, Languages, LayoutList, Map as MapIcon, Maximize, MoreHorizontal, Plus, RotateCcw, Target } from "lucide-react";
+import { useRef, type RefObject } from "react";
 import type { CanvasApi } from "../canvas/SocietyCanvas";
 import { budgetHeadline, budgetLines, exhaustedText } from "../lib/autonomy";
 import { PRODUCT_LABEL } from "../lib/labels";
@@ -15,23 +16,12 @@ const CONNECTION: Record<ConnectionState, { dot: string; text: string }> = local
   offline: { dot: "bg-danger", text: t("topBar.projectOffline") },
 }));
 
-/**
- * Always on: "已用 / 上限" for the limit closest to running out, and the way into the autonomy settings.
- * Out of budget it turns red and says so; unavailable controls are disabled.
- */
-function BudgetPill() {
-  const ui = useUi();
+/** What the budget control says, shared by the pill on wide screens and the "More" menu on phones. */
+function useBudgetDisplay() {
   const support = useSociety((s) => s.autonomySupport);
   const budget = useSociety((s) => s.budget);
   const autonomy = useSociety((s) => s.autonomy);
-  if (support === "no") {
-    return (
-      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-label text-ink-3" title={t("topBar.automationAndBudgetSettingsAreUnavailableOnThis")} aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
-        <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
-        {t("topBar.budget")}{t("api.unavailable")}
-      </button>
-    );
-  }
+  if (support === "no") return { kind: "unsupported" as const };
   if (!budget) return null;
   const head = budgetHeadline(budget);
   const all = budgetLines(budget)
@@ -39,12 +29,35 @@ function BudgetPill() {
     .join(t("common.semicolon"));
   const text = head.unlimited ? t("topBar.usedUnlimited", { value1: head.used }) : `${head.label} ${head.used} / ${head.limit}`;
   const warn = !budget.exhausted && head.ratio !== null && head.ratio >= 0.8;
+  const label = budget.exhausted
+    ? t("topBar.budgetExhaustedOpenAutomationAndBudget", { value1: exhaustedText(budget) })
+    : t("topBar.budgetOpenAutomationAndBudget", { value1: text, value2: autonomy?.enabled ? t("topBar.automationEnabled") : "" });
+  return { kind: "budget" as const, budget, autonomy, all, text, warn, label };
+}
+
+/**
+ * Always on: "已用 / 上限" for the limit closest to running out, and the way into the autonomy settings.
+ * Out of budget it turns red and says so; unavailable controls are disabled.
+ */
+function BudgetPill() {
+  const ui = useUi();
+  const display = useBudgetDisplay();
+  if (!display) return null;
+  if (display.kind === "unsupported") {
+    return (
+      <button type="button" disabled className="mr-1 flex h-8 items-center gap-1.5 rounded-full border border-dashed border-line-strong px-2.5 text-label text-ink-3" title={t("topBar.automationAndBudgetSettingsAreUnavailableOnThis")} aria-label={t("topBar.automationAndBudget", { value1: t("api.unavailable") })}>
+        <Gauge size={14} strokeWidth={1.75} aria-hidden="true" />
+        {t("topBar.budget")}{t("api.unavailable")}
+      </button>
+    );
+  }
+  const { budget, autonomy, all, text, warn, label } = display;
   return (
     <button
       type="button"
       onClick={(event) => ui.openSettings({ returnFocus: event.currentTarget })}
       title={t("topBar.openAutomationAndBudget", { value1: all })}
-      aria-label={budget.exhausted ? t("topBar.budgetExhaustedOpenAutomationAndBudget", { value1: exhaustedText(budget) }) : t("topBar.budgetOpenAutomationAndBudget", { value1: text, value2: autonomy?.enabled ? t("topBar.automationEnabled") : "" })}
+      aria-label={label}
       className={`mr-1 flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-label tabular-nums transition-colors ${
         budget.exhausted
           ? "border-danger bg-danger text-white hover:bg-danger/90"
@@ -69,10 +82,14 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
   const items = useSociety((s) => s.items);
   const intent = [...items.values()].find((item) => item.zone === "intent" && item.status === "active");
   const status = CONNECTION[connection];
+  const canEdit = connection === "live" && !empty && !sample;
+  const onCanvas = !empty && ui.view === "canvas";
+  const goalLabel = intent ? t("topBar.editProjectGoal") : t("projectGoal.setProjectGoal");
+  const switchLanguage = () => setLanguage(getLanguage() === "zh" ? "en" : "zh");
 
   return (
-    <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-surface/80 px-4 py-1.5 backdrop-blur-sm">
-      <div className="flex min-w-48 flex-1 items-center gap-2.5">
+    <header className="flex min-h-12 shrink-0 items-center gap-x-3 gap-y-1 border-b border-line bg-surface/80 px-4 py-1.5 backdrop-blur-sm max-md:gap-x-2 max-md:px-3 md:flex-wrap">
+      <div className="flex min-w-0 flex-1 items-center gap-2.5 max-md:gap-2 md:min-w-48">
         <span className="text-heading font-semibold tracking-tight">Keel</span>
         {(demo || LOOP_MOCK || sample) && (
           <span className="shrink-0 rounded-full border border-attention-line bg-attention-soft px-2 text-label font-medium leading-5 text-attention"
@@ -92,49 +109,52 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
         )}
       </div>
 
-      <div className="ml-auto flex max-w-full flex-wrap items-center gap-1">
-        <span className="mr-2 flex items-center gap-1.5 text-label text-ink-2" role="status" aria-live="polite">
+      <div className="ml-auto flex shrink-0 items-center gap-1 md:max-w-full md:flex-wrap">
+        <span className="mr-2 flex items-center gap-1.5 text-label text-ink-2 max-md:mr-1" role="status" aria-live="polite" title={status.text}>
           <span className={`size-1.5 rounded-full ${status.dot}`} aria-hidden="true" />
-          {status.text}
+          <span className="max-md:sr-only">{status.text}</span>
         </span>
-        <button
-          type="button"
-          className="btn h-8 min-h-0 px-2 font-medium"
-          aria-label={t("topBar.switchLanguage")}
-          title={t("topBar.switchLanguage")}
-          onClick={() => setLanguage(getLanguage() === "zh" ? "en" : "zh")}
-        >
-          {t("topBar.otherLanguage")}
-        </button>
-        <BudgetPill />
-        {connection === "live" && !empty && !sample && (
-          <>
-            <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
-              {intent ? t("topBar.editProjectGoal") : t("projectGoal.setProjectGoal")}
-            </button>
-            <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
-              <Plus size={15} strokeWidth={2} aria-hidden="true" />
-              {t("projectGoal.newTask")}
-            </button>
-          </>
-        )}
-        {!empty && ui.view === "canvas" && (
-          <>
-            <button type="button" className="icon-btn" aria-label={t("topBar.fitCanvas")} title={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
-              <Maximize size={16} strokeWidth={1.75} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              aria-label={t("topBar.resetLayout")}
-              title={t("topBar.resetLayout")}
-              onClick={() => canvas.current?.resetLayout()}
-            >
-              <RotateCcw size={16} strokeWidth={1.75} />
-            </button>
-          </>
-        )}
-        <div className="ml-1 flex rounded-[var(--radius-control)] border border-line p-0.5" role="group" aria-label={t("topBar.views")}>
+        {/* Wide screens: every action in the bar. Phones: the same actions behind "More". */}
+        <div className="flex flex-wrap items-center gap-1 max-md:hidden">
+          <button
+            type="button"
+            className="btn h-8 min-h-0 px-2 font-medium"
+            aria-label={t("topBar.switchLanguage")}
+            title={t("topBar.switchLanguage")}
+            onClick={switchLanguage}
+          >
+            {t("topBar.otherLanguage")}
+          </button>
+          <BudgetPill />
+          {canEdit && (
+            <>
+              <button type="button" className="btn h-8 min-h-0 px-2.5" onClick={(event) => ui.openGoal(event.currentTarget)}>
+                {goalLabel}
+              </button>
+              <button type="button" className="btn mr-1 h-8 min-h-0 px-2.5" onClick={(event) => ui.openCreate({ returnFocus: event.currentTarget })}>
+                <Plus size={15} strokeWidth={2} aria-hidden="true" />
+                {t("projectGoal.newTask")}
+              </button>
+            </>
+          )}
+          {onCanvas && (
+            <>
+              <button type="button" className="icon-btn" aria-label={t("topBar.fitCanvas")} title={t("topBar.fitCanvas")} onClick={() => canvas.current?.overview()}>
+                <Maximize size={16} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={t("topBar.resetLayout")}
+                title={t("topBar.resetLayout")}
+                onClick={() => canvas.current?.resetLayout()}
+              >
+                <RotateCcw size={16} strokeWidth={1.75} />
+              </button>
+            </>
+          )}
+        </div>
+        <div className="ml-1 flex rounded-[var(--radius-control)] border border-line p-0.5 max-md:ml-0" role="group" aria-label={t("topBar.views")}>
           {(
             [
               ["canvas", t("topBar.canvas"), MapIcon],
@@ -147,16 +167,117 @@ export function TopBar({ canvas, empty }: { canvas: RefObject<CanvasApi | null>;
               type="button"
               aria-pressed={ui.view === value}
               onClick={() => ui.setView(value)}
+              title={label}
               className={`flex h-7 items-center gap-1 rounded-[6px] px-2 text-body ${
                 ui.view === value ? "bg-ink/[0.07] text-ink" : "text-ink-3 hover:text-ink"
               }`}
             >
               <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
-              {label}
+              <span className="max-md:sr-only">{label}</span>
             </button>
           ))}
         </div>
+        <MoreMenu
+          canvas={canvas}
+          canEdit={canEdit}
+          onCanvas={onCanvas}
+          goalLabel={goalLabel}
+          onSwitchLanguage={switchLanguage}
+        />
       </div>
     </header>
+  );
+}
+
+const MENU_ITEM =
+  "flex w-full cursor-default items-center gap-2.5 rounded-[6px] px-2.5 py-2 text-left text-body text-ink outline-none data-[disabled]:text-ink-3 data-[highlighted]:bg-ink/[0.06]";
+
+/** Phones only: the bar's actions in one menu, so the bar stays a single row. */
+function MoreMenu({
+  canvas,
+  canEdit,
+  onCanvas,
+  goalLabel,
+  onSwitchLanguage,
+}: {
+  canvas: RefObject<CanvasApi | null>;
+  canEdit: boolean;
+  onCanvas: boolean;
+  goalLabel: string;
+  onSwitchLanguage: () => void;
+}) {
+  const ui = useUi();
+  const budget = useBudgetDisplay();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const exhausted = budget?.kind === "budget" && budget.budget.exhausted;
+  const warn = budget?.kind === "budget" && budget.warn;
+  return (
+    <Menu.Root>
+      <Menu.Trigger
+        ref={trigger}
+        className="icon-btn relative md:hidden"
+        aria-label={exhausted ? `${t("topBar.more")}${t("common.separator")}${budget.label}` : t("topBar.more")}
+        title={t("topBar.more")}
+      >
+        <MoreHorizontal size={18} strokeWidth={1.75} aria-hidden="true" />
+        {(exhausted || warn) && (
+          <span aria-hidden="true" className={`absolute top-1 right-1 size-2 rounded-full border border-surface ${exhausted ? "bg-danger" : "bg-attention"}`} />
+        )}
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-50">
+          <Menu.Popup className="panel min-w-56 max-w-[calc(100vw-24px)] p-1 shadow-[var(--shadow-float)] outline-none">
+            <Menu.Item className={MENU_ITEM} onClick={onSwitchLanguage}>
+              <Languages size={15} strokeWidth={1.75} aria-hidden="true" />
+              {t("topBar.switchLanguage")}
+            </Menu.Item>
+            {budget?.kind === "unsupported" && (
+              <Menu.Item className={MENU_ITEM} disabled>
+                <Gauge size={15} strokeWidth={1.75} aria-hidden="true" />
+                {t("topBar.budget")}
+                {t("api.unavailable")}
+              </Menu.Item>
+            )}
+            {budget?.kind === "budget" && (
+              <Menu.Item
+                className={`${MENU_ITEM} ${exhausted ? "text-danger" : warn ? "text-attention" : ""}`}
+                aria-label={budget.label}
+                onClick={() => ui.openSettings({ returnFocus: trigger.current })}
+              >
+                {exhausted ? <AlertTriangle size={15} strokeWidth={2} aria-hidden="true" /> : <Gauge size={15} strokeWidth={1.75} aria-hidden="true" />}
+                <span className="min-w-0 truncate tabular-nums">
+                  {exhausted ? `${t("autonomy.budgetExhausted")} · ${exhaustedText(budget.budget)}` : `${t("secretaryDock.budget")} ${budget.text}`}
+                </span>
+              </Menu.Item>
+            )}
+            {canEdit && (
+              <>
+                <Menu.Item className={MENU_ITEM} onClick={() => trigger.current && ui.openGoal(trigger.current)}>
+                  <Target size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {goalLabel}
+                </Menu.Item>
+                <Menu.Item className={MENU_ITEM} onClick={() => ui.openCreate({ returnFocus: trigger.current })}>
+                  <Plus size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {t("projectGoal.newTask")}
+                </Menu.Item>
+              </>
+            )}
+            {onCanvas && (
+              <>
+                <Menu.Separator className="my-1 h-px bg-line" />
+                <Menu.Item className={MENU_ITEM} onClick={() => canvas.current?.overview()}>
+                  <Maximize size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {t("topBar.fitCanvas")}
+                </Menu.Item>
+                <Menu.Item className={MENU_ITEM} onClick={() => canvas.current?.resetLayout()}>
+                  <RotateCcw size={15} strokeWidth={1.75} aria-hidden="true" />
+                  {t("topBar.resetLayout")}
+                </Menu.Item>
+              </>
+            )}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
   );
 }

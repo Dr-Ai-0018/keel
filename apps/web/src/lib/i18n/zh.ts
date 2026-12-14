@@ -105,6 +105,7 @@ export const zh = {
   "topBar.views": "视图",
   "topBar.canvas": "画布",
   "topBar.list": "列表",
+  "topBar.more": "更多",
   "scene.overviewProjectSummary": "全景 · 查看项目概况",
   "scene.progressTaskStatus": "近景 · 查看进展",
   "scene.detailOutputsAndDiscussion": "详情 · 查看产出与讨论",

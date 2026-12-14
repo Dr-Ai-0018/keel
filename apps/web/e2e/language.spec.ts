@@ -50,8 +50,16 @@ test.describe("browser preference", () => {
     await page.goto("/?loop=mock");
     await expect(page.getByRole("heading", { name: "Members" })).toBeVisible();
     await expectEnglish(page);
-    await page.getByRole("button", { name: "Switch to Chinese" }).click();
+    // On a phone the bar is one row: language, budget and the other actions sit under "More".
+    const header = page.getByRole("banner");
+    expect((await header.boundingBox())?.height).toBeLessThanOrEqual(56);
+    await header.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Switch to Chinese" }).click();
     await page.reload();
     await expect(page.getByRole("button", { name: "列表", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // The assistant starts folded so it does not cover the list.
+    await expect(page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first()).toHaveAttribute("aria-expanded", "false");
+    await page.getByRole("button", { name: "画布", exact: true }).click();
+    await expect(page.locator(".react-flow__minimap")).toHaveCount(0);
   });
 });

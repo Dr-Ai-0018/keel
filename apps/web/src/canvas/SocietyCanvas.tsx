@@ -18,7 +18,7 @@ import {
   type Viewport,
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { prefersReducedMotion, useUi } from "../app/ui";
+import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
 import { useSociety } from "../store/society";
 import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
@@ -93,6 +93,7 @@ export function SocietyCanvas({
   const briefings = useSociety((s) => s.briefings);
   const running = useSociety((s) => s.running);
   const language = useLanguage();
+  const narrow = useNarrow();
   const flow = useReactFlow();
 
   const [hovered, setHovered] = useState<string | null>(null);
@@ -277,7 +278,7 @@ export function SocietyCanvas({
         const rect = flow.getNodesBounds([goal]);
         const right = (rect.x + rect.width) * zoom;
         x = Math.max(edge - rect.x * zoom, Math.min(x, width - edge - right));
-        const aboveMap = x + right > width - MINIMAP_STYLE.width - edge;
+        const aboveMap = !narrow && x + right > width - MINIMAP_STYLE.width - edge;
         const bottom = height - edge - (aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin : 0);
         y = Math.max(edge - rect.y * zoom, Math.min(y, bottom - (rect.y + rect.height) * zoom));
       }
@@ -396,7 +397,8 @@ export function SocietyCanvas({
           <Controls position="bottom-left" showInteractive={false} showFitView={false} aria-label={t("societyCanvas.canvasControls")}>
 
           </Controls>
-          <MiniMap
+          {/* On a phone the map would cover a third of the ground; zoom and pan do its job. */}
+          {!narrow && <MiniMap
             position="bottom-right"
             pannable
             zoomable
@@ -405,7 +407,7 @@ export function SocietyCanvas({
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={MINIMAP_STYLE}
-          />
+          />}
           <AgentLayer members={members} spots={spots} />
           <PulseLayer resolver={resolver} />
           {children}

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 
 export type View = "canvas" | "keel" | "list";
 export type ActivityTarget = { kind: "item" | "agent"; id: string };
@@ -31,6 +31,26 @@ export function useUi(): UiActions {
   const ui = useContext(UiContext);
   if (!ui) throw new Error("useUi must be used inside <UiContext>");
   return ui;
+}
+
+/** Same breakpoint as Tailwind's `md`: below it the workspace is laid out for a phone. */
+const NARROW_QUERY = "(max-width: 767px)";
+
+export function isNarrow(): boolean {
+  return typeof window !== "undefined" && window.matchMedia(NARROW_QUERY).matches;
+}
+
+/** Whether the window is phone-width right now; follows resizes and rotation. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(
+    (onChange) => {
+      const query = window.matchMedia(NARROW_QUERY);
+      query.addEventListener("change", onChange);
+      return () => query.removeEventListener("change", onChange);
+    },
+    isNarrow,
+    () => false,
+  );
 }
 
 export function prefersReducedMotion(): boolean {
