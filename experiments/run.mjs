@@ -103,11 +103,23 @@ export async function prepareWorkspace(projectDir, cwd) {
   };
 }
 
-async function request(baseUrl, method, route, body, timeoutMs = 5_000) {
-  const response = await fetch(baseUrl + route, {
+// The kernel can pause for a few seconds during Git work and then drop idle keep-alive
+// connections; a read that hits one of those is safe to send again.
+async function send(url, init, retries) {
+  try {
+    return await fetch(url, init);
+  } catch (error) {
+    if (retries <= 0 || error?.name !== "TypeError") throw error;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    return send(url, init, retries - 1);
+  }
+}
+
+async function request(baseUrl, method, route, body, timeoutMs = 30_000) {
+  const response = await send(baseUrl + route, {
     method, signal: AbortSignal.timeout(timeoutMs),
     ...(body === undefined ? {} : { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-  });
+  }, method === "GET" ? 2 : 0);
   const data = await response.json();
   if (!response.ok) {
     const error = new Error(`${method} ${route} 返回 HTTP ${response.status}`);
@@ -140,7 +152,7 @@ export function launchKernel(cwd, configPath, options) {
       KEEL_RUN_TIMEOUT_MS: String(options.timeoutMs),
     },
     execArgv: [], detached: process.platform !== "win32",
-    stdio: ["ignore", "ignore", "ignore", "ipc"],
+    stdio: process.env.KEEL_EXP_KERNEL_OUTPUT === "1" ? ["ignore", "inherit", "inherit", "ipc"] : ["ignore", "ignore", "ignore", "ipc"],
   });
   const exited = new Promise((resolve) => {
     child.once("error", () => resolve({ error: true }));

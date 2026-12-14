@@ -201,7 +201,7 @@ if (isMain(import.meta.url)) {
       if (metadata.outcome !== "completed") process.exitCode = 2;
     }
   } catch (error) {
-    console.error(error.cmd ? "克隆失败，请检查本地仓库及其提交。" : error.message);
+    console.error(error.cmd ? "克隆失败，请检查本地仓库及其提交。" : error.message, error.cause?.code ?? error.cause?.message ?? "");
     process.exitCode = 1;
   }
 }
