@@ -3,6 +3,7 @@ import { createContext, useContext } from "react";
 import type { AgentDescriptor, BoardItem, SecretaryBriefing } from "@keel/shared";
 import type { AgentRun } from "../store/society";
 import type { LedgerRun } from "../store/loop-runs";
+import type { NeedsTone } from "../loop/needs-you";
 
 /** Participation depth, expressed through zoom. */
 export type ZoomLevel = "overview" | "near" | "detail";
@@ -19,9 +20,25 @@ export const ZOOM_LEVEL_LABEL: Record<ZoomLevel, string> = localized(() => ({
   detail: t("scene.detailOutputsAndDiscussion"),
 }));
 
+/** The task area at a glance, for the goal card. */
+export interface TaskProgress {
+  done: number;
+  total: number;
+  inProgress: number;
+  /** Stuck cards, nearest the goal first. */
+  blocked: string[];
+  /** Cards with something waiting on you, nearest the goal first. */
+  waiting: string[];
+  /** Everything waiting on you, the same count the assistant shows. */
+  needsYou: number;
+}
+
 export interface SceneContextValue {
   level: ZoomLevel;
   attention: Map<string, SecretaryBriefing>;
+  /** Cards with something waiting on you, and whether it is stuck (red) or just waiting. */
+  needs: Map<string, NeedsTone>;
+  progress: TaskProgress;
   agentsById: Map<string, AgentDescriptor>;
   running: Record<string, AgentRun>;
   items: Map<string, BoardItem>;

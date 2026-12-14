@@ -130,6 +130,28 @@ test("sending back without a comment is announced, and Esc closes the drawer fro
   await expect(drawer).toHaveCount(0);
 });
 
+test("a stuck card moves next to the goal and the goal card, activity bar and assistant count it alike", async ({ page }) => {
+  await open(page);
+  const title = `接口受阻 ${Date.now()}`;
+  const drawer = await createCard(page, title);
+  await assign(drawer, "Claude");
+  await page.keyboard.press("Escape");
+  const progress = page.locator(".react-flow__node-intent").getByRole("group", { name: "任务进度" });
+  await expect(progress).toContainText(/卡住 1\s*·\s*等你 1/, { timeout: 15_000 });
+  await expect(page.getByRole("region", { name: "活动记录" }).getByRole("button", { name: "有 1 件事需要你处理，打开调度助手" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first()).toContainText("1");
+  // Nearest the goal: no other card in the task area sits closer to it (allow the slide to finish).
+  await page.waitForTimeout(600);
+  const area = (await page.locator('[data-id="territory:tasks"]').boundingBox())!;
+  const inArea = (box: { x: number; y: number }) => box.x >= area.x && box.x <= area.x + area.width && box.y >= area.y && box.y <= area.y + area.height;
+  const goal = (await page.locator(".react-flow__node-intent").boundingBox())!;
+  const distance = (box: { x: number; y: number; width: number; height: number }) =>
+    Math.hypot(box.x + box.width / 2 - (goal.x + goal.width / 2), box.y + box.height / 2 - (goal.y + goal.height / 2));
+  const stuck = distance((await page.getByRole("group", { name: `${title}，单击或按回车查看详情` }).boundingBox())!);
+  const boxes = await page.locator(".react-flow__node-item").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON()));
+  for (const box of boxes.filter(inArea)) expect(distance(box)).toBeGreaterThanOrEqual(stuck - 1);
+});
+
 test("run history that failed to load offers a retry", async ({ page }) => {
   await open(page);
   await page.evaluate(async () => {

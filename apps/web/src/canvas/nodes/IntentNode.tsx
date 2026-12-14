@@ -1,7 +1,8 @@
 import { formatNumber, t } from "../../lib/i18n";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Compass } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef } from "react";
+import { useUi } from "../../app/ui";
 import { actorName, relativeTime } from "../../lib/labels";
 import { INTENT_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
@@ -33,6 +34,54 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
       <div className="mt-2.5 text-label text-ink-3">
         {t("intentNode.setBy", { author: actorName(item.author), time: relativeTime(item.createdAt) })}
       </div>
+      <ProgressLine />
+    </div>
+  );
+}
+
+/** "Done 10/21 · in progress 6 · stuck 1 · waiting on you 2"; the last two take you to those cards. */
+function ProgressLine() {
+  const { progress } = useScene();
+  const ui = useUi();
+  const next = useRef(0);
+  if (progress.total === 0) return null;
+  // One card per click, round the list; with no card behind it (a budget report), the assistant has it.
+  const visit = (ids: string[]) => (ids.length ? ui.focusItem(ids[next.current++ % ids.length]!) : ui.openAssistant());
+  const link = (count: number, ids: string[], tone: string, text: string, label: string) =>
+    count > 0 ? (
+      <button
+        type="button"
+        className={`nodrag rounded-[4px] font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-intent ${tone}`}
+        aria-label={label}
+        onClick={() => visit(ids)}
+      >
+        {text}
+      </button>
+    ) : (
+      <span>{text}</span>
+    );
+
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 border-t border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
+      <span>{t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) })}</span>
+      <span aria-hidden="true">·</span>
+      <span>{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>
+      <span aria-hidden="true">·</span>
+      {link(
+        progress.blocked.length,
+        progress.blocked,
+        "text-danger",
+        t("intentNode.blocked", { value1: formatNumber(progress.blocked.length) }),
+        t("intentNode.visitBlocked", { value1: progress.blocked.length }),
+      )}
+      <span aria-hidden="true">·</span>
+      {link(
+        progress.needsYou,
+        progress.waiting,
+        "text-attention",
+        t("intentNode.waitingOnYou", { value1: formatNumber(progress.needsYou) }),
+        t("intentNode.visitWaiting", { value1: progress.needsYou }),
+      )}
     </div>
   );
 }

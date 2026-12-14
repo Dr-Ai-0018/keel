@@ -154,6 +154,10 @@
 .react-flow__node.dragging {
   cursor: grabbing;
 }
+/* A card that changes place (gets stuck, is finished) slides there instead of jumping. */
+.keel-ground .react-flow__node:not(.dragging) {
+  transition: transform 450ms cubic-bezier(0.2, 0.7, 0.2, 1);
+}
 .react-flow__node:focus-visible {
   outline: none;
 }
@@ -269,5 +273,8 @@
   .keel-pearl-halo,
   .keel-pearl-ring {
     animation: none;
+  }
+  .keel-ground .react-flow__node:not(.dragging) {
+    transition: none;
   }
 }

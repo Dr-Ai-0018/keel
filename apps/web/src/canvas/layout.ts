@@ -119,28 +119,62 @@ export function clearManualPositions(): void {
   localStorage.removeItem(STORAGE_KEY);
 }
 
+/** The pile finished tasks fold into; it takes one card's slot in the task area. */
+export const DONE_STACK_ID = "done-stack";
+
+/** Rank of finished tasks: after every other kind of task. */
+export const DONE_RANK = 9;
+
+export function isDoneTask(item: BoardItem): boolean {
+  return zoneOf(item) === "tasks" && item.status === "resolved";
+}
+
+export interface LayoutOptions {
+  /** Order of tasks in their area; without it they keep creation order. */
+  rank?: (item: BoardItem) => number;
+  /** Done tasks fold into one pile instead of taking a slot each. */
+  foldDone?: boolean;
+}
+
 /**
- * Deterministic placement: items are ordered by creation time per zone, so an
- * existing card never moves when a newer one appears. Manual positions win and
- * reserve their space.
+ * Deterministic placement. Tasks are ordered by rank, then creation time, so a card
+ * only moves when it changes rank (say, it gets stuck or is finished); other areas keep
+ * creation order and never shift when a newer card appears. Manual positions win and
+ * reserve their space; a finished task folds into the pile even if it was moved by hand.
  */
-export function computeLayout(items: BoardItem[], manual: Positions): Positions {
+export function computeLayout(items: BoardItem[], manual: Positions, opts: LayoutOptions = {}): Positions {
   const result: Positions = {};
   const taken: Rect[] = [];
-  const sorted = [...items].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  const rankOf = (item: BoardItem) => (zoneOf(item) !== "tasks" ? 0 : isDoneTask(item) ? DONE_RANK : (opts.rank?.(item) ?? 0));
+  const byAge = (a: BoardItem, b: BoardItem) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id);
+  const sorted = [...items].sort((a, b) => rankOf(a) - rankOf(b) || byAge(a, b));
+  const folded = (item: BoardItem) => opts.foldDone === true && isDoneTask(item);
+  const hasDone = items.some(isDoneTask);
 
   for (const item of sorted) {
     const pos = manual[item.id];
-    if (pos) {
+    if (pos && !folded(item)) {
       const size = nodeSize(item);
       result[item.id] = pos;
       taken.push({ ...pos, w: size.w, h: size.h });
     }
   }
 
+  const place = (id: string, zone: ZoneKey, size: { w: number; h: number }) => {
+    const territory = TERRITORIES.find((t) => t.zone === zone) ?? TERRITORIES[0]!;
+    for (const slot of territorySlots(territory, size.w, size.h)) {
+      if (!taken.some((r) => overlaps(r, slot))) {
+        result[id] = { x: slot.x, y: slot.y };
+        taken.push(slot);
+        return;
+      }
+    }
+  };
+
   let wakeIndex = 0;
+  let stackPlaced = false;
   for (const item of sorted) {
-    if (result[item.id]) continue;
+    if (result[item.id] || folded(item)) continue;
     const size = nodeSize(item);
     if (item.zone === "intent") {
       if (item.status === "active") {
@@ -149,15 +183,14 @@ export function computeLayout(items: BoardItem[], manual: Positions): Positions 
       }
       continue;
     }
-    const territory = TERRITORIES.find((t) => t.zone === zoneOf(item)) ?? TERRITORIES[0]!;
-    for (const slot of territorySlots(territory, size.w, size.h)) {
-      if (!taken.some((r) => overlaps(r, slot))) {
-        result[item.id] = { x: slot.x, y: slot.y };
-        taken.push(slot);
-        break;
-      }
+    // The pile comes right after the unfinished tasks; opened, the done ones follow it.
+    if (hasDone && !stackPlaced && rankOf(item) >= DONE_RANK) {
+      place(DONE_STACK_ID, "tasks", { w: NODE_W, h: NODE_H });
+      stackPlaced = true;
     }
+    place(item.id, zoneOf(item), size);
   }
+  if (hasDone && !stackPlaced) place(DONE_STACK_ID, "tasks", { w: NODE_W, h: NODE_H });
 
   // Superseded intents: newest version nearest to the anchor.
   const wake = sorted.filter((item) => item.zone === "intent" && item.status !== "active" && !result[item.id]).reverse();

@@ -127,6 +127,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
   return (
     <Panel position="bottom-left" className="!m-3">
       <section
+        data-member-bar
         aria-label={t("listView.members")}
         className={`panel flex max-h-[calc(100vh-220px)] shadow-[var(--shadow-float)] ${compact ? "max-w-[calc(100vw-24px)] flex-row items-center rounded-full px-1 py-1" : "w-[264px] flex-col p-1.5"}`}
       >

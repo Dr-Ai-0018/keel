@@ -20,6 +20,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { prefersReducedMotion, useNarrow, useUi } from "../app/ui";
 import { useLatestRuns, useQueueLengths } from "../loop/hooks";
+import { useNeedsYou } from "../loop/needs-you";
 import { useSociety } from "../store/society";
 import { RelationEdge, type RelationEdgeType, type RelationKind } from "./edges/RelationEdge";
 import { AgentLayer } from "./layers/AgentLayer";
@@ -28,9 +29,13 @@ import { MemberBar } from "./layers/MemberBar";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, membersOf } from "./layers/spots";
 import {
+  DONE_STACK_ID,
+  NODE_H,
+  NODE_W,
   TERRITORIES,
   TERRITORY_PAD,
   computeLayout,
+  isDoneTask,
   loadManualPositions,
   restArea,
   nodeSize,
@@ -41,9 +46,11 @@ import { DivergenceNode } from "./nodes/DivergenceNode";
 import { IntentNode } from "./nodes/IntentNode";
 import { ItemNode } from "./nodes/ItemNode";
 import type { Side } from "./nodes/parts";
+import { DoneStackNode, type DoneStackNodeType } from "./nodes/DoneStackNode";
 import { RestNode, type RestNodeType } from "./nodes/RestNode";
+import { RANK, isBlocked, taskRank } from "./rank";
 import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
-import { SceneContext, zoomLevelOf, type NodeData, type ZoomLevel } from "./scene";
+import { SceneContext, zoomLevelOf, type NodeData, type TaskProgress, type ZoomLevel } from "./scene";
 
 const nodeTypes: NodeTypes = {
   item: ItemNode,
@@ -51,11 +58,17 @@ const nodeTypes: NodeTypes = {
   divergence: DivergenceNode,
   territory: TerritoryNode,
   rest: RestNode,
+  doneStack: DoneStackNode,
 } as NodeTypes;
 const edgeTypes: EdgeTypes = { relation: RelationEdge } as EdgeTypes;
 
 type ItemFlowNode = Node<NodeData, "item" | "intent" | "divergence">;
-type AnyFlowNode = ItemFlowNode | TerritoryNodeType | RestNodeType;
+type AnyFlowNode = ItemFlowNode | TerritoryNodeType | RestNodeType | DoneStackNodeType;
+
+/** A board item's card, as opposed to the ground under it or the done pile. */
+function isCard(node: AnyFlowNode): node is ItemFlowNode {
+  return node.type === "item" || node.type === "intent" || node.type === "divergence";
+}
 
 const MIN_INITIAL_ZOOM = 0.8;
 const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
@@ -108,18 +121,33 @@ export function SocietyCanvas({
   nodesRef.current = nodes;
 
   const itemList = useMemo(() => [...items.values()], [items]);
-  const layout = useMemo(() => computeLayout(itemList, manual), [itemList, manual]);
+  const latestRuns = useLatestRuns();
+  const needs = useNeedsYou();
+  const [doneOpen, setDoneOpen] = useState(false);
+  const ranks = useMemo(
+    () => new Map(itemList.map((item) => [item.id, taskRank(item, latestRuns.get(item.id), needs.byItem)])),
+    [itemList, latestRuns, needs.byItem],
+  );
+  const layout = useMemo(
+    () => computeLayout(itemList, manual, { rank: (item) => ranks.get(item.id) ?? RANK.unclaimed, foldDone: !doneOpen }),
+    [itemList, manual, ranks, doneOpen],
+  );
+  const doneCount = useMemo(() => itemList.filter(isDoneTask).length, [itemList]);
 
   // Territories stretch to cover whatever has been placed in them.
   const territoryNodes = useMemo<TerritoryNodeType[]>(() => {
+    const stack = layout[DONE_STACK_ID];
     return TERRITORIES.map((t) => {
       let { x, y, w, h } = t;
       let count = 0;
-      for (const item of itemList) {
-        if (item.zone !== t.zone || !layout[item.id] || manual[item.id]) continue;
-        count += 1;
-        const p = layout[item.id]!;
-        const size = nodeSize(item);
+      const placed = itemList
+        .filter((item) => item.zone === t.zone && layout[item.id] && !manual[item.id])
+        .map((item) => ({ p: layout[item.id]!, size: nodeSize(item) }));
+      if (t.zone === "tasks" && stack) placed.push({ p: stack, size: { w: NODE_W, h: NODE_H } });
+      // Folded done tasks still count towards the area's total.
+      if (t.zone === "tasks" && !doneOpen) count += doneCount;
+      for (const { p, size } of placed) {
+        if (p !== stack) count += 1;
         const right = Math.max(x + w, p.x + size.w + TERRITORY_PAD.side);
         const bottom = Math.max(y + h, p.y + size.h + TERRITORY_PAD.bottom);
         x = Math.min(x, p.x - TERRITORY_PAD.side);
@@ -138,7 +166,23 @@ export function SocietyCanvas({
         zIndex: -1,
       };
     });
-  }, [itemList, layout, manual, language]);
+  }, [itemList, layout, manual, doneOpen, doneCount, language]);
+
+  const toggleDone = useCallback(() => setDoneOpen((v) => !v), []);
+  const stackNode = useMemo<DoneStackNodeType | null>(() => {
+    const at = layout[DONE_STACK_ID];
+    if (!at) return null;
+    return {
+      id: DONE_STACK_ID,
+      type: "doneStack",
+      position: at,
+      data: { count: doneCount, open: doneOpen, onToggle: toggleDone },
+      draggable: false,
+      selectable: false,
+      focusable: false,
+      zIndex: 1,
+    };
+  }, [layout, doneCount, doneOpen, toggleDone, language]);
 
   const memberCount = useMemo(() => agents.filter((agent) => agent.role !== "secretary" && !agent.retired).length, [agents]);
   const restNode = useMemo<RestNodeType>(() => {
@@ -173,9 +217,9 @@ export function SocietyCanvas({
             zIndex: item.zone === "intent" ? 2 : 1,
           } as ItemFlowNode;
         });
-      return [...territoryNodes, restNode, ...itemNodes];
+      return [...territoryNodes, restNode, ...(stackNode ? [stackNode] : []), ...itemNodes];
     });
-  }, [itemList, layout, territoryNodes, restNode, setNodes]);
+  }, [itemList, layout, territoryNodes, restNode, stackNode, setNodes]);
 
   const rectOf = useCallback((id: string) => {
     const node = nodesRef.current.find((candidate) => candidate.id === id);
@@ -234,37 +278,48 @@ export function SocietyCanvas({
   }, [itemList, items, layout, nodes.length, focusId]);
 
   const ui = useUi();
+  const paneRef = useRef<HTMLDivElement>(null);
   /**
-   * Frame the ground around whatever floats over it: the secretary dock owns
-   * the top-right corner, so the right edge is padded by its real footprint.
+   * The room taken by what floats over the ground: the assistant in the top-right corner
+   * and the member bar in the bottom-left. Each gives up whichever strip costs less
+   * ground, a column on wide screens or a band on tall ones.
    */
-  const framing = useCallback((): FitViewOptions => {
-    const edge = 28;
-    const dock = ui.secretaryAnchor.current?.closest("aside");
-    const pane = dock?.offsetParent;
-    let right = edge;
-    let top = edge;
-    if (dock && pane) {
-      const d = dock.getBoundingClientRect();
-      const p = pane.getBoundingClientRect();
-      const besideIt = p.right - d.left + 16;
-      const belowIt = d.bottom - p.top + 16;
-      // Give up whichever strip costs less ground: a column on wide screens, a band on tall ones.
-      if ((p.width - besideIt) * p.height >= p.width * (p.height - belowIt)) right = besideIt;
-      else top = belowIt;
+  const insets = useCallback(() => {
+    const out = { top: 0, right: 0, bottom: 0, left: 0 };
+    const pane = paneRef.current;
+    if (!pane) return out;
+    const p = pane.getBoundingClientRect();
+    const floating = [ui.secretaryAnchor.current?.closest("aside"), pane.querySelector("[data-member-bar]")];
+    for (const el of floating) {
+      const d = el?.getBoundingClientRect();
+      if (!d?.width) continue;
+      const onRight = d.left + d.width / 2 > p.left + p.width / 2;
+      const onBottom = d.top + d.height / 2 > p.top + p.height / 2;
+      const column = (onRight ? p.right - d.left : d.right - p.left) + 16;
+      const band = (onBottom ? p.bottom - d.top : d.bottom - p.top) + 16;
+      if ((p.width - column) * p.height >= p.width * (p.height - band)) {
+        const side = onRight ? "right" : "left";
+        out[side] = Math.max(out[side], column);
+      } else {
+        const side = onBottom ? "bottom" : "top";
+        out[side] = Math.max(out[side], band);
+      }
     }
-    return {
-      padding: { top: `${Math.round(top)}px`, bottom: `${edge}px`, left: `${edge}px`, right: `${Math.round(right)}px` },
-      maxZoom: 0.9,
-    };
+    return out;
   }, [ui]);
 
-  const paneRef = useRef<HTMLDivElement>(null);
+  const framing = useCallback((): FitViewOptions => {
+    const edge = 28;
+    const room = insets();
+    const px = (side: keyof typeof room) => `${Math.round(Math.max(edge, room[side]))}px` as const;
+    return { padding: { top: px("top"), bottom: px("bottom"), left: px("left"), right: px("right") }, maxZoom: 0.9 };
+  }, [insets]);
+
   const fitted = useRef(false);
   useEffect(() => {
     const pane = paneRef.current;
     if (fitted.current || !pane || !flow.viewportInitialized) return;
-    const cards = nodes.filter((node): node is ItemFlowNode => node.type !== "territory" && node.type !== "rest");
+    const cards = nodes.filter(isCard);
     if (!cards.length || cards.some((node) => !node.measured?.width || !node.measured.height)) return;
     const goal = cards.find((node) => node.type === "intent");
     const focus = cards.filter((node) => node === goal || node.data.item.zone === "tasks");
@@ -274,25 +329,31 @@ export function SocietyCanvas({
     const frame = requestAnimationFrame(() => {
       const { clientWidth: width, clientHeight: height } = pane;
       const edge = 40;
-      const fitZoom = Math.min((width - 2 * edge) / bounds.width, (height - 2 * edge) / bounds.height);
+      // Keep clear of the assistant and the member bar, not just the window edge.
+      const room = insets();
+      const left = Math.max(edge, room.left);
+      const right = Math.max(edge, room.right);
+      const top = Math.max(edge, room.top);
+      const bottom = Math.max(edge, room.bottom);
+      const fitZoom = Math.min((width - left - right) / bounds.width, (height - top - bottom) / bounds.height);
       const zoom = Math.max(MIN_INITIAL_ZOOM, Math.min(0.9, fitZoom));
-      let x = width / 2 - (bounds.x + bounds.width / 2) * zoom;
-      let y = height / 2 - (bounds.y + bounds.height / 2) * zoom;
+      let x = left + (width - left - right) / 2 - (bounds.x + bounds.width / 2) * zoom;
+      let y = top + (height - top - bottom) / 2 - (bounds.y + bounds.height / 2) * zoom;
       if (goal) {
         // Keep the goal and the rest area beside it whole; on a narrow screen only the goal fits.
         const both = rest ? flow.getNodesBounds([goal, rest]) : null;
-        const rect = both && both.width * zoom <= width - 2 * edge ? both : flow.getNodesBounds([goal]);
-        const right = (rect.x + rect.width) * zoom;
-        x = Math.max(edge - rect.x * zoom, Math.min(x, width - edge - right));
-        const aboveMap = !narrow && x + right > width - MINIMAP_STYLE.width - edge;
-        const bottom = height - edge - (aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin : 0);
-        y = Math.max(edge - rect.y * zoom, Math.min(y, bottom - (rect.y + rect.height) * zoom));
+        const rect = both && both.width * zoom <= width - left - right ? both : flow.getNodesBounds([goal]);
+        const rectRight = (rect.x + rect.width) * zoom;
+        x = Math.max(left - rect.x * zoom, Math.min(x, width - right - rectRight));
+        const aboveMap = !narrow && x + rectRight > width - MINIMAP_STYLE.width - edge;
+        const floor = height - Math.max(bottom, aboveMap ? MINIMAP_STYLE.height + 2 * MINIMAP_STYLE.margin + edge : 0);
+        y = Math.max(top - rect.y * zoom, Math.min(y, floor - (rect.y + rect.height) * zoom));
       }
       fitted.current = true;
       void flow.setViewport({ x, y, zoom });
     });
     return () => cancelAnimationFrame(frame);
-  }, [nodes, flow]);
+  }, [nodes, flow, insets, narrow]);
 
   const members = useMemo(() => membersOf(agents), [agents]);
   const runs = useSociety((s) => s.runs);
@@ -301,7 +362,7 @@ export function SocietyCanvas({
   const cardRects = useCallback(
     () =>
       nodesRef.current
-        .filter((node) => node.type !== "territory" && node.type !== "rest")
+        .filter(isCard)
         .map((node) => rectOf(node.id))
         .filter((rect): rect is NonNullable<typeof rect> => rect !== null),
     [rectOf],
@@ -331,17 +392,30 @@ export function SocietyCanvas({
     [rectOf, spots, flow],
   );
 
+  // The assistant's reports, by card: the headline shown on the card.
   const attention = useMemo(() => {
     const map = new Map<string, SecretaryBriefing>();
     for (const briefing of briefings) if (briefing.status === "open") map.set(briefing.refItemId, briefing);
     return map;
   }, [briefings]);
   const agentsById = useMemo(() => new Map(agents.map((agent) => [agent.id, agent])), [agents]);
-  const latestRuns = useLatestRuns();
   const queues = useQueueLengths();
+  const progress = useMemo<TaskProgress>(() => {
+    const tasks = itemList.filter((item) => item.zone === "tasks" && (item.status === "active" || item.status === "resolved"));
+    // Cards to visit, in the order they sit on the ground.
+    const order = (ids: string[]) => ids.sort((a, b) => (ranks.get(a) ?? 0) - (ranks.get(b) ?? 0));
+    return {
+      done: doneCount,
+      total: tasks.length,
+      inProgress: tasks.filter((item) => ranks.get(item.id) === RANK.inProgress).length,
+      blocked: order(tasks.filter(isBlocked).map((item) => item.id)),
+      waiting: order([...needs.byItem.keys()].filter((id) => items.has(id))),
+      needsYou: needs.count,
+    };
+  }, [itemList, items, ranks, doneCount, needs]);
   const scene = useMemo(
-    () => ({ level, attention, agentsById, running, items, latestRuns, queues }),
-    [level, attention, agentsById, running, items, latestRuns, queues, language],
+    () => ({ level, attention, needs: needs.byItem, progress, agentsById, running, items, latestRuns, queues }),
+    [level, attention, needs.byItem, progress, agentsById, running, items, latestRuns, queues, language],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {
@@ -354,7 +428,7 @@ export function SocietyCanvas({
   const onNodeDragStop = useCallback((_: unknown, _node: AnyFlowNode, dragged: AnyFlowNode[]) => {
     setManual((current) => {
       const next = { ...current };
-      for (const node of dragged) if (node.type !== "territory" && node.type !== "rest") next[node.id] = { ...node.position };
+      for (const node of dragged) if (isCard(node)) next[node.id] = { ...node.position };
       saveManualPositions(next);
       return next;
     });
@@ -426,15 +500,16 @@ export function SocietyCanvas({
           edgeTypes={edgeTypes}
           onMove={onMove}
           onNodeDragStop={onNodeDragStop}
-          onNodeMouseEnter={(_, node) => node.type !== "territory" && node.type !== "rest" && setHovered(node.id)}
+          onNodeMouseEnter={(_, node) => isCard(node) && setHovered(node.id)}
           onNodeMouseLeave={() => setHovered(null)}
           onSelectionChange={({ nodes: picked }) => setSelected(picked[0]?.id ?? null)}
           onNodeClick={(event, node) => {
             // Buttons on a card (its decision, the goal's counts) do their own thing.
             const target = event.target as HTMLElement;
-            if (node.type === "territory" || node.type === "rest" || target.closest("button, a, input, select, textarea")) return;
+            if (!isCard(node) || target.closest("button, a, input, select, textarea")) return;
             onOpenItem(node.id, event.currentTarget as HTMLElement);
           }}
+          className="keel-ground"
           minZoom={0.2}
           maxZoom={2}
           nodesConnectable={false}
@@ -454,7 +529,7 @@ export function SocietyCanvas({
             pannable
             zoomable
             ariaLabel={t("societyCanvas.minimap")}
-            nodeColor={(node) => (node.type === "territory" || node.type === "rest" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
+            nodeColor={(node) => (node.type === "territory" || node.type === "rest" || node.type === "doneStack" ? "transparent" : node.type === "intent" ? "var(--color-side)" : node.type === "divergence" ? "var(--color-attention-line)" : "var(--color-bone-shade)")}
             nodeStrokeColor={(node) => (node.type === "territory" ? "var(--color-canvas-dot)" : "transparent")}
             maskColor="color-mix(in srgb, var(--color-canvas) 70%, transparent)"
             style={MINIMAP_STYLE}

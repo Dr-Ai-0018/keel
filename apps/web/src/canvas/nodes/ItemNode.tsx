@@ -31,11 +31,12 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
 
 function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
   const { item } = data;
-  const { level, attention, agentsById, latestRuns } = useScene();
+  const { level, attention, needs, agentsById, latestRuns } = useScene();
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
   const chip = cardStatus(item, latestRuns.get(item.id));
   const briefing = attention.get(item.id);
+  const waitingOnYou = needs.get(item.id);
   const faded = item.status === "superseded" || item.status === "archived";
 
   return (
@@ -45,7 +46,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
       } ${selected ? "border-ink-3" : ""}`}
       style={{ width: NODE_W }}
     >
-      {briefing && <Beacon tone={briefing.triggerKind === "task.blocked" ? "danger" : "attention"} />}
+      {waitingOnYou && <Beacon tone={waitingOnYou} />}
       <SideHandles />
       <div className="flex items-center gap-1.5 text-label text-ink-3">
         <Icon size={13} strokeWidth={1.75} aria-hidden="true" />
