@@ -9,6 +9,7 @@ import { escalateTask } from "./cascade.ts";
 
 const MAX_REVIEW_RUN_FAILURES = 3;
 const ACCEPTANCE_TIMEOUT_MS = 120_000;
+const MAX_ACCEPTANCE_FAILURES = 3;
 type RevisionSource = "human" | { reviewerId: string } | { divergenceId: string };
 
 export class ReviewService {
@@ -254,16 +255,33 @@ export class ReviewService {
       { itemId: item.id, ...submissionRef(item), command, passed: result.passed, exitCode: result.exitCode, outputTail: tail.slice(-500) },
       item.id,
     );
+    const previous = fresh.payload.acceptanceFailures as { by?: string; count?: number } | undefined;
     if (result.passed) {
-      this.requestPeerReview(fresh, authorId, submitSummary, preferredReviewer, { passedCheck: command });
+      const checked = previous
+        ? this.context.board.amendItem({ itemId: item.id, actor: "tianqing-secretary", payloadPatch: { acceptanceFailures: null } })
+        : fresh;
+      this.requestPeerReview(checked, authorId, submitSummary, preferredReviewer, { passedCheck: command });
       return;
     }
-    this.submitPeerReview(
-      item.id,
-      "tianqing-secretary",
-      "changes",
-      `自动验收没通过（${command}，退出码 ${result.exitCode ?? "超时"}）。请修好后重新提交。输出末尾：\n${tail}`,
-    );
+    this.bounceFailedCheck(fresh, previous?.by === authorId ? Number(previous.count ?? 0) + 1 : 1,
+      `自动验收没通过（${command}，退出码 ${result.exitCode ?? "超时"}）。请修好后重新提交。输出末尾：\n${tail}`);
+  }
+
+  /** A failed acceptance command goes back to its author and does not count as a review rejection. */
+  private bounceFailedCheck(item: BoardItem, count: number, comment: string): void {
+    const actor = "tianqing-secretary";
+    const author = this.submissionAuthor(item);
+    const rejectionCount = Number(item.payload.rejectionCount ?? 0);
+    if (count >= MAX_ACCEPTANCE_FAILURES) {
+      const checked = this.context.board.amendItem({ itemId: item.id, actor, payloadPatch: { acceptanceFailures: { by: author, count } } });
+      this.escalateReviewToHuman(checked, actor, `自动验收已连续 ${count} 次没通过，请决定如何继续。${comment}`, rejectionCount);
+      return;
+    }
+    this.context.board.amendItem({
+      itemId: item.id, actor, reason: "acceptance:failed", payloadPatch: { acceptanceFailures: { by: author, count } },
+    });
+    const reviewed = this.context.board.reviewItem(item.id, "changes", comment, actor, { rejectionCount });
+    this.rerunAfterChanges(reviewed.item, reviewed.previousOwner, comment, { reviewerId: actor });
   }
 
   private needsKeyReview(item: BoardItem, authorId: string): boolean {

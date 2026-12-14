@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import test, { type TestContext } from "node:test";
 import type { AgentDescriptor } from "@keel/shared";
@@ -348,6 +349,39 @@ for (const route of ["rejected submission", "failed run"] as const) {
     assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 1);
   });
 }
+
+test("failed acceptance checks go back to the same author and only reach a person after the limit", async (context) => {
+  const writers: string[] = [];
+  const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
+    writers.push(agent.id);
+    return '```keel-result\n{"submit":"draft"}\n```';
+  } });
+  member("local", 0);
+  member("expert", 3);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "keel-check-"));
+  context.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  context.mock.method(kernel.worktree, "createScratchWorktree", async () => ({ path: scratch }));
+  context.mock.method(kernel.worktree, "removeScratchWorktree", async () => []);
+  kernel.autonomy.updateConfig({
+    enabled: true, claimMode: "cascade", defaultReview: "peer", preReviewCheck: true, maxRejectionsBeforeEscalate: 1,
+  });
+  const item = task({ acceptanceCommand: `node -e "process.exit(1)"` });
+  kernel.runtime.assignItem(item.id, "local");
+  const deadline = Date.now() + 30_000;
+  while (!kernel.board.listItems({ zone: "divergences" }).length && Date.now() < deadline) {
+    await kernel.runtime.waitIdle();
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const fresh = kernel.board.getItem(item.id)!;
+  assert.deepEqual(writers, ["local", "local", "local"]);
+  assert.equal(fresh.owner, "local");
+  assert.equal(fresh.ownerState, "reviewing");
+  assert.ok(!fresh.payload.rejectionCount);
+  assert.equal(kernel.board.latestItemEvent(item.id, "task.escalated"), null);
+  const decisions = kernel.board.listItems({ zone: "divergences" });
+  assert.equal(decisions.length, 1);
+  assert.match(decisions[0]!.summary, /自动验收已连续 3 次没通过/);
+});
 
 test("failed task runs retry per author and stop for a human only at the highest tier",async (context) => {
   const seen: string[] = [];
