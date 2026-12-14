@@ -75,10 +75,11 @@ export class ReviewService {
     if (mergeFailed && !merge.conflict) {
       this.context.board.flagBlocked(itemId, "tianqing-secretary", merge.error || "无法合并，请检查主目录。");
     }
-    const submission = this.context.board.submitItem(itemId, agentId, summary, {
-      runId, skipReview, mergeFailed, commitSha,
+    const submission = this.context.board.atomically(() => {
+      const submitted = this.context.board.submitItem(itemId, agentId, summary, { runId, skipReview, mergeFailed, commitSha });
+      this.context.runtime.markRunSubmitted(runId, summary);
+      return submitted;
     });
-    this.context.runtime.markRunSubmitted(runId, summary);
     if (mergeFailed) return { ...submission, mergeConflict: true };
     if (skipReview) return submission;
     if (outside === null || outside.length) return { ...submission, ...this.stopForScope(submission.item, outside) };

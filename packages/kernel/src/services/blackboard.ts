@@ -593,11 +593,21 @@ export class BlackboardService {
     return this.writeOwnership(existing, actor, null, nextState);
   }
 
+  /** The card, its submission record and the automatic approval are written together and announced after commit. */
   submitItem(
     itemId: string,
     actor: string,
     summary: string,
     options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean; commitSha?: string | null } = {},
+  ): { item: BoardItem; event: LedgerEvent } {
+    return this.transaction(() => this.writeSubmission(itemId, actor, summary, options));
+  }
+
+  private writeSubmission(
+    itemId: string,
+    actor: string,
+    summary: string,
+    options: { skipReview?: boolean; runId?: string; mergeFailed?: boolean; commitSha?: string | null },
   ): { item: BoardItem; event: LedgerEvent } {
     const existing = this.getItem(itemId);
     if (!existing) {

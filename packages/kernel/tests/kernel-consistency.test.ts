@@ -306,3 +306,33 @@ test("only agents registered as secretaries may release or submit someone else's
   assert.equal(kernel.board.getItem(item.id)?.owner, "author");
   assert.equal(kernel.board.releaseOwner(item.id, "notes", "idle").owner, null);
 });
+test("a submission is announced only after the card, run and automatic approval are all saved", async (t) => {
+  const kernel = createKernel({ dbPath: ":memory:" }, { autoWake: false, mockHandler: () => '```keel-result\n{"submit":"ready"}\n```' });
+  t.after(() => kernel.close());
+  kernel.worktree.updateConfig({ enabled: false });
+  kernel.db.exec("DELETE FROM agents");
+  kernel.runtime.registerAgent({ id: "author", name: "author", role: "member", adapter: "mock", capabilities: [], status: "idle" });
+  const seen: Array<{ runSubmitted: unknown; status?: string; approved: boolean }> = [];
+  kernel.bus.subscribe("item.submitted", (event) => {
+    const runId = String(event.payload.runId);
+    seen.push({
+      runSubmitted: kernel.db.prepare("SELECT submitted FROM runs WHERE id = ?").get(runId)?.submitted,
+      status: kernel.board.getItem(event.refId!)?.status,
+      approved: Boolean(kernel.board.latestItemEvent(event.refId!, "item.reviewed")),
+    });
+  });
+  const item = kernel.board.createItem({
+    zone: "tasks", kind: "task", title: "Quick fix", summary: "", author: "human-owner", payload: { autonomy: { review: "none" } },
+  });
+  kernel.runtime.assignItem(item.id, "author");
+  await kernel.runtime.waitIdle();
+  assert.deepEqual(seen, [{ runSubmitted: 1, status: "resolved", approved: true }]);
+
+  const failing = kernel.board.createItem({ zone: "tasks", kind: "task", title: "Second fix", summary: "", author: "human-owner" });
+  t.mock.method(kernel.runtime, "markRunSubmitted", () => { throw new Error("disk full"); });
+  kernel.runtime.assignItem(failing.id, "author");
+  await kernel.runtime.waitIdle();
+  assert.equal(kernel.board.latestItemEvent(failing.id, "item.submitted"), null);
+  assert.equal(kernel.board.getItem(failing.id)?.payload.lastSubmission, undefined);
+  assert.equal(seen.length, 1);
+});
