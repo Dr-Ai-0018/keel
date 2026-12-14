@@ -217,6 +217,16 @@
 .keel-breathe {
   animation: keel-breathe 1.4s ease-in-out infinite;
 }
+/* A file a member is changing right now pops in, then glows gently while the run goes on. */
+@keyframes keel-file-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.85);
+  }
+}
+.keel-file-live {
+  animation: keel-file-in 0.25s ease-out, keel-breathe 2.4s ease-in-out 0.25s infinite;
+}
 /* Spine links settle in from tail to head; the lit eye and the pearl breathe slowly. */
 @keyframes keel-link-in {
   from {
@@ -253,6 +263,7 @@
     transform: scale(1.04);
   }
   .keel-breathe,
+  .keel-file-live,
   .keel-link,
   .keel-eye,
   .keel-pearl-halo,

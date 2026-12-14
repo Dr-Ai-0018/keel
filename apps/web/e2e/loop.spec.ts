@@ -247,3 +247,32 @@ test("cancel: a queued run and a running one both stop, the card stays claimed",
   await expect(runRows(drawer).first()).toContainText("已取消");
   await expect(drawer.getByRole("status")).toHaveCount(0);
 });
+
+test("two cards changing the same file float their files and warn before merging", async ({ page }) => {
+  await open(page);
+  const first = `撞车甲 ${Date.now()}`;
+  const second = `撞车乙 ${Date.now()}`;
+  const a = await createCard(page, first);
+  await assign(a, "Claude");
+  await page.keyboard.press("Escape");
+  const b = await createCard(page, second);
+  await assign(b, "Codex");
+
+  // Both cards changed the shared file: the drawer says which card and which file, and leads there.
+  const clash = b.getByRole("group", { name: "可能撞车" });
+  await expect(clash).toContainText(`和「${first}」都改了 apps/web/src/lib/api.ts`, { timeout: 10_000 });
+
+  // The changed-file list marks the shared file and opens its changes.
+  await b.locator("summary").filter({ hasText: "改动的文件" }).click();
+  const files = b.getByRole("list", { name: "改动的文件" });
+  await expect(files).toContainText("别的卡也改了");
+  await files.getByRole("button", { name: /apps\/web\/src\/lib\/api\.ts/ }).click();
+  await expect(b.locator("pre")).toContainText("+export const timeoutMs = 8000;");
+
+  // On the canvas the other card keeps the shared file as an orange bubble after its run.
+  await clash.getByRole("button", { name: "打开那张卡" }).click();
+  await expect(page.getByRole("dialog", { name: first })).toBeVisible();
+  await page.keyboard.press("Escape");
+  const card = page.getByRole("group", { name: `${first}，按回车查看详情` });
+  await expect(card.getByRole("list", { name: "正在改的文件，橙色的别的卡也改了" })).toContainText("api.ts");
+});

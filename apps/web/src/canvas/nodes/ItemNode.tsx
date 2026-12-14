@@ -8,6 +8,7 @@ import { cardStatus } from "../../loop/status";
 import { NODE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
 import { Beacon, Chip, SideHandles, ZONE_ICON } from "./parts";
+import { FileBubbles } from "./FileBubbles";
 
 export type ItemNodeType = Node<NodeData, "item">;
 
@@ -64,6 +65,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
         </p>
       )}
       {item.zone === "proposals" && level !== "overview" && <ProposalSupport payload={item.payload} />}
+      {item.zone === "tasks" && level !== "overview" && <FileBubbles item={item} />}
       {level === "detail" && (
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-line pt-2 text-meta text-ink-3">
           <span>{t("itemNode.createdBy", { author: actorName(item.author, [...agentsById.values()]) })}</span>

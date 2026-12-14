@@ -1,5 +1,5 @@
 import { t } from "../lib/i18n";
-import { readKeelPayload, type BoardItem, type PendingEscalation } from "@keel/shared";
+import { readKeelPayload, readWorkingFiles, type BoardItem, type PendingEscalation } from "@keel/shared";
 import { AlertTriangle, Hourglass } from "lucide-react";
 import { useEffect, useMemo, useRef } from "react";
 import { resolveAutonomy } from "../lib/autonomy";
@@ -11,6 +11,7 @@ import { useLatestRuns, useQueueLengths } from "./hooks";
 import { peerReviewing } from "./status";
 
 import { DetailGroup } from "../ui/DetailGroup";
+import { FileOverlapNotice, WorkingFilesList } from "./WorkingFiles";
 import { AssignForm } from "./AssignForm";
 import { RunHistory } from "./RunHistory";
 import { ApproveSubtask, CancelButton, Notice, ReviewBox } from "./TaskActions";
@@ -98,6 +99,7 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       <SelfClaimNote item={item} />
       <EscalationNotice item={item} />
       <AcceptanceLadderNote item={item} />
+      <FileOverlapNotice item={item} />
 
       {(reviewing || legacyDone) && !peerLive && live?.purpose !== "self_check" && (
         <ReviewBox item={item} summary={submission?.summary} by={submission?.by ?? item.owner} disabled={locked || legacyDone} legacy={legacyDone} peer={peerCard} />
@@ -171,6 +173,11 @@ export function ItemLoopPanel({ item }: { item: BoardItem }) {
       {!unsupported && (
         <DetailGroup title={t("itemLoopPanel.runAndRecommendationHistory")}>
           <RunHistory item={item} />
+        </DetailGroup>
+      )}
+      {readWorkingFiles(item) && (
+        <DetailGroup title={t("workingFiles.title")}>
+          <WorkingFilesList item={item} />
         </DetailGroup>
       )}
       {hasWorktree && (

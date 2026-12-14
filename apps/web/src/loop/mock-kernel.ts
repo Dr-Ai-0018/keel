@@ -8,13 +8,16 @@ import { PRODUCT_LABEL } from "../lib/labels";
 import {
   defaultKeelNodeFields,
   keelPayloadFromNode,
+  readFileOverlaps,
   readKeelNodeFields,
+  readWorkingFiles,
   validateKeelNodeLinks,
   type AgentDescriptor,
   type AutonomyConfig,
   type BoardItem,
   type BudgetLimits,
   type BudgetSnapshot,
+  type FileOverlap,
   type ItemAutonomy,
   type KeelNodeMeta,
   type LedgerEvent,
@@ -24,8 +27,13 @@ import {
   type RunPurpose,
   type RunUsage,
   type SecretaryBriefing,
+  type WorkingFile,
+  type WorkingFiles,
   type WorktreeConfig,
 } from "@keel/shared";
+
+/** The file every 「撞车」 card in the mock touches, so two of them overlap. */
+const SHARED_FILE = "apps/web/src/lib/api.ts";
 import type { ArtifactKind, ResultBlock, RunDetail, RunState, RunSummary } from "../lib/loop-types";
 import { DEFAULT_TIMEOUT_MS } from "../lib/loop-types";
 
@@ -457,6 +465,7 @@ export class MockKernel {
         this.output(run, this.autonomy.autoApproveSubtasks ? `建了子任务「${sub.title}」` : `建了子任务「${sub.title}」，等你确认`);
       });
     }
+    this.at(run, 1.5, () => this.touchFiles(run, true));
     this.at(run, 2, () => {
       this.progress(run, "已完成修改，正在运行测试");
       this.artifact(run, { title: "改动摘要", kind: "diff", body: `--- a/apps/web/src/${item.id}.ts\n+++ b/apps/web/src/${item.id}.ts\n@@\n-// TODO\n+export const done = true;` });
@@ -537,6 +546,7 @@ export class MockKernel {
     run.state = !result.ok ? "failed" : result.submitted || result.blocked || run.purpose !== "task" ? "finished" : "unsubmitted";
     run.error = result.error;
     if (result.error) run.summary = result.error;
+    if (run.itemId && run.purpose === "task" && this.items.get(run.itemId)?.payload.workingFiles) this.touchFiles(run, false);
 
     const outputTokens = 120 * run.output.length;
     run.usage =
@@ -607,6 +617,49 @@ export class MockKernel {
 
 
 
+  /** Files the run has changed in its working copy; a 「撞车」 card also touches a file every such card shares. */
+  private touchFiles(run: MockRun, live: boolean): void {
+    const item = this.items.get(run.itemId!);
+    if (!item || !this.worktrees.has(item.id)) return;
+    const files: WorkingFile[] = [{ path: `apps/web/src/${item.id}.ts`, change: "added" }];
+    if (item.title.includes("撞车")) files.push({ path: SHARED_FILE, change: "modified" });
+    const workingFiles: WorkingFiles = { files, live, updatedAt: now(), runId: run.runId };
+    this.amendPayload(item.id, SECRETARY, { workingFiles }, "files:changed");
+    this.recomputeOverlaps();
+  }
+
+  /** Open cards that changed the same files point at each other; a pair that newly overlaps gets one heads-up. */
+  private recomputeOverlaps(): void {
+    const open = [...this.items.values()].filter((i) => i.status === "active" && readWorkingFiles(i)?.files.length);
+    for (const item of open) {
+      const mine = new Set(readWorkingFiles(item)!.files.map((f) => f.path));
+      const overlaps: FileOverlap[] = open
+        .filter((other) => other.id !== item.id)
+        .map((other) => ({ itemId: other.id, title: other.title, files: readWorkingFiles(other)!.files.map((f) => f.path).filter((p) => mine.has(p)) }))
+        .filter((o) => o.files.length > 0);
+      const before = readFileOverlaps(item);
+      if (JSON.stringify(before) === JSON.stringify(overlaps)) continue;
+      this.amendPayload(item.id, SECRETARY, { fileOverlaps: overlaps }, "files:overlap");
+      for (const o of overlaps) {
+        if (before.some((b) => b.itemId === o.itemId)) continue;
+        const note = `和「${o.title}」都改了 ${o.files.join("、")}，合并时可能冲突。`;
+        this.append(SECRETARY, "highlight.flagged", { title: item.title, note }, item.id);
+        this.brief("highlight.flagged", item.id, `可能和「${o.title}」撞车`, note);
+      }
+    }
+  }
+
+  private fileDiff(itemId: string, path: string | null): { status: number; body: unknown } {
+    const item = this.items.get(itemId);
+    if (!item) throw new HttpError(400, `Board item not found: ${itemId}`, "ITEM_NOT_FOUND");
+    const file = readWorkingFiles(item)?.files.find((f) => f.path === path);
+    if (!file) return { status: 404, body: { error: `File not changed on this card: ${path}`, code: "FILE_NOT_CHANGED" } };
+    const diff = file.change === "added"
+      ? `--- /dev/null\n+++ b/${file.path}\n@@ -0,0 +1,2 @@\n+// ${item.title}\n+export const done = true;`
+      : `--- a/${file.path}\n+++ b/${file.path}\n@@ -10,3 +10,4 @@\n const base = "/api";\n-export const timeoutMs = 5000;\n+export const timeoutMs = 8000;\n+// ${item.title}`;
+    return { status: 200, body: { path: file.path, diff } };
+  }
+
   private ensureWorktree(item: BoardItem): void {
     if (!this.worktreeConfig.enabled || !this.autonomyOf(item).useWorktree || this.worktrees.has(item.id)) return;
     const wt = { branch: `keel/${item.id}`, path: `../Keel-worktrees/${item.id}`, baseBranch: this.worktreeConfig.targetBranch ?? "main" };
@@ -638,6 +691,10 @@ export class MockKernel {
     }
     const filesChanged = [`apps/web/src/${item.id}.ts`, `apps/web/e2e/${item.id}.spec.ts`, "apps/web/src/styles.css"];
     this.append(SECRETARY, "worktree.merged", { itemId: item.id, branch: wt.branch, targetBranch: wt.baseBranch, commitSha: hex(40), filesChanged }, item.id);
+    if (item.payload.workingFiles) {
+      this.amendPayload(item.id, SECRETARY, { workingFiles: undefined, fileOverlaps: [] }, "files:merged");
+      this.recomputeOverlaps();
+    }
     if (!this.worktreeConfig.keepOnDone) {
       this.worktrees.delete(item.id);
       this.append(SECRETARY, "worktree.removed", { itemId: item.id, branch: wt.branch, path: wt.path, reason: "merged" }, item.id);
@@ -1145,6 +1202,7 @@ export class MockKernel {
     if (method === "GET" && path === "/api/budget") return { status: 200, body: this.budgetSnapshot() };
     if (method === "PATCH" && path === "/api/budget") return this.patchBudget(body);
     if ((m = path.match(/^\/api\/items\/([^/]+)\/recommend$/)) && method === "GET") return { status: 200, body: await this.recommend(decodeURIComponent(m[1]!), q.get("mode")) };
+    if ((m = path.match(/^\/api\/board\/items\/([^/]+)\/files\/diff$/)) && method === "GET") return this.fileDiff(decodeURIComponent(m[1]!), q.get("path"));
     if ((m = path.match(/^\/api\/items\/([^/]+)\/claim$/)) && method === "POST") return this.claim(decodeURIComponent(m[1]!), body);
     if ((m = path.match(/^\/api\/items\/([^/]+)\/release$/)) && method === "POST") return this.release_(decodeURIComponent(m[1]!), body);
 

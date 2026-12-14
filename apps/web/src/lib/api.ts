@@ -174,6 +174,8 @@ export const api = {
   runs: (filter: { itemId?: string; agentId?: string; limit?: number } = {}) =>
     request<{ runs: RunSummary[] }>(`/api/runs${query(filter)}`).then((r) => r.runs),
   run: (runId: string) => request<{ run: RunDetail }>(`/api/runs/${id(runId)}`).then((r) => r.run),
+  fileDiff: (itemId: string, path: string) =>
+    request<{ path: string; diff: string }>(`/api/board/items/${id(itemId)}/files/diff${query({ path })}`),
   review: (itemId: string, verdict: ReviewVerdict, comment?: string, version?: number) =>
     request<ReviewResult>(`/api/items/${id(itemId)}/review`, { method: "POST", json: { verdict, comment, version } }),
   approveSubtask: (itemId: string) =>
