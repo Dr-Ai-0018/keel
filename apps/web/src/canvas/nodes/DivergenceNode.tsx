@@ -44,7 +44,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
           )}
         </span>
       </div>
-      <div className="mt-1 line-clamp-2 text-heading leading-snug font-medium text-ink">{item.title}</div>
+      <div className="keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium text-ink">{item.title}</div>
 
       {level !== "overview" && (
         <ul className="mt-2 space-y-1">

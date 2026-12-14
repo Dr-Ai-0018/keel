@@ -37,6 +37,10 @@ test("the canvas opens with readable tasks and the project goal before fitting e
   await page.getByRole("button", { name: "适配全部" }).click();
   await expect(tasks).toBeInViewport(fullyVisible);
   await expect(rest).toBeInViewport(fullyVisible);
+  // Fitting everything stops at a floor, and card titles are scaled back up to stay readable.
+  const zoomNow = async () => Number(/scale\(([\d.]+)\)/.exec((await page.locator(".react-flow__viewport").getAttribute("style")) ?? "")![1]);
+  expect(await zoomNow()).toBeGreaterThanOrEqual(0.35);
+  await expect.poll(titleSize).toBeGreaterThanOrEqual(10);
   // Zoomed all the way out, members are still big enough to tell apart.
   const tokens = page.locator("[data-agent] > span");
   await expect(tokens.first()).toBeVisible();

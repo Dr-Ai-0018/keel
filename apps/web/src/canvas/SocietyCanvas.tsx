@@ -76,6 +76,8 @@ function isCard(node: AnyFlowNode): node is ItemFlowNode {
 
 /** Zoom range of the first view: below the floor card text gets too small to read. */
 const HOME_ZOOM = { wide: [0.6, 1], narrow: [0.45, 0.9] } as const;
+/** "Fit canvas" shows everything, but not smaller than this. */
+const MIN_FIT_ZOOM = 0.35;
 const MINIMAP_STYLE = { width: 168, height: 112, margin: 16 };
 
 export interface CanvasApi {
@@ -302,7 +304,9 @@ export function SocietyCanvas({
   const paneRef = useRef<HTMLDivElement>(null);
   /** Zoomed far out, the words that matter (status, why it is stuck) are scaled back up to stay readable. */
   const keyScale = useCallback((zoom: number) => {
-    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));  }, []);
+    paneRef.current?.style.setProperty("--key-scale", String(Math.min(2.5, Math.max(1, 1 / zoom))));
+    // Titles are longer, so they grow less and still fit the card.
+    paneRef.current?.style.setProperty("--title-scale", String(Math.min(2, Math.max(1, 1 / zoom))));  }, []);
   /**
    * The room taken by what floats over the ground: the assistant in the top-right corner
    * and the member bar in the bottom-left. Each gives up whichever strip costs less
@@ -566,7 +570,7 @@ export function SocietyCanvas({
       },
       overview() {
         moved.current = true;
-        void flow.fitView({ ...framing(), duration: duration() });
+        void flow.fitView({ ...framing(), minZoom: MIN_FIT_ZOOM, duration: duration() });
       },
       home() {
         homeFrame(true);

@@ -68,7 +68,7 @@ function ItemNodeImpl({ data, selected }: NodeProps<ItemNodeType>) {
           )}
         </span>
       </div>
-      <div className={`mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
+      <div className={`keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
         {item.title}
       </div>
       {stuck && (
