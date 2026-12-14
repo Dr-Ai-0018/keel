@@ -36,7 +36,8 @@ function continueTask(context: AutonomyContext, item: BoardItem, reason: string,
 type EscalationResult =
   | { status: "unavailable" }
   | { status: "waiting"; item: BoardItem }
-  | { status: "transferred"; item: BoardItem; rerunId?: string };
+  | { status: "transferred"; item: BoardItem; rerunId?: string }
+  | { status: "decision"; item: BoardItem; divergence: BoardItem };
 
 function pendingTransfer(item: BoardItem) {
   const pending = item.payload.pendingEscalation as PendingEscalation | undefined;
@@ -53,15 +54,16 @@ export function escalateTask(context: AutonomyContext, item: BoardItem, reason: 
   const next = availableMembers(context, higher)[0];
   const writing = runtime.listRuns({ itemId: item.id, agentId: item.owner }).some((run) =>
     run.purpose === "task" && (run.state === "running" || run.state === "queued"));
+  const pending = pendingTransfer(item);
+  const hasSubmission = pending?.hasSubmission ?? (item.ownerState === "reviewing" ||
+    (pending !== undefined && (item.payload.lastReview as { escalated?: boolean } | undefined)?.escalated === true));
   if (!next || writing || !board.isLeafTaskClaimable(item)) {
-    const pending = pendingTransfer(item);
     const targetTier = Math.min(...higher.map((member) => member.costTier ?? 2));
     if (pending?.targetTier === targetTier && Number.isFinite(pending.since)) return { status: "waiting", item };
     const waiting = board.waitForTransfer(item, {
       from: item.owner, reason, targetTier,
       since: pending && Number.isFinite(pending.since) ? pending.since : Date.now(),
-      hasSubmission: pending?.hasSubmission ?? (item.ownerState === "reviewing" ||
-        (pending !== undefined && (item.payload.lastReview as { escalated?: boolean } | undefined)?.escalated === true)),
+      hasSubmission,
     });
     return { status: "waiting", item: waiting };
   }
@@ -69,8 +71,11 @@ export function escalateTask(context: AutonomyContext, item: BoardItem, reason: 
   try {
     return { status: "transferred", item: assigned, rerunId: continueTask(context, assigned, reason) };
   } catch (error) {
-    board.flagBlocked(item.id, secretary, `无法启动接手任务的成员，请检查运行设置：${String(error)}`);
-    return { status: "transferred", item: board.getItem(item.id)! };
+    // The new owner could not start: stop here and let a person decide instead of leaving the task idle.
+    const waiting = board.restoreOwnership(item.id, next.id, next.id, "waiting", reason) ?? assigned;
+    const divergence = context.requestTransferDecision(waiting,
+      `${next.id} 接手后无法开始运行，请检查运行设置并决定如何继续：${String(error)}`, hasSubmission);
+    return { status: "decision", item: board.getItem(item.id)!, divergence };
   }
 }
 
@@ -84,7 +89,7 @@ export function resumeEscalations(context: AutonomyContext): number | undefined 
     const expired = Date.now() >= pending.since + limit;
     if (!expired) {
       const result = escalateTask(context, item, pending.reason);
-      if (result.status === "transferred") continue;
+      if (result.status === "transferred" || result.status === "decision") continue;
       if (result.status === "waiting") {
         nextDeadline = Math.min(nextDeadline, pendingTransfer(result.item)!.since + limit);
         continue;

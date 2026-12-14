@@ -560,6 +560,7 @@ export class ReviewService {
       const transfer = escalateTask(this.context, fresh, `${existing.owner} 被退回 ${nextRejections} 次：${comment || "无补充说明"}`);
       if (transfer.status === "transferred") return { item: transfer.item, rerunId: transfer.rerunId };
       if (transfer.status === "waiting") return { item: transfer.item };
+      if (transfer.status === "decision") return { item: transfer.item, escalated: true, divergence: transfer.divergence };
       return this.escalateReviewToHuman(
         fresh,
         reviewerId,
@@ -627,14 +628,13 @@ export class ReviewService {
     );
   }
 
-  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): void {
+  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): BoardItem {
     const secretary = "tianqing-secretary";
     if (hasSubmission) {
       const reviewing = this.context.board.restoreOwnership(item.id, item.owner!, item.owner, "reviewing", reason)!;
-      this.escalateReviewToHuman(reviewing, secretary, reason, Number(item.payload.rejectionCount ?? 0));
-      return;
+      return this.escalateReviewToHuman(reviewing, secretary, reason, Number(item.payload.rejectionCount ?? 0)).divergence;
     }
-    this.context.board.openDivergence(secretary, `任务转交失败：${item.title}`, reason, [
+    return this.context.board.openDivergence(secretary, `任务转交失败：${item.title}`, reason, [
       { id: "retry", proposedBy: item.owner!, label: "让原负责人重试", rationale: "在现有工作副本上继续。" },
       { id: "pause", proposedBy: secretary, label: "暂停任务", rationale: "保留当前进度，稍后手动分配。" },
     ], { refItemId: item.id, reason: "task_transfer_failed", links: { derivedFrom: [item.id] } });

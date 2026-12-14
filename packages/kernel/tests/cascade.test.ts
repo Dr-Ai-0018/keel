@@ -317,7 +317,39 @@ test("two rejections transfer the working copy and all feedback, then the last t
   assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 1);
 });
 
-test("failed task runs retry per author and stop for a human only at the highest tier", async (context) => {
+for (const route of ["rejected submission", "failed run"] as const) {
+  test(`a ${route} goes to a person when the higher tier member cannot start`, async (context) => {
+    const { kernel, member, task } = setup(context, { mockHandler: () => { throw new Error("broken"); } });
+    member("local", 0);
+    member("expert", 3);
+    kernel.autonomy.updateConfig({ enabled: true, claimMode: "cascade", maxRejectionsBeforeEscalate: 1 });
+    const enqueue = kernel.runtime.enqueueRun.bind(kernel.runtime);
+    context.mock.method(kernel.runtime, "enqueueRun", (...args: Parameters<typeof enqueue>) => {
+      if (args[0] === "expert") throw new Error("expert cannot start");
+      return enqueue(...args);
+    });
+    const item = task();
+    kernel.board.claimOwner(item.id, "local");
+    if (route === "rejected submission") {
+      kernel.board.submitItem(item.id, "local", "draft");
+      const result = kernel.autonomy.submitPeerReview(item.id, "reviewer", "changes", "missing tests");
+      assert.equal(result.divergence?.payload.reason, "peer_review_escalated");
+      assert.equal(result.item.ownerState, "reviewing");
+    } else {
+      kernel.runtime.enqueueRun("local", "work", { sliceId: item.id, purpose: "task", requireSubmission: true });
+      await kernel.runtime.waitIdle();
+      const fresh = kernel.board.getItem(item.id)!;
+      assert.equal(fresh.ownerState, "waiting");
+      const decision = kernel.board.listItems({ zone: "divergences" })[0];
+      assert.equal(decision?.payload.reason, "task_transfer_failed");
+      assert.match(decision?.summary ?? "", /expert cannot start/);
+    }
+    assert.equal(kernel.board.getItem(item.id)?.owner, "expert");
+    assert.equal(kernel.board.listItems({ zone: "divergences" }).length, 1);
+  });
+}
+
+test("failed task runs retry per author and stop for a human only at the highest tier",async (context) => {
   const seen: string[] = [];
   const { kernel, member, task } = setup(context, { mockHandler: (agent) => {
     seen.push(agent.id);

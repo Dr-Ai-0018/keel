@@ -23,6 +23,6 @@ export interface AutonomyContext {
   random(): number;
   resumeReview(item: BoardItem): boolean;
   resumeBudgetRevisions(): void;
-  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): void;
+  requestTransferDecision(item: BoardItem, reason: string, hasSubmission: boolean): BoardItem;
   resolveItemAutonomy(item: BoardItem): ItemPolicy;
 }
