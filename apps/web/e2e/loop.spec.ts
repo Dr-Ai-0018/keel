@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { pick } from "./pick";
 
 
 const MOCK = "/?loop=mock&tick=200";
@@ -15,7 +16,7 @@ async function createCard(page: Page, title: string, parent?: string): Promise<L
   const sheet = page.getByRole("dialog", { name: "新建任务" });
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill("e2e：闭环冒烟");
-  if (parent) await sheet.getByLabel("上级任务或里程碑").selectOption({ label: parent });
+  if (parent) await pick(sheet.getByLabel("上级任务或里程碑"), { label: parent });
   await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
@@ -28,7 +29,7 @@ async function createCard(page: Page, title: string, parent?: string): Promise<L
 /** By id: a busy member's option reads "Codex（运行中）". */
 async function assign(drawer: Locator, member: "Claude" | "Codex", opts: { skipReview?: boolean; hours?: string } = {}) {
   const form = drawer.getByRole("form", { name: "分配任务" });
-  await form.getByLabel("负责人").selectOption(member === "Claude" ? "claude-member" : "codex-member");
+  await pick(form.getByLabel("负责人"), { value: member === "Claude" ? "claude-member" : "codex-member" });
   if (opts.skipReview) await form.getByLabel("无需审核").check();
   await expect(form.getByLabel("超时（小时）")).toHaveValue("3");
   if (opts.hours) await form.getByLabel("超时（小时）").fill(opts.hours);

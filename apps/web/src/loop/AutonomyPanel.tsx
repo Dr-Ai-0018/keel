@@ -4,6 +4,7 @@ import { GitBranch, GitFork, GitMerge, Hand, RefreshCw, Sparkles } from "lucide-
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "../app/Tip";
+import { Select } from "../ui/Select";
 import { useUi } from "../app/ui";
 import { Chip } from "../canvas/nodes/parts";
 import { ApiError, api, errorText } from "../lib/api";
@@ -289,18 +290,19 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
           <label htmlFor={`${idPrefix}-review`} className="text-meta text-ink-3">
             {t("autonomyPanel.reviewPolicy")}
           </label>
-          <select
+          <Select
             id={`${idPrefix}-review`}
-            className="field mt-0.5 py-1.5"
+            className="mt-0.5 py-1.5"
             value={value.review ?? ""}
             disabled={disabled}
-            onChange={(e) => set({ review: (e.target.value || undefined) as ReviewPolicy | undefined })}
-          >
-            <option value="">{t("autonomyPanel.useProjectDefault", { policy: defaultReview })}</option>
-            <option value="human">{REVIEW_LABEL.human}</option>
-            <option value="peer">{REVIEW_LABEL.peer}</option>
-            <option value="none">{REVIEW_LABEL.none}</option>
-          </select>
+            onChange={(next) => set({ review: (next || undefined) as ReviewPolicy | undefined })}
+            options={[
+              { value: "", label: t("autonomyPanel.useProjectDefault", { policy: defaultReview }) },
+              { value: "human", label: REVIEW_LABEL.human },
+              { value: "peer", label: REVIEW_LABEL.peer },
+              { value: "none", label: REVIEW_LABEL.none },
+            ]}
+          />
         </div>
         {/* The wrapper carries the hint: a disabled drop-down gets no hover. */}
         <Tip content={resolved.review !== "peer" ? t("autonomyPanel.choosePeerReviewToSelectAReviewer") : null}>
@@ -308,20 +310,17 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
           <label htmlFor={`${idPrefix}-reviewer`} className="text-meta text-ink-3">
             {t("autonomyPanel.reviewerOptional")}
           </label>
-          <select
+          <Select
             id={`${idPrefix}-reviewer`}
-            className="field mt-0.5 py-1.5"
+            className="mt-0.5 py-1.5"
             value={value.reviewer ?? ""}
             disabled={disabled || resolved.review !== "peer"}
-            onChange={(e) => set({ reviewer: e.target.value || undefined })}
-          >
-            <option value="">{t("autonomyPanel.selectAutomaticallyPreferADifferentModel")}</option>
-            {members.map((m) => (
-              <option key={m.id} value={m.id}>
-                {memberLabel(m)}
-              </option>
-            ))}
-          </select>
+            onChange={(next) => set({ reviewer: next || undefined })}
+            options={[
+              { value: "", label: t("autonomyPanel.selectAutomaticallyPreferADifferentModel") },
+              ...members.map((m) => ({ value: m.id, label: memberLabel(m) })),
+            ]}
+          />
         </div>
         </Tip>
       </div>

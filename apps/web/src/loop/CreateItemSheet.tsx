@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useUi } from "../app/ui";
 import { api, errorText } from "../lib/api";
 import { society, useSociety } from "../store/society";
+import { Select } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { AllowedPathsField, AutonomyFields } from "./AutonomyPanel";
 
@@ -132,27 +133,17 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
             <label htmlFor={parentId} className="text-body font-medium">
               {t("createItemSheet.parentTaskOrMilestone")}
             </label>
-            <select id={parentId} className="field mt-1" value={parent} onChange={(event) => setParent(event.target.value)}>
-              <option value="">{t("createItemSheet.none")}</option>
-              {milestones.length > 0 && (
-                <optgroup label={t("createItemSheet.milestone")}>
-                  {milestones.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-              {tasks.length > 0 && (
-                <optgroup label={t("agentLayer.task")}>
-                  {tasks.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
-            </select>
+            <Select
+              id={parentId}
+              className="mt-1"
+              value={parent}
+              onChange={setParent}
+              options={[{ value: "", label: t("createItemSheet.none") }]}
+              groups={[
+                { label: t("createItemSheet.milestone"), options: milestones.map((m) => ({ value: m.id, label: m.label })) },
+                { label: t("agentLayer.task"), options: tasks.map((task) => ({ value: task.id, label: task.label })) },
+              ]}
+            />
             <p className="mt-1 text-meta leading-relaxed text-ink-3">{t("createItemSheet.onceSubtasksExistAssignTheSubtasksInstead")}</p>
           </div>
         )}

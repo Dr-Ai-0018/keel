@@ -3,6 +3,7 @@ import type { AutonomyConfig, BudgetLimits, ReviewPolicy } from "@keel/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "../app/Tip";
+import { Select } from "../ui/Select";
 import { api, errorText } from "../lib/api";
 import { budgetLines, exhaustedText } from "../lib/autonomy";
 import { REVIEW_LABEL, actorName } from "../lib/labels";
@@ -163,11 +164,17 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
               <label htmlFor={`${ids}-review`} className="text-meta text-ink-3">
                 {t("autonomySheet.defaultReviewPolicy")}
               </label>
-              <select id={`${ids}-review`} className="field mt-0.5 py-1.5" value={view.defaultReview ?? "human"} onChange={(e) => setDraft((d) => ({ ...d, defaultReview: e.target.value as ReviewPolicy }))}>
-                <option value="human">{REVIEW_LABEL.human}</option>
-                <option value="peer">{REVIEW_LABEL.peer}</option>
-                <option value="none">{REVIEW_LABEL.none}</option>
-              </select>
+              <Select
+                id={`${ids}-review`}
+                className="mt-0.5 py-1.5"
+                value={view.defaultReview ?? "human"}
+                onChange={(next) => setDraft((d) => ({ ...d, defaultReview: next as ReviewPolicy }))}
+                options={[
+                  { value: "human", label: REVIEW_LABEL.human },
+                  { value: "peer", label: REVIEW_LABEL.peer },
+                  { value: "none", label: REVIEW_LABEL.none },
+                ]}
+              />
             </div>
             <div>
               <label htmlFor={`${ids}-esc`} className="text-meta text-ink-3">

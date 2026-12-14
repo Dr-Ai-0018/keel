@@ -305,16 +305,6 @@
   .field:disabled {
     @apply cursor-not-allowed bg-surface-muted text-ink-3;
   }
-  /* Drop-downs: the same box as a text field, with a small chevron instead of the system arrow. */
-  select.field {
-    appearance: none;
-    padding-right: 30px;
-    cursor: pointer;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%237c7870' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
-    background-position: right 10px center;
-    background-size: 12px;
-    background-repeat: no-repeat;
-  }
   .panel {
     @apply rounded-[12px] border border-line bg-surface;
     box-shadow: var(--shadow-float);

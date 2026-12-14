@@ -4,6 +4,7 @@ import { Play } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "../app/Tip";
+import { Select } from "../ui/Select";
 import { api } from "../lib/api";
 import { exhaustedText, readItemAutonomy } from "../lib/autonomy";
 import { PRODUCT_LABEL, REVIEW_LABEL, actorName } from "../lib/labels";
@@ -98,23 +99,22 @@ export function AssignForm({ item, parent, disabled }: { item: BoardItem; parent
               <label htmlFor={memberId} className="text-meta text-ink-3">
                 {t("assignForm.assignee")}
               </label>
-              <select
+              <Select
                 id={memberId}
-                className="field mt-0.5 py-1.5"
+                className="mt-0.5 py-1.5"
                 value={agentId}
                 disabled={disabled}
-                onChange={(event) => {
+                onChange={(next) => {
                   userPicked.current = true;
-                  setAgentId(event.target.value);
+                  setAgentId(next);
                 }}
-              >
-                {members.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {actorName(m.id) === m.id ? m.name : actorName(m.id)}
-                    {(m as { queueLength?: number }).queueLength ? t("assignForm.queued", { value1: (m as { queueLength?: number }).queueLength }) : m.status === "running" ? t("assignForm.running") : ""}
-                  </option>
-                ))}
-              </select>
+                options={members.map((m) => ({
+                  value: m.id,
+                  label: `${actorName(m.id) === m.id ? m.name : actorName(m.id)}${
+                    (m as { queueLength?: number }).queueLength ? t("assignForm.queued", { value1: (m as { queueLength?: number }).queueLength }) : m.status === "running" ? t("assignForm.running") : ""
+                  }`,
+                }))}
+              />
             </div>
             <div>
               <label htmlFor={timeoutId} className="text-meta text-ink-3">

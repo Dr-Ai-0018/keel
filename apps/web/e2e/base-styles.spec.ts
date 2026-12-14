@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 // Playwright's headless Chromium hides scrollbars; show them so their width can be measured.
 test.use({ launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] } });
 
-test("scrollbars, check boxes, drop-downs and number fields use the page's own look", async ({ page }) => {
+test("scrollbars, check boxes and number fields use the page's own look", async ({ page }) => {
   await page.goto("/?loop=mock");
   await expect(page.getByRole("status").first()).toHaveText(/实时/);
   await page.getByRole("button", { name: /预算/ }).first().click();
@@ -19,15 +19,50 @@ test("scrollbars, check boxes, drop-downs and number fields use the page's own l
     return {
       scrollbar: body.offsetWidth - body.clientWidth,
       checkbox: style('input[type="checkbox"]').appearance,
-      select: style("select").appearance,
       number: style('input[type="number"]').appearance,
     };
   });
   expect(look.scrollbar).toBeGreaterThan(0);
   expect(look.scrollbar).toBeLessThanOrEqual(10);
   expect(look.checkbox).toBe("none");
-  expect(look.select).toBe("none");
   expect(look.number).toBe("textfield");
+});
+
+test("drop-downs open the page's own list, not the system one, and work from the keyboard", async ({ page }) => {
+  await page.goto("/?loop=mock");
+  await expect(page.getByRole("status").first()).toHaveText(/实时/);
+  await page.getByRole("button", { name: /预算/ }).first().click();
+  const sheet = page.getByRole("dialog", { name: "自治与预算" });
+  await expect(page.locator("select")).toHaveCount(0);
+
+  const field = sheet.getByLabel("默认审核方式");
+  await expect(field).toHaveText("用户审核");
+  await field.click();
+  const list = page.getByRole("listbox");
+  await expect(list).toBeVisible();
+  await expect(list.getByRole("option", { name: "用户审核" })).toHaveAttribute("aria-selected", "true");
+  const box = await list.evaluate((el) => {
+    const panel = el.closest(".panel")!;
+    const s = getComputedStyle(panel);
+    return { radius: parseFloat(s.borderTopLeftRadius), shadow: s.boxShadow, font: getComputedStyle(el).fontFamily, below: panel.getBoundingClientRect().top };
+  });
+  expect(box.radius).toBeGreaterThan(0);
+  expect(box.shadow).not.toBe("none");
+  expect(box.font).toBe(await page.evaluate(() => getComputedStyle(document.body).fontFamily));
+  const fieldBox = (await field.boundingBox())!;
+  expect(box.below).toBeGreaterThanOrEqual(fieldBox.y + fieldBox.height);
+
+  // Arrow down, Enter picks; Esc closes the list but leaves the settings open.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(field).toHaveText("成员交叉审核");
+  await field.press("Enter");
+  await expect(list).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(sheet).toBeVisible();
+  await expect(field).toHaveText("成员交叉审核");
 });
 
 test("no browser hint boxes are left: every hover hint is the page's own, zoom buttons included", async ({ page }) => {

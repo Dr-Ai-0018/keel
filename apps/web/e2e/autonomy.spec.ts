@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { pick } from "./pick";
 
 
 const MOCK = "/?loop=mock&tick=300";
@@ -15,7 +16,7 @@ async function createCard(page: Page, title: string, opts: { summary?: string; s
   await sheet.getByLabel("标题").fill(title);
   await sheet.getByLabel("描述").fill(opts.summary ?? "e2e：自治");
   if (opts.selfClaim) await sheet.getByLabel("允许成员主动认领").check();
-  if (opts.review) await sheet.getByLabel("审核方式").selectOption({ label: opts.review });
+  if (opts.review) await pick(sheet.getByLabel("审核方式"), { label: opts.review });
   await sheet.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
   await expect(drawer).toBeVisible();
@@ -56,11 +57,11 @@ test("recommendation: top three with reasons from the secretary brain; a click p
   await expect(candidates.first()).toContainText("Codex");
   await expect(candidates.first()).toContainText("0.86");
   await expect(candidates.first()).toContainText("适合编写测试");
-  await expect(form.getByLabel("负责人")).toHaveValue("codex-member");
+  await expect(form.getByLabel("负责人")).toHaveText(/^Codex/);
 
   // A click on another candidate selects that member.
   await rec.getByRole("button", { name: /^选 DeepSeek/ }).click();
-  await expect(form.getByLabel("负责人")).toHaveValue("dsh-member");
+  await expect(form.getByLabel("负责人")).toHaveText(/^DeepSeek/);
   await expect(rec.getByRole("button", { name: /^选 DeepSeek/ })).toHaveAttribute("aria-pressed", "true");
 
   await form.getByRole("button", { name: "分配" }).click();
@@ -87,7 +88,7 @@ test("recommendation: brain failure falls back to rule scoring with a Chinese re
   // Don't wait: ask for the rule ranking, or just assign by hand.
   await rec.getByRole("button", { name: "先看规则评分" }).click();
   await expect(rec).toContainText("规则评分");
-  await drawer.getByRole("form", { name: "分配任务" }).getByLabel("负责人").selectOption("claude-member");
+  await pick(drawer.getByRole("form", { name: "分配任务" }).getByLabel("负责人"), { value: "claude-member" });
   await drawer.getByRole("button", { name: "分配" }).click();
   await expect(runRows(drawer).first()).toContainText("Claude");
 });
@@ -163,7 +164,7 @@ test("escalation: two send-backs open a divergence, reachable from the card", as
   const drawer = await createCard(page, title, { review: "成员交叉审核" });
   const form = drawer.getByRole("form", { name: "分配任务" });
   await expect(form).toContainText("审核：成员交叉审核");
-  await form.getByLabel("负责人").selectOption("claude-member");
+  await pick(form.getByLabel("负责人"), { value: "claude-member" });
   await form.getByRole("button", { name: "分配" }).click();
 
   const notice = drawer.getByRole("group", { name: "交叉审核升级" });
@@ -289,8 +290,8 @@ test("a member we have no short name for shows its registered name everywhere, n
   await page.getByRole("banner").getByRole("button", { name: "新建任务" }).click();
   const create = page.getByRole("dialog", { name: "新建任务" });
   await create.getByLabel("标题").fill(title);
-  await create.getByLabel("审核方式").selectOption({ label: "成员交叉审核" });
-  await create.getByLabel("审核人（可选）").selectOption({ label: "审核员" });
+  await pick(create.getByLabel("审核方式"), { label: "成员交叉审核" });
+  await pick(create.getByLabel("审核人（可选）"), { label: "审核员" });
   await create.getByRole("button", { name: "创建任务", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: title });
 
@@ -305,7 +306,7 @@ test("a member we have no short name for shows its registered name everywhere, n
 
   // Peer review by it: the live line, the verdict and the run row.
   const form = drawer.getByRole("form", { name: "分配任务" });
-  await form.getByLabel("负责人").selectOption("claude-member");
+  await pick(form.getByLabel("负责人"), { value: "claude-member" });
   await form.getByRole("button", { name: "分配" }).click();
   const reviews = drawer.getByRole("list", { name: "运行记录" }).locator(':scope > li[data-purpose="review"]');
   await expect(reviews.first().getByLabel("审核结论")).toContainText("审核员 审核：通过", { timeout: 15_000 });
@@ -322,7 +323,7 @@ test("worktree conflict: approving reports it in Chinese, the drawer lists the f
   await open(page);
   const title = `冲突 ${Date.now()}`;
   const drawer = await createCard(page, title);
-  await drawer.getByRole("form", { name: "分配任务" }).getByLabel("负责人").selectOption("claude-member");
+  await pick(drawer.getByRole("form", { name: "分配任务" }).getByLabel("负责人"), { value: "claude-member" });
   await drawer.getByRole("button", { name: "分配" }).click();
 
   await drawer.locator("summary").filter({ hasText: "工作副本" }).click();
