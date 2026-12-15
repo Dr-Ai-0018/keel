@@ -132,15 +132,20 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
       data-node={node.id}
       data-state={node.state}
       aria-label={`${prefix}${node.title}${t("common.separator")}${describeNode(node)}${deep ? t("roadmapNodes.subtaskHint") : ""}`}
-      className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
+      className={`absolute top-0 left-0 flex min-h-5 items-center gap-1.5 leading-[1.3] rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
-      <span className={`max-w-[240px] truncate ${l.depth === 1 ? "text-body font-semibold" : "text-label font-medium"} ${color}`}>
+      <span
+        className={`max-w-[240px] truncate ${l.depth === 1 ? "font-semibold" : "font-medium"} ${color}`}
+        style={{ fontSize: `calc(var(${l.depth === 1 ? "--text-body" : "--text-label"}) * var(--label-scale, 1))` }}
+      >
         {prefix}
         {node.title}
       </span>
       {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-meta leading-[15px] font-bold text-white">{t("roadmapNodes.new")}</span>}
-      <span className="text-label text-ink-2">{describeNode(node)}</span>
+      {/* The bone already shows the state and the hint spells it out; only progress through the
+          tasks below is added, so neighbouring names do not run into each other. */}
+      {deep && <span className="text-ink-2" style={{ fontSize: "calc(var(--text-label) * var(--label-scale, 1))" }}>{describeNode(node)}</span>}
     </motion.button>
     </Tip>
   );
@@ -224,8 +229,8 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
       <Bone node={node} size={size} highlighted={highlighted} />
       {label && (
         <span
-          className={`absolute truncate rounded-[4px] bg-canvas/85 px-0.5 text-label leading-[16px] whitespace-nowrap ${label.muted ? "text-ink-2" : "font-medium text-ink"} group-hover:text-ink`}
-          style={{ ...place, maxWidth: label.width }}
+          className={`absolute truncate rounded-[4px] bg-canvas/85 px-0.5 leading-[1.3] whitespace-nowrap ${label.muted ? "text-ink-2" : "font-medium text-ink"} group-hover:text-ink`}
+          style={{ ...place, maxWidth: `calc(${label.width}px * var(--label-scale, 1))`, fontSize: "calc(var(--text-label) * var(--label-scale, 1))" }}
         >
           {label.text}
           {deep && <span className="ml-0.5 text-intent">›</span>}

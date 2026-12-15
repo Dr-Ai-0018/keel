@@ -228,7 +228,8 @@ export function KeelView() {
           >
             <div
               className="keel-world pointer-events-auto absolute top-0 left-0 origin-top-left"
-              style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})` }}
+              // Zoomed out, names are drawn a little larger so they stay readable on screen.
+              style={{ transform: `translate(${cam.x}px, ${cam.y}px) scale(${cam.k})`, ["--label-scale" as string]: Math.min(1.25, Math.max(1, 1 / cam.k)) }}
             >
               <svg
                 aria-hidden="true"

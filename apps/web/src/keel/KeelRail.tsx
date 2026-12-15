@@ -123,7 +123,7 @@ export function KeelRail({
       <div className="flex-1" />
       <section className="panel grid grid-cols-2 gap-x-2.5 gap-y-2 px-3 py-2.5 text-meta text-ink-2" aria-label={t("keelRail.legend")}>
         <Legend dot={<LegendBone state="todo" />} text={t("status.unassigned")} />
-        <Legend dot={<LegendBone state="claimed" owner="codex-member" />} text={t("keelRail.inProgressOwnerColor")} />
+        <Legend dot={<LegendBone state="claimed" owner="codex-member" />} text={t("keelRail.inProgress")} />
         <Legend dot={<LegendBone state="done" />} text={t("keelRail.completedApproved")} />
         <Legend dot={<LegendBone state="review" />} text={t("labels.pendingReview")} />
         <Legend dot={<LegendBone state="todo" lane="experiment" />} text={t("keelRail.experiment")} />
