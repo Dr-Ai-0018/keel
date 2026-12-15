@@ -51,6 +51,8 @@ export interface SceneContextValue {
   latestRuns: Map<string, LedgerRun>;
   /** Runs waiting per member. */
   queues: Map<string, number>;
+  /** How many members sit in each card's bottom row, so the card keeps that room clear. */
+  seats: Map<string, number>;
 }
 
 export const SceneContext = createContext<SceneContextValue | null>(null);

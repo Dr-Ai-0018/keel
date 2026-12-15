@@ -280,6 +280,46 @@ test.describe("on a phone", () => {
   });
 });
 
+test("members on a card stand clear of its status and title, and of each other, at every zoom", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  // Members look in on one card (its holder's, if anyone holds one), so several stand on it together.
+  const seat = async () => {
+    await page.evaluate(async () => {
+      const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
+      const owner = document.querySelector<HTMLElement>('[data-agent][data-mode="owner"]');
+      const held = owner?.dataset.card ?? document.querySelector<HTMLElement>("[data-stage]")!.closest<HTMLElement>(".react-flow__node")!.dataset.id!;
+      const visitors = [...document.querySelectorAll<HTMLElement>("[data-agent]")].filter((el) => el.dataset.mode !== "owner").slice(0, owner ? 2 : 3);
+      const now = new Date().toISOString();
+      const running = { ...society.getState().running };
+      visitors.forEach((el, i) => (running[el.dataset.agent!] = { runId: `look-${i}`, sliceId: held, startedAt: now }));
+      (society as unknown as { set(patch: object): void }).set({ running });
+    });
+  };
+  const clashes = () =>
+    page.evaluate(() => {
+      const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+      const tokens = [...document.querySelectorAll<HTMLElement>("[data-agent]")]
+        .filter((el) => el.dataset.card && getComputedStyle(el).visibility !== "hidden")
+        .map((el) => ({ card: el.dataset.card, r: el.firstElementChild!.getBoundingClientRect() }));
+      const found: string[] = [];
+      for (const card of document.querySelectorAll<HTMLElement>(".react-flow__node-item")) {
+        const parts = [...card.querySelectorAll(".keel-key, .keel-title")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+        for (const t of tokens) if (t.card === card.dataset.id && parts.some((p) => hit(t.r, p))) found.push(`on ${card.dataset.id}`);
+      }
+      for (let i = 0; i < tokens.length; i += 1) for (let j = i + 1; j < tokens.length; j += 1) if (hit(tokens[i]!.r, tokens[j]!.r)) found.push("two tokens");
+      return found;
+    });
+  await page.getByRole("button", { name: "适配全部" }).click();
+  for (let step = 0; step < 6; step += 1) {
+    await seat();
+    await expect.poll(clashes).toEqual([]);
+    await page.locator(".react-flow__controls-zoomin").click();
+    await page.waitForTimeout(300);
+  }
+});
+
 test("the member bar stays in the corner, says what each member is doing and brings one into view", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");

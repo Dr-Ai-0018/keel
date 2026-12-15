@@ -11,7 +11,7 @@ import { activityOf } from "./activity";
 import { statusText, todayText } from "./MemberBar";
 import { MemberTipContent, Tip } from "../../app/Tip";
 import { dayKey } from "../../store/member-tally";
-import type { Rect, Spot } from "./spots";
+import { FAR_SEATS, SEAT_GAP, farSeatSize, type Rect, type Spot } from "./spots";
 import { WALK_EASE, arcBetween, idleRhythm, walkSeconds } from "./walk";
 import { BREATHE_PERIOD, phaseFromId } from "../../lib/phase";
 
@@ -19,6 +19,9 @@ const SIZE = 36;
 const MIN_ON_SCREEN = 24;
 const STILL = { x: 0, y: 0 };
 const SETTLE = { duration: 0.3 };
+/** A card's inner padding at the side and top, and its status line's height before it is scaled up. */
+const CARD_PAD = 12;
+const HEADER_H = 20;
 
 interface WalkerProps {
   agent: AgentDescriptor;
@@ -34,6 +37,9 @@ interface WalkerProps {
   showName: boolean;
   /** Scale that keeps the token at least MIN_ON_SCREEN pixels across at the current zoom. */
   grow: number;
+  /** Moved from its spot without walking: zoomed far out, a token on a card stands beside the title. */
+  shift: { x: number; y: number };
+  hidden: boolean;
   cards: () => Rect[];
   onOpen: (el: HTMLElement) => void;
 }
@@ -43,7 +49,7 @@ interface WalkerProps {
  * round the cards, quick at first and slowing as it arrives; at rest it sways a little.
  * Positions go straight to motion values, so walking never re-renders React.
  */
-const Walker = memo(function Walker({ agent, spot, label, name, status, today, running, error, queued, showName, grow, cards, onOpen }: WalkerProps) {
+const Walker = memo(function Walker({ agent, spot, label, name, status, today, running, error, queued, showName, grow, shift, hidden, cards, onOpen }: WalkerProps) {
   const reduce = useReducedMotion();
   const x = useMotionValue(spot.x - SIZE / 2);
   const y = useMotionValue(spot.y - SIZE / 2);
@@ -98,10 +104,11 @@ const Walker = memo(function Walker({ agent, spot, label, name, status, today, r
       type="button"
       data-agent={agent.id}
       data-mode={spot.mode}
+      data-card={spot.sliceId ?? undefined}
       aria-label={t("agentLayer.openMemberDetails", { value1: label })}
       onClick={(event) => onOpen(event.currentTarget)}
       className="group nodrag nopan pointer-events-auto absolute top-0 left-0 flex flex-col items-center focus-visible:outline-none"
-      style={{ width: SIZE, zIndex: 10, x, y }}
+      style={{ width: SIZE, zIndex: 10, x, y, translate: `${shift.x}px ${shift.y}px`, visibility: hidden ? "hidden" : undefined }}
     >
       <motion.span
         className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
@@ -152,6 +159,19 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
   const grow = Math.round(Math.max(1, MIN_ON_SCREEN / (SIZE * zoom)) * 50) / 50;
   // A holder's token sits inside its card, a size smaller, but never below that minimum either.
   const ownerGrow = Math.round(Math.max(0.75, MIN_ON_SCREEN / (SIZE * zoom)) * 50) / 50;
+  // Zoomed far out a card loses its bottom row: whoever is on it moves up to the end of the
+  // title line, below the status, where the title leaves room (see the card).
+  const far = level === "overview";
+  const seatSize = farSeatSize(zoom);
+  const keyScale = Math.min(2.5, Math.max(1, 10 / (11 * zoom)));
+  const farShift = (spot: Spot) => {
+    if (!far || !spot.card || spot.seat === undefined) return STILL;
+    const { card, seat } = spot;
+    const x = card.x + card.w - CARD_PAD - seatSize / 2 - seat * (seatSize + SEAT_GAP);
+    const belowStatus = card.y + CARD_PAD + HEADER_H * keyScale + 3 + seatSize / 2;
+    const y = Math.max(card.y + card.h - 8 - seatSize / 2, belowStatus);
+    return { x: x - spot.x, y: y - spot.y };
+  };
 
   return (
     <ViewportPortal>
@@ -174,8 +194,11 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
             running={Boolean(running[agent.id])}
             error={agent.status === "error"}
             queued={queued}
-            showName={level !== "overview"}
-            grow={spot.mode === "owner" ? ownerGrow : grow}
+            showName={level !== "overview" && spot.mode === "resting"}
+            grow={far && spot.card ? Math.round((seatSize / SIZE) * 50) / 50 : spot.mode === "owner" ? ownerGrow : grow}
+            shift={farShift(spot)}
+            // The member bar still lists whoever is left out here.
+            hidden={far && (spot.seat ?? 0) >= FAR_SEATS}
             cards={cards}
             onOpen={(el) => ui.openAgent(agent.id, { returnFocus: el })}
           />

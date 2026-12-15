@@ -4,10 +4,50 @@ import type { LedgerRun } from "../../store/loop-runs";
 import { restSpot } from "../layout";
 
 export type Rect = { x: number; y: number; w: number; h: number };
-export type Spot = { x: number; y: number; mode: "owner" | "visiting" | "reviewing" | "resting"; sliceId: string | null };
+export type Spot = {
+  x: number;
+  y: number;
+  mode: "owner" | "visiting" | "reviewing" | "resting";
+  sliceId: string | null;
+  /** On a card: the card, and the place in its row of members counted from the right (the holder first). */
+  card?: Rect;
+  seat?: number;
+};
 
-/** From a card's bottom-right corner to the centre of its holder's token: the card's padding plus half the token. */
-const OWNER_INSET = 26;
+/** From a card's bottom-right corner to the centre of the first token in its bottom row: the card's padding plus half a token. */
+export const SEAT_INSET = 26;
+/** From one token in a card's bottom row to the next. */
+export const SEAT_STEP = 40;
+
+/** A member's token across, in canvas units, and the least it shows on screen however far out. */
+export const TOKEN_SIZE = 36;
+export const TOKEN_MIN_PX = 24;
+/**
+ * Zoomed far out, a token on a card stands at the right end of the title line instead, below the
+ * status, and hangs a little into the gap under the card. Past this size it would reach the next card.
+ */
+export const SEAT_MAX = 80;
+/** Between two tokens side by side on a card zoomed far out. */
+export const SEAT_GAP = 4;
+/** Zoomed far out, at most this many tokens stand beside a title; any more would leave no title to read. */
+export const FAR_SEATS = 2;
+
+/** A seated token's size in canvas units, zoomed far out. */
+export function farSeatSize(zoom: number): number {
+  return Math.min(SEAT_MAX, Math.max(TOKEN_SIZE, TOKEN_MIN_PX / zoom));
+}
+
+/** Where the token in a given place of a card's bottom row stands (see the owner row on the card). */
+function seatAt(rect: Rect, seat: number): { x: number; y: number } {
+  return { x: rect.x + rect.w - SEAT_INSET - seat * SEAT_STEP, y: rect.y + rect.h - SEAT_INSET };
+}
+
+/** How many members sit on each card: its holder when at it, and whoever is running on it. */
+export function seatsByCard(spots: Map<string, Spot>): Map<string, number> {
+  const seats = new Map<string, number>();
+  for (const spot of spots.values()) if (spot.sliceId && spot.mode !== "resting") seats.set(spot.sliceId, (seats.get(spot.sliceId) ?? 0) + 1);
+  return seats;
+}
 
 const MEMBER_ORDER = ["codex-member", "claude-member", "agy-member", "grok-member", "dsh-member", "pi-member"];
 
@@ -38,33 +78,33 @@ export function computeSpots(
   for (const item of items.values()) {
     if (item.owner && item.status === "active") owned.set(item.owner, item.id);
   }
-  const visitorsPerSlice = new Map<string, number>();
   const resting: AgentDescriptor[] = [];
+  // Who sits on which card: the holder takes the right end of the card's bottom row, visitors line up to its left.
+  const onCard = new Map<string, Array<{ agent: AgentDescriptor; mode: Spot["mode"] }>>();
+  const sit = (cardId: string, agent: AgentDescriptor, mode: Spot["mode"]) => {
+    const row = onCard.get(cardId) ?? [];
+    if (mode === "owner") row.unshift({ agent, mode });
+    else row.push({ agent, mode });
+    onCard.set(cardId, row);
+  };
   members.forEach((agent) => {
     const ownId = owned.get(agent.id);
     const run = running[agent.id];
     const runSlice = run?.sliceId ?? null;
-    const visitRect = runSlice && runSlice !== ownId ? rectOf(runSlice) : null;
-    if (runSlice && visitRect) {
-      const n = visitorsPerSlice.get(runSlice) ?? 0;
-      visitorsPerSlice.set(runSlice, n + 1);
-      const reviewing = runs[run!.runId]?.purpose === "review";
-      spots.set(agent.id, {
-        x: visitRect.x + visitRect.w - 46 - n * 40,
-        y: visitRect.y + 2,
-        mode: reviewing ? "reviewing" : "visiting",
-        sliceId: runSlice,
-      });
+    if (runSlice && runSlice !== ownId && rectOf(runSlice)) {
+      sit(runSlice, agent, runs[run!.runId]?.purpose === "review" ? "reviewing" : "visiting");
       return;
     }
-    const ownRect = ownId ? rectOf(ownId) : null;
-    if (ownId && ownRect) {
-      // Inside the card's bottom row, at its right end (see the owner row on the card).
-      spots.set(agent.id, { x: ownRect.x + ownRect.w - OWNER_INSET, y: ownRect.y + ownRect.h - OWNER_INSET, mode: "owner", sliceId: ownId });
+    if (ownId && rectOf(ownId)) {
+      sit(ownId, agent, "owner");
       return;
     }
     resting.push(agent);
   });
+  for (const [cardId, row] of onCard) {
+    const rect = rectOf(cardId)!;
+    row.forEach(({ agent, mode }, seat) => spots.set(agent.id, { ...seatAt(rect, seat), mode, sliceId: cardId, card: rect, seat }));
+  }
   // Those resting close up, so nobody leaves a hole when they go to work.
   resting.forEach((agent, index) => {
     spots.set(agent.id, { ...restSpot(index, resting.length, members.length), mode: "resting", sliceId: null });

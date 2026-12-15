@@ -33,7 +33,7 @@ import { AgentLayer } from "./layers/AgentLayer";
 import { cardOf, type Activity } from "./layers/activity";
 import { MemberBar } from "./layers/MemberBar";
 import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
-import { computeSpots, membersOf } from "./layers/spots";
+import { computeSpots, farSeatSize, membersOf, seatsByCard } from "./layers/spots";
 import {
   DONE_STACK_ID,
   OVERVIEW_GOAL_EXTRA,
@@ -329,6 +329,8 @@ export function SocietyCanvas({
     const upTo = (px: number, natural: number, max: number) => String(Math.min(max, Math.max(1, px / (natural * zoom))));
     paneRef.current?.style.setProperty("--key-scale", upTo(10, 11, 2.5));
     paneRef.current?.style.setProperty("--title-scale", upTo(10.5, 15, 2));
+    // Room a member's token takes at the end of a card's title line, zoomed far out.
+    paneRef.current?.style.setProperty("--seat", `${farSeatSize(zoom)}px`);
   }, []);
   /**
    * The room taken by what floats over the ground: the assistant in the top-right corner
@@ -533,6 +535,9 @@ export function SocietyCanvas({
   const members = useMemo(() => membersOf(agents), [agents]);
   const runs = useSociety((s) => s.runs);
   const spots = useMemo(() => computeSpots(members, items, running, rectOf, runs), [members, items, running, rectOf, runs, nodes]);
+  // Compared by content, so a member walking about does not redraw every card.
+  const seatsKey = JSON.stringify([...seatsByCard(spots)]);
+  const seats = useMemo(() => new Map<string, number>(JSON.parse(seatsKey) as Array<[string, number]>), [seatsKey]);
   /** Where the cards are right now, for members to walk around. */
   const cardRects = useCallback(
     () =>
@@ -603,8 +608,8 @@ export function SocietyCanvas({
     return map;
   }, [itemList, events, attention]);
   const scene = useMemo(
-    () => ({ level, attention, needs: needs.byItem, stages: stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues }),
-    [level, attention, needs.byItem, stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, language],
+    () => ({ level, attention, needs: needs.byItem, stages: stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, seats }),
+    [level, attention, needs.byItem, stages.byItem, blockedReasons, progress, agentsById, running, items, latestRuns, queues, seats, language],
   );
 
   const onMove = useCallback((_: unknown, viewport: Viewport) => {

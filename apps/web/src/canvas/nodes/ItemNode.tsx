@@ -10,6 +10,7 @@ import { NODE_W } from "../layout";
 import { useScene, type NodeData } from "../scene";
 import { Beacon, Chip, SideHandles, WorkGlow, ZONE_ICON } from "./parts";
 import { FileBubbles } from "./FileBubbles";
+import { FAR_SEATS, SEAT_GAP, SEAT_INSET, SEAT_STEP } from "../layers/spots";
 
 export type ItemNodeType = Node<NodeData, "item">;
 
@@ -32,7 +33,10 @@ function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
 
 function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: NodeProps<ItemNodeType>) {
   const { item } = data;
-  const { level, attention, needs, stages, blockedReasons, agentsById, latestRuns } = useScene();
+  const { level, attention, needs, stages, blockedReasons, agentsById, latestRuns, seats } = useScene();
+  const held = Boolean(item.owner) && item.status === "active";
+  const seated = seats.get(item.id) ?? 0;
+  const memberRow = level !== "overview" && (held || seated > 0);
   const zone = zoneOf(item);
   const Icon = ZONE_ICON[zone];
   const latestRun = latestRuns.get(item.id);
@@ -92,8 +96,11 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
           )}
         </span>
       </div>
-      <div className={`keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
-        {item.title}
+      {/* Zoomed far out, the members on this card stand at the end of the title line. */}
+      <div style={level === "overview" && seated > 0 ? { paddingRight: `calc(${Math.min(seated, FAR_SEATS)} * (var(--seat) + ${SEAT_GAP}px))` } : undefined}>
+        <div className={`keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
+          {item.title}
+        </div>
       </div>
       {stuck && (
         <p className="keel-key mt-1.5 line-clamp-2 text-label leading-snug font-medium text-danger">
@@ -101,8 +108,8 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
         </p>
       )}
       {level !== "overview" && item.summary && (
-        // A held card gives one summary line to the owner row, so it still fits its place in the grid.
-        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : item.owner && item.status === "active" ? "line-clamp-1" : "line-clamp-2"}`}>
+        // A card with members on it gives one summary line to their row, so it still fits its place in the grid.
+        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : memberRow ? "line-clamp-1" : "line-clamp-2"}`}>
           {item.summary}
         </p>
       )}
@@ -117,11 +124,11 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
       {briefing && !stuck && level !== "overview" && (
         <div className="mt-2 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
       )}
-      {/* Who holds it: the name here, the member's own token stands in the space kept on the right.
-          Zoomed far out the enlarged title takes the room, and the token alone says who. */}
-      {item.owner && item.status === "active" && level !== "overview" && (
-        <div data-owner-row className="mt-2 flex h-7 items-center pr-9 text-label text-ink-2">
-          <span className="truncate">{actorName(item.owner, [...agentsById.values()])}</span>
+      {/* Who holds it: the name here; the holder's token and any visitors' stand in the space kept on the right.
+          Zoomed far out the row goes, and the tokens move up beside the title. */}
+      {memberRow && (
+        <div data-owner-row className="mt-2 flex h-7 items-center text-label text-ink-2" style={{ paddingRight: SEAT_INSET + 10 + Math.max(0, seated - 1) * SEAT_STEP }}>
+          {held && <span className="truncate">{actorName(item.owner!, [...agentsById.values()])}</span>}
         </div>
       )}
     </div>
