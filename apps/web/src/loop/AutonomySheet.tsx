@@ -3,6 +3,7 @@ import type { AutonomyConfig, BudgetLimits, ReviewPolicy } from "@keel/shared";
 import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Tip } from "../app/Tip";
+import { FormSection } from "../ui/FormSection";
 import { Select } from "../ui/Select";
 import { api, errorText } from "../lib/api";
 import { budgetLines, exhaustedText } from "../lib/autonomy";
@@ -144,8 +145,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
           </p>
         )}
 
-        <fieldset className="space-y-2" disabled={!ready || saving}>
-          <legend className="mb-1 text-body font-semibold">{t("keelTimeline.automation")}</legend>
+        <FormSection title={t("keelTimeline.automation")} disabled={!ready || saving}>
           <label className="flex items-start gap-1.5 text-body text-ink-2">
             <input type="checkbox" className="mt-0.5" checked={Boolean(view.enabled)} onChange={(e) => setDraft((d) => ({ ...d, enabled: e.target.checked }))} />
             <span>
@@ -159,7 +159,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
           </label>
           <div className="grid gap-2">
             <div>
-              <label htmlFor={`${ids}-review`} className="text-meta text-ink-3">
+              <label htmlFor={`${ids}-review`} className="text-label text-ink-2">
                 {t("autonomySheet.defaultReviewPolicy")}
               </label>
               <Select
@@ -175,7 +175,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
               />
             </div>
             <div>
-              <label htmlFor={`${ids}-esc`} className="text-meta text-ink-3">
+              <label htmlFor={`${ids}-esc`} className="text-label text-ink-2">
                 {t("autonomySheet.revisionLimitBeforeRequestingADecision")}
               </label>
               <input
@@ -204,10 +204,9 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
           {view.secretaryBrainAgentId !== undefined && (
             <p className="text-meta text-ink-3">{view.secretaryBrainAgentId ? t("autonomySheet.suggestionsFrom", { value1: actorName(view.secretaryBrainAgentId) }) : t("autonomySheet.notConfiguredRuleBasedRankingOnly")}{view.secretaryBrainTimeoutMs ? t("autonomySheet.waitUpToSeconds", { value1: Math.round(view.secretaryBrainTimeoutMs / 1000) }) : ""}</p>
           )}
-        </fieldset>
+        </FormSection>
 
-        <fieldset className="space-y-2" disabled={!ready || saving}>
-          <legend className="mb-1 text-body font-semibold">{t("autonomySheet.budgetLimitsBlankMeansUnlimited")}</legend>
+        <FormSection title={t("autonomySheet.budgetLimitsBlankMeansUnlimited")} disabled={!ready || saving}>
           {(
             [
               ["cost", t("autonomySheet.costUsd"), "cost", "any"],
@@ -217,7 +216,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             ] as const
           ).map(([key, label, dim, step]) => (
             <div key={key}>
-              <label htmlFor={`${ids}-${key}`} className="flex items-baseline gap-2 text-meta text-ink-3">
+              <label htmlFor={`${ids}-${key}`} className="flex items-baseline gap-2 text-label text-ink-2">
                 <span className="flex-1">{label}</span>
                 <span className="tabular-nums">{t("autonomySheet.used")}{usedOf(dim)}</span>
               </label>
@@ -229,7 +228,7 @@ export function AutonomySheet({ onClose }: { onClose: () => void }) {
             {t("autonomySheet.resetUsageFromNow")}
           </label>
           {budget && <p className="text-meta text-ink-3">{t("autonomySheet.countingFrom")}{formatDate(budget.startedAt, { dateStyle: "short", timeStyle: "medium" })} {t("autonomySheet.recommendationsAreExcluded")}</p>}
-        </fieldset>
+        </FormSection>
       </form>
     </Sheet>
   );

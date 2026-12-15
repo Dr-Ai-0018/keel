@@ -287,7 +287,7 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
       </label>
       <div className="grid gap-2">
         <div>
-          <label htmlFor={`${idPrefix}-review`} className="text-meta text-ink-3">
+          <label htmlFor={`${idPrefix}-review`} className="text-label text-ink-2">
             {t("autonomyPanel.reviewPolicy")}
           </label>
           <Select
@@ -307,7 +307,7 @@ export function AutonomyFields({ value, onChange, critical, onCriticalChange, di
         {/* The wrapper carries the hint: a disabled drop-down gets no hover. */}
         <Tip content={resolved.review !== "peer" ? t("autonomyPanel.choosePeerReviewToSelectAReviewer") : null}>
         <div>
-          <label htmlFor={`${idPrefix}-reviewer`} className="text-meta text-ink-3">
+          <label htmlFor={`${idPrefix}-reviewer`} className="text-label text-ink-2">
             {t("autonomyPanel.reviewerOptional")}
           </label>
           <Select
@@ -345,7 +345,7 @@ export function AllowedPathsField({ initial = "", disabled, onChange, onSave }: 
   const parse = (text: string) => text.split("\n").map((line) => line.trim()).filter(Boolean);
   return (
     <div className="mt-2 space-y-1">
-      <label htmlFor={fieldId} className="text-body text-ink-2">{t("autonomyPanel.allowedPaths")}</label>
+      <label htmlFor={fieldId} className="text-label text-ink-2">{t("autonomyPanel.allowedPaths")}</label>
       <textarea id={fieldId} className="field font-mono" rows={2} disabled={disabled}
         spellCheck={false} aria-describedby={`${fieldId}-hint`} value={draft}
         onChange={(event) => {
@@ -393,14 +393,24 @@ export function ItemAutonomyEditor({ item }: { item: BoardItem }) {
     <div className="space-y-2 pb-2" role="group" aria-label={t("createItemSheet.automationSettings")}>
       <p className="text-label text-ink-3" role="status">{saving ? t("autonomySheet.saving") : summary}</p>
       {unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
-      {locked && !unsupported && <p className="text-label text-ink-3">{t("autonomyPanel.thisTaskHasEndedAutomationSettingsAreRead")}</p>}
+      {locked && !unsupported && <StatusNote state={t("autonomyPanel.taskEnded")} hint={t("autonomyPanel.thisTaskHasEndedAutomationSettingsAreRead")} />}
+      {config && !config.enabled && !unsupported && !locked && <StatusNote state={t("autonomyPanel.projectAutomationOff")} hint={t("autonomyPanel.projectAutomationIsDisabledEnableSelfAssignmentIn")} />}
       <AutonomyFields value={own} onChange={(autonomy) => void save({ autonomy })}
         critical={item.payload.critical === true} onCriticalChange={(critical) => void save({ critical })}
         disabled={unsupported || locked || saving} members={members} config={config} idPrefix={bodyId} />
       <AllowedPathsField key={`${item.id}:${paths}`} initial={paths} disabled={unsupported || locked || saving}
         onSave={(allowedPaths) => void save({ allowedPaths })} />
-      {config && !config.enabled && !unsupported && <p className="text-meta leading-relaxed text-ink-3">{t("autonomyPanel.projectAutomationIsDisabledEnableSelfAssignmentIn")}</p>}
     </div>
+  );
+}
+
+/** A state worth noticing (a chip), then what it means in plain grey text; set apart from field hints. */
+function StatusNote({ state, hint }: { state: string; hint: string }) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-label text-ink-2">
+      <Chip tone="neutral">{state}</Chip>
+      {hint}
+    </p>
   );
 }
 

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { useUi } from "../app/ui";
 import { api, errorText } from "../lib/api";
 import { society, useSociety } from "../store/society";
+import { FormSection } from "../ui/FormSection";
 import { Select } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { AllowedPathsField, AutonomyFields } from "./AutonomyPanel";
@@ -146,12 +147,11 @@ export function CreateItemSheet({ onClose, defaultParent }: { onClose: () => voi
           </div>
         )}
         {!milestone && (
-          <fieldset className="border-t border-line pt-3" disabled={autonomySupport === "no"}>
-            <legend className="float-left mb-2 w-full text-body font-semibold">{t("keelTimeline.automation")}</legend>
-            {autonomySupport === "no" && <p className="mb-1.5 text-meta text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
+          <FormSection title={t("keelTimeline.automation")} disabled={autonomySupport === "no"}>
+            {autonomySupport === "no" && <p className="text-label text-ink-3">{t("autonomyPanel.settingsUnavailable")}</p>}
             <AutonomyFields value={autonomy} onChange={setAutonomy} critical={critical} onCriticalChange={setCritical} disabled={autonomySupport === "no"} members={members} config={config} idPrefix={autonomyId} />
             <AllowedPathsField initial={allowedPaths.join("\n")} disabled={autonomySupport === "no"} onChange={setAllowedPaths} />
-          </fieldset>
+          </FormSection>
         )}
       </form>
     </Sheet>
