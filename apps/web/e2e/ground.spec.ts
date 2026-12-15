@@ -330,8 +330,7 @@ test("members on a card stand clear of its status and title, and of each other, 
 
 test("cards keep to their place in the grid at every zoom, on wide and narrow screens", async ({ page, request }) => {
   const long = "这段摘要写得很长：先读现有实现，再对比三种做法的读写开销，最后写一份结论和下一步建议，附上测量数据和复现步骤。";
-  // Decisions, open and settled, with a title of two lines and of one; most with three options,
-  // one with two that all fit.
+  // Decisions with a title of two lines and of one; most with three options, one with two that all fit.
   const stamp = Date.now();
   const options = [
     { id: "a", label: "改用 OPFS，读写更快", rationale: "快", proposedBy: "codex-member" },
@@ -342,7 +341,7 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
     { topic: `存储用 OPFS 还是继续用 IndexedDB，迁移的成本由谁来承担 ${stamp}`, options: 3, settle: false },
     { topic: `存储选型 ${stamp}`, options: 3, settle: false },
     { topic: `已定：日志放哪里，按天切还是按大小切，旧日志怎么搬 ${stamp}`, options: 3, settle: true },
-    { topic: `两个都放得下 ${stamp}`, options: 2, settle: true },
+    { topic: `两个都放得下 ${stamp}`, options: 2, settle: false },
   ];
   const totals: Record<string, number> = {};
   for (const decision of decisions) {
@@ -411,13 +410,15 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
         at: node.style.transform,
         slot: node.classList.contains("react-flow__node-divergence") ? 136 : 112,
         stuck: Boolean(node.querySelector(".border-danger")),
+        open: node.classList.contains("react-flow__node-divergence") && Boolean(node.querySelector("button")),
       }));
       const found: string[] = [];
       // Zoomed far out the words are drawn larger than the card, so there only overlaps count.
       const far = document.querySelector("[data-level]")?.getAttribute("data-level") === "overview";
       for (const card of cards) {
-        // A stuck card keeps its reason and its holder whole, so it may reach into the gap below, never further.
-        const room = card.stuck ? 142 : card.slot;
+        // A stuck card keeps its reason and its holder whole, and an open decision its options, so
+        // those may reach into the gap below, never further.
+        const room = card.stuck ? 142 : card.open ? 162 : card.slot;
         if (!far && card.r.height / zoom > room + 0.5) found.push(`${card.id} is ${Math.round(card.r.height / zoom)} tall`);
         for (const part of card.node.querySelectorAll(".keel-key, [data-owner-row], button")) if (!inside(part.getBoundingClientRect(), card.r)) found.push(`${card.id} cuts off a part`);
       }
@@ -441,7 +442,9 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
         const counts = [...card.node.querySelectorAll<HTMLElement>("[data-option-count]")];
         const title = card.node.querySelector<HTMLElement>(".keel-title")!;
         const lines = Math.round(title.getBoundingClientRect().height / zoom / parseFloat(getComputedStyle(title).lineHeight));
-        const open = Boolean(card.node.querySelector("button"));
+        const open = card.open;
+        // Whatever else is left out, a settled card shows the option that was adopted.
+        if (!open && !far && !card.node.querySelector("li .bg-ink")) found.push(`${id} leaves out the adopted option`);
         const status = card.node.querySelector(".ml-auto")!.getBoundingClientRect();
         if (shown < total && !far) {
           if (counts.length !== 1 || !counts[0]!.textContent!.includes(String(total))) found.push(`${id} hides options without the total`);
@@ -493,9 +496,8 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
     }
     expect(closest, `${size.width} wide reaches the closest level`).toBe(2);
   }
-  // Both title lengths came up with options left out, and a card showing them all.
-  console.log([...seen].sort().join(" | "));
-  for (const kind of ["open 1 none", "open 2 none", "settled 2 some", "settled 1 all"]) expect([...seen], kind).toContain(kind);
+  // Both title lengths came up with some options left out, and a card showing them all.
+  for (const kind of ["open 1 some", "open 2 some", "open 1 all", "settled 2 some"]) expect([...seen], kind).toContain(kind);
   for (const id of [files, stuck, visited]) await request.post(`/api/board/items/${id}/release`, { data: {} });
 });
 

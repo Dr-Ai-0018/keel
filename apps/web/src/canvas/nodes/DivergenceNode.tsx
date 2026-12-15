@@ -6,7 +6,7 @@ import { memo, useRef } from "react";
 import { Tip } from "../../app/Tip";
 import { useUi } from "../../app/ui";
 import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
-import { DIVERGENCE_W, nodeSize } from "../layout";
+import { DIVERGENCE_W, GAP_Y, nodeSize } from "../layout";
 import { useFit } from "./fit";
 import { useScene, type NodeData } from "../scene";
 import { Chip, SideHandles } from "./parts";
@@ -22,16 +22,19 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
   const open = item.status === "active";
   const debating = open && resolution?.action === "debate";
   const chosen = options.find((option) => option.id === resolution?.chosenOptionId);
-  // Zoomed in, the card stays within its place in the grid: the decision note goes first, then
-  // options from the bottom, then the title's second line. The status and the button always stay;
-  // the decision view lists every option.
+  // Zoomed in, the card never reaches the next one: the decision note goes first, then options
+  // from the bottom (the adopted one last), then the title's second line. The status and the
+  // button always stay; the decision view lists every option. An open card may use the gap below
+  // its place in the grid, so that the options waiting on you are on it.
   const cardRef = useRef<HTMLDivElement>(null);
   const showNote = !open && Boolean(resolution?.note) && level === "detail";
   const steps = level === "overview" ? 0 : (showNote ? 1 : 0) + options.length + 1;
-  let cut = useFit(cardRef, nodeSize(item).h, steps, `${level}|${JSON.stringify(item)}`);
+  const room = nodeSize(item).h + (open ? GAP_Y - 4 : 0);
+  let cut = useFit(cardRef, room, steps, `${level}|${JSON.stringify(item)}`);
   const note = showNote && cut === 0;
   if (showNote) cut = Math.max(0, cut - 1);
   const shown = options.slice(0, Math.max(0, options.length - cut));
+  if (chosen && shown.length > 0 && !shown.includes(chosen)) shown[shown.length - 1] = chosen;
   const shortTitle = cut > options.length;
   // When some options are left out, the card says how many there are, inside a row it already has:
   // the button on an open card, else the end of the last option shown.
@@ -83,7 +86,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
                       isChosen ? "border-ink bg-ink text-white" : "border-line-strong bg-surface text-ink-2"
                     }`}
                   >
-                    {agent ? agentInitials(agent) : String.fromCharCode(65 + index)}
+                    {agent ? agentInitials(agent) : String.fromCharCode(65 + options.indexOf(option))}
                   </span>
                 </Tip>
                 <span className={`truncate ${isChosen ? "font-medium text-ink" : ""}`}>{option.label}</span>

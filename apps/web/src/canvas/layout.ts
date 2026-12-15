@@ -13,7 +13,7 @@ export const INTENT_W = 320;
 export const INTENT_H = 156;
 export const DIVERGENCE_W = 268;
 const GAP_X = 28;
-const GAP_Y = 30;
+export const GAP_Y = 30;
 
 export interface Rect {
   x: number;
