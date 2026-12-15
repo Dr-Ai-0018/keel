@@ -57,6 +57,7 @@ import { DoneStackNode, type DoneStackNodeType } from "./nodes/DoneStackNode";
 import { RestNode, type RestNodeType } from "./nodes/RestNode";
 import { STAGE_RANK, isBlocked } from "./rank";
 import { TerritoryNode, type TerritoryNodeType } from "./nodes/TerritoryNode";
+import { homeView, type Box } from "./home-view";
 import { SceneContext, zoomLevelOf, type NodeData, type TaskProgress, type ZoomLevel } from "./scene";
 
 const nodeTypes: NodeTypes = {
@@ -334,18 +335,21 @@ export function SocietyCanvas({
    * and the member bar in the bottom-left. Each gives up whichever strip costs less
    * ground, a column on wide screens or a band on tall ones.
    */
+  const floating = useCallback(
+    (pane: HTMLElement) => [
+      ui.secretaryAnchor.current?.closest("aside"),
+      pane.querySelector("[data-member-bar]"),
+      pane.querySelector(".react-flow__controls"),
+      pane.querySelector(".react-flow__minimap"),
+    ],
+    [ui],
+  );
   const insets = useCallback(() => {
     const out = { top: 0, right: 0, bottom: 0, left: 0 };
     const pane = paneRef.current;
     if (!pane) return out;
     const p = pane.getBoundingClientRect();
-    const floating = [
-      ui.secretaryAnchor.current?.closest("aside"),
-      pane.querySelector("[data-member-bar]"),
-      pane.querySelector(".react-flow__controls"),
-      pane.querySelector(".react-flow__minimap"),
-    ];
-    for (const el of floating) {
+    for (const el of floating(pane)) {
       const d = el?.getBoundingClientRect();
       if (!d?.width) continue;
       const onRight = d.left + d.width / 2 > p.left + p.width / 2;
@@ -363,7 +367,18 @@ export function SocietyCanvas({
       }
     }
     return out;
-  }, [ui]);
+  }, [floating]);
+  /** The same panels as exact rectangles on the canvas, each with a gap around it. */
+  const covers = useCallback((): Box[] => {
+    const pane = paneRef.current;
+    if (!pane) return [];
+    const p = pane.getBoundingClientRect();
+    const gap = 16;
+    return floating(pane)
+      .map((el) => el?.getBoundingClientRect())
+      .filter((d): d is DOMRect => !!d?.width)
+      .map((d) => ({ x: d.left - p.left - gap, y: d.top - p.top - gap, w: d.width + gap * 2, h: d.height + gap * 2 }));
+  }, [floating]);
 
   const framing = useCallback((): FitViewOptions => {
     const edge = 28;
@@ -373,9 +388,11 @@ export function SocietyCanvas({
   }, [insets]);
 
   /**
-   * The first view: the goal whole, then what is stuck or waiting on you, the idle members,
-   * work under way, unclaimed work, open divergences. Zoom never drops below a readable
-   * floor; whatever does not fit at that floor is left for panning, last in the list first.
+   * The first view: the goal whole, then what is stuck or waiting on you (open decisions too),
+   * the idle members, work under way, unclaimed work, all clear of the floating panels. Zoom
+   * never drops below a readable floor; whatever does not fit at that floor is left for
+   * panning, last in the list first. Only here, on a resize and on "back to current progress"
+   * is the view framed: a panel growing or shrinking later leaves the canvas where it is.
    */
   const homeViewport = useCallback((): Viewport | null => {
     const pane = paneRef.current;
@@ -388,71 +405,46 @@ export function SocietyCanvas({
       return { x: node.position.x, y: node.position.y, w: node.measured?.width ?? size.w, h: node.measured?.height ?? size.h };
     };
     const goal = cards.find((node) => node.type === "intent");
+    // Decisions and tasks waiting on you come first, then work under way, then outputs.
     const tier = (node: ItemFlowNode): number => {
       const { item } = node.data;
-      if (item.zone === "divergences") return item.status === "active" ? 5 : -1;
+      if (item.zone === "divergences") return item.status === "active" ? 1 : -1;
+      if (item.zone === "artifacts") return 6;
       if (item.zone !== "tasks") return -1;
       const stage = stages.byItem.get(item.id);
       return stage === "needsYou" ? 1 : stage === "underway" ? 3 : stage === "unclaimed" ? 4 : -1;
     };
-    const near = (r: { x: number; y: number; w: number; h: number }) => Math.hypot(r.x + r.w / 2, r.y + r.h / 2);
-    const wanted: Array<{ tier: number; rect: ReturnType<typeof box> }> = [];
-    for (const node of cards) if (node !== goal && tier(node) > 0) wanted.push({ tier: tier(node), rect: box(node) });
+    const near = (r: Box) => Math.hypot(r.x + r.w / 2, r.y + r.h / 2);
+    const ranked: Array<{ tier: number; rect: Box }> = [];
+    for (const node of cards) if (node !== goal && tier(node) > 0) ranked.push({ tier: tier(node), rect: box(node) });
     // On a phone the member bar already shows everyone; the idle area would only pull the
     // view sideways and cut a column of cards in half.
     const rest = narrow ? undefined : (all.find((node) => node.type === "rest") as RestNodeType | undefined);
-    if (rest) wanted.push({ tier: 2, rect: { ...rest.position, w: rest.data.w, h: rest.data.h } });
-    wanted.sort((a, b) => a.tier - b.tier || near(a.rect) - near(b.rect));
+    if (rest) ranked.push({ tier: 2, rect: { ...rest.position, w: rest.data.w, h: rest.data.h } });
+    ranked.sort((a, b) => a.tier - b.tier || near(a.rect) - near(b.rect));
+    // Outputs never pull the zoom down; they only steer the view so the panels cover fewer of them.
+    const wanted = ranked.filter((entry) => entry.tier < 6);
     // Without a goal, frame the cards nearest the middle instead.
     const first = goal ? box(goal) : wanted.shift()?.rect ?? box(cards[0]!);
 
-    const width = pane.clientWidth;
-    const height = pane.clientHeight;
     const edge = narrow ? 16 : 32;
     // On a phone the side margin is smaller than the gap between two columns of cards,
     // so the next column is fully off screen rather than showing a sliver.
     const side = narrow ? 8 : edge;
-    // Keep clear of the assistant, the member bar, the zoom buttons and the map.
-    const room = insets();
-    const left = Math.max(side, room.left);
-    const right = Math.max(side, room.right);
-    // A little more at the top, so the area titles above the first row clear the top bar.
-    const top = Math.max(edge, room.top) + (narrow ? 0 : 16);
-    const bottom = Math.max(edge, room.bottom);
-    const roomW = Math.max(1, width - left - right);
-    const roomH = Math.max(1, height - top - bottom);
-    const [minZoom, maxZoom] = narrow ? HOME_ZOOM.narrow : HOME_ZOOM.wide;
-
-    let frame = { x0: first.x, y0: first.y, x1: first.x + first.w, y1: first.y + first.h };
-    for (const { rect } of wanted) {
-      const next = {
-        x0: Math.min(frame.x0, rect.x),
-        y0: Math.min(frame.y0, rect.y),
-        x1: Math.max(frame.x1, rect.x + rect.w),
-        y1: Math.max(frame.y1, rect.y + rect.h),
-      };
-      if ((next.x1 - next.x0) * minZoom <= roomW && (next.y1 - next.y0) * minZoom <= roomH) frame = next;
-    }
-    const frameW = frame.x1 - frame.x0;
-    const frameH = frame.y1 - frame.y0;
-    const zoom = Math.max(minZoom, Math.min(maxZoom, roomW / frameW, roomH / frameH));
-    // Centred in the free room; if even the goal alone is too big, its top-left corner stays in view.
-    let x = frameW * zoom <= roomW ? left + (roomW - frameW * zoom) / 2 - frame.x0 * zoom : left - frame.x0 * zoom;
-    if (frameW * zoom < roomW - 1) {
-      // Room to spare across: slide within it so no card is left cut in half at a side.
-      const boxes = cards.map(box);
-      const cut = (at: number) =>
-        boxes.filter((b) => {
-          const l = at + b.x * zoom;
-          const r = at + (b.x + b.w) * zoom;
-          return (l < 0 && r > 0) || (l < width && r > width);
-        }).length;
-      const options = [x, left - frame.x0 * zoom, width - right - frame.x1 * zoom];
-      x = options.reduce((best, at) => (cut(at) < cut(best) ? at : best), x);
-    }
-    const y = frameH * zoom <= roomH ? top + (roomH - frameH * zoom) / 2 - frame.y0 * zoom : top - frame.y0 * zoom;
-    return { x, y, zoom };
-  }, [insets, narrow, stages]);
+    const view = homeView({
+      width: pane.clientWidth,
+      height: pane.clientHeight,
+      // A little more at the top, so the area titles above the first row clear the top bar.
+      margin: { top: edge + (narrow ? 0 : 16), right: side, bottom: edge, left: side },
+      covers: covers(),
+      zoom: narrow ? HOME_ZOOM.narrow : HOME_ZOOM.wide,
+      first,
+      wanted: wanted.map((entry) => entry.rect),
+      extra: ranked.map((entry) => ({ box: entry.rect, weight: 10 ** (6 - entry.tier) })),
+      cards: cards.map(box),
+    });
+    return { x: view.x, y: view.y, zoom: view.zoom };
+  }, [covers, narrow, stages]);
 
   /** Set once the person pans or zooms; until then the view follows the window. */
   const moved = useRef(false);

@@ -166,6 +166,34 @@ test("the first view keeps the goal and what waits on you, follows the window un
   await expect.poll(() => viewport.getAttribute("style")).toBe(wide);
 });
 
+test("with decisions and outputs piling up, the goal and every open decision open clear of the panels", async ({ page, request }) => {
+  const stamp = Date.now();
+  const topics = [1, 2, 3].map((n) => `待定方案 ${stamp}-${n}`);
+  for (const topic of topics) {
+    const opened = await request.post("/api/divergences", {
+      data: {
+        actor: "codex-member",
+        topic,
+        summary: "两位成员意见不同",
+        options: [
+          { id: "a", label: "甲", rationale: "简单", proposedBy: "codex-member" },
+          { id: "b", label: "乙", rationale: "干净", proposedBy: "claude-member" },
+        ],
+      },
+    });
+    expect(opened.ok()).toBe(true);
+  }
+  for (let n = 1; n <= 5; n += 1) await writeArtifact(request, `产出 ${stamp}-${n}`);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+  for (const topic of topics) {
+    const id = await page.locator(".react-flow__node-divergence", { hasText: topic }).getAttribute("data-id");
+    expect(await inClearView(page, `.react-flow__node[data-id="${id}"]`), topic).toEqual([true]);
+  }
+});
+
 test("opening a decision, the activity log or a card's details leaves every card where it was", async ({ page, request }) => {
   const topic = `画布不动 ${Date.now()}`;
   const opened = await request.post("/api/divergences", {
