@@ -1,7 +1,7 @@
 import type { AgentDescriptor } from "@keel/shared";
 import { Panel } from "@xyflow/react";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { MemberTipContent, Tip } from "../../app/Tip";
 import { useNarrow } from "../../app/ui";
 import { t } from "../../lib/i18n";
@@ -15,6 +15,8 @@ import { BREATHE_PERIOD, phaseFromId } from "../../lib/phase";
 /** Beyond this many, the rest fold into "+N" until asked for. */
 const SHOWN = 6;
 const COMPACT_KEY = "keel.memberBar.compact";
+/** The zoom buttons' column in the top left, plus a gap and the bar's own bottom margin. */
+const ZOOM_BUTTONS_ROOM = 136;
 
 function nameOf(agent: AgentDescriptor): string {
   return actorName(agent.id) === agent.id ? agent.name : actorName(agent.id);
@@ -90,6 +92,15 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
   });
   const compact = compactChoice ?? narrow;
   const [showAll, setShowAll] = useState(false);
+  const barRef = useRef<HTMLElement>(null);
+  const [paneHeight, setPaneHeight] = useState(() => window.innerHeight);
+  useLayoutEffect(() => {
+    const pane = barRef.current?.closest(".react-flow");
+    if (!pane) return;
+    const observer = new ResizeObserver(([entry]) => setPaneHeight(entry!.contentRect.height));
+    observer.observe(pane);
+    return () => observer.disconnect();
+  }, [members.length === 0]);
   if (members.length === 0) return null;
 
   const today = dayKey(Date.now());
@@ -154,9 +165,13 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
   return (
     <Panel position="bottom-left" className="!m-3">
       <section
+        ref={barRef}
         data-member-bar
         aria-label={t("listView.members")}
-        className={`panel flex max-h-[calc(100vh-220px)] shadow-[var(--shadow-float)] ${compact ? "max-w-[calc(100vw-24px)] flex-row items-center rounded-full px-1 py-1" : "w-[264px] flex-col p-1.5"}`}
+        // Measured from the canvas, not the window: when the activity log opens the bar gets
+        // shorter instead of climbing over the zoom buttons in the top left corner.
+        style={compact ? undefined : { maxHeight: Math.max(120, paneHeight - ZOOM_BUTTONS_ROOM) }}
+        className={`panel flex shadow-[var(--shadow-float)] ${compact ? "max-w-[calc(100vw-24px)] flex-row items-center rounded-full px-1 py-1" : "w-[264px] flex-col p-1.5"}`}
       >
         <div className={`flex items-center ${compact ? "order-last" : "px-2 pt-0.5 pb-1"}`}>
           {!compact && <h2 className="flex-1 text-label font-medium text-ink-3">{t("listView.members")}</h2>}
