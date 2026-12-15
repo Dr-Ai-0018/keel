@@ -38,8 +38,15 @@ export const TERRITORIES: Territory[] = [
   { zone: "proposals", x: 310, y: 190, w: 790, h: 380, grow: "down" },
 ];
 
-/** Superseded intents trail below the anchor like a wake. */
-const WAKE_ORIGIN = { x: -NODE_W / 2, y: INTENT_H / 2 + 56 };
+/**
+ * How much taller the goal card can get when zoomed far out: its progress line and title are
+ * scaled up to their limits, while its description and byline are left out (see IntentNode).
+ * At the limits the title takes two lines and the progress line at most four (one per count,
+ * each kept on one line); the card is then about 380 tall, so leave room for 400.
+ */
+const GOAL_EXTRA = 190;
+/** Superseded intents trail below the anchor like a wake, clear of the goal card at every zoom so they never move. */
+const WAKE_ORIGIN = { x: -NODE_W / 2, y: INTENT_H / 2 + 56 + GOAL_EXTRA };
 
 const SEAT = 64;
 const REST_H = 92;
@@ -136,17 +143,7 @@ export interface LayoutOptions {
   rank?: (item: BoardItem) => number;
   /** Done tasks fold into one pile instead of taking a slot each. */
   foldDone?: boolean;
-  /** How much taller than planned the goal card is drawn; earlier goals start that much lower. */
-  goalExtra?: number;
 }
-
-/**
- * How much taller the goal card can get when zoomed far out: its progress line and title are
- * scaled up to their limits, while its description and byline are left out (see IntentNode).
- * At the limits the title takes two lines and the progress line at most four (one per count,
- * each kept on one line); the card is then about 380 tall, so leave room for 400.
- */
-export const OVERVIEW_GOAL_EXTRA = 190;
 
 /**
  * Deterministic placement. Tasks are ordered by rank, then creation time, so a card
@@ -208,7 +205,7 @@ export function computeLayout(items: BoardItem[], manual: Positions, opts: Layou
   const wake = sorted.filter((item) => item.zone === "intent" && item.status !== "active" && !result[item.id]).reverse();
   for (const item of wake) {
     for (;;) {
-      const slot = { x: WAKE_ORIGIN.x, y: WAKE_ORIGIN.y + (opts.goalExtra ?? 0) + wakeIndex * (NODE_H + GAP_Y), w: NODE_W, h: NODE_H };
+      const slot = { x: WAKE_ORIGIN.x, y: WAKE_ORIGIN.y + wakeIndex * (NODE_H + GAP_Y), w: NODE_W, h: NODE_H };
       wakeIndex += 1;
       if (!taken.some((r) => overlaps(r, slot))) {
         result[item.id] = { x: slot.x, y: slot.y };

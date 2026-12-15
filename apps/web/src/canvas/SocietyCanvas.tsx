@@ -36,7 +36,6 @@ import { PulseLayer, type PulseResolver } from "./layers/PulseLayer";
 import { computeSpots, farSeatSize, membersOf, seatsByCard } from "./layers/spots";
 import {
   DONE_STACK_ID,
-  OVERVIEW_GOAL_EXTRA,
   NODE_H,
   NODE_W,
   TERRITORIES,
@@ -151,10 +150,8 @@ export function SocietyCanvas({
     () => computeLayout(itemList, manual, {
         rank: (item) => ranks.get(item.id) ?? STAGE_RANK.unclaimed,
         foldDone: !doneOpen,
-        // Zoomed far out the goal card is taller (its progress line is scaled up): leave room below it.
-        goalExtra: level === "overview" ? OVERVIEW_GOAL_EXTRA : 0,
       }),
-    [itemList, manual, ranks, doneOpen, level],
+    [itemList, manual, ranks, doneOpen],
   );
   const doneCount = useMemo(() => itemList.filter(isDoneTask).length, [itemList]);
 
