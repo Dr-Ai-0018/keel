@@ -328,7 +328,67 @@ test("members on a card stand clear of its status and title, and of each other, 
   }
 });
 
+test("members at a decision or at the goal stand beside the card, and earlier goals keep their place, at every zoom", async ({ page, request }) => {
+  const opened = await request.post("/api/divergences", {
+    data: {
+      actor: "codex-member",
+      topic: `谁来看这张卡 ${Date.now()}`,
+      summary: "两边各有理由",
+      options: [
+        { id: "a", label: "先做甲", rationale: "快", proposedBy: "codex-member" },
+        { id: "b", label: "先做乙", rationale: "稳", proposedBy: "claude-member" },
+      ],
+    },
+  });
+  expect(opened.ok()).toBe(true);
+  const decision = ((await opened.json()) as { item: { id: string } }).item.id;
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  await expect(page.locator(`.react-flow__node[data-id="${decision}"]`)).toBeVisible();
+  // Two members look at the decision and one at the goal, as they do when told of a decision.
+  const look = () =>
+    page.evaluate(async (decision) => {
+      const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
+      const goal = document.querySelector<HTMLElement>(".react-flow__node-intent")!.dataset.id!;
+      const startedAt = new Date().toISOString();
+      const running = { ...society.getState().running };
+      ["codex-member", "claude-member", "agy-member"].forEach((id, i) => (running[id] = { runId: `look-${i}`, sliceId: i < 2 ? decision : goal, startedAt }));
+      (society as unknown as { set(patch: object): void }).set({ running });
+    }, decision);
+  const state = () =>
+    page.evaluate((decision) => {
+      const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+      const goal = document.querySelector<HTMLElement>(".react-flow__node-intent")!.dataset.id!;
+      const tokens = [...document.querySelectorAll<HTMLElement>("[data-agent][data-card]")].filter((el) => el.dataset.card === decision || el.dataset.card === goal);
+      const cards = [...document.querySelectorAll<HTMLElement>(".react-flow__node-item, .react-flow__node-divergence, .react-flow__node-intent")];
+      const found: string[] = [];
+      const rects = tokens.map((el) => el.firstElementChild!.getBoundingClientRect());
+      tokens.forEach((el, i) => {
+        for (const card of cards) if (hit(rects[i]!, card.getBoundingClientRect())) found.push(`${el.dataset.agent} covers ${card.dataset.id}`);
+        for (let j = i + 1; j < rects.length; j += 1) if (hit(rects[i]!, rects[j]!)) found.push("two tokens");
+      });
+      // Earlier goals: one line each, without a title of their own.
+      const earlier = cards.filter((card) => card.matches(".react-flow__node-item") && !card.querySelector(".keel-title"));
+      return { tokens: tokens.length, found, earlier: earlier.map((card) => card.style.transform) };
+    }, decision);
+  await page.getByRole("button", { name: "适配全部" }).click();
+  await page.waitForTimeout(300);
+  const { earlier } = await state();
+  expect(earlier.length).toBeGreaterThan(0);
+  const levels = new Set<string | null>();
+  for (let step = 0; step < 8; step += 1) {
+    await look();
+    await expect.poll(state, `zoom step ${step}`).toEqual({ tokens: 3, found: [], earlier });
+    levels.add(await page.locator("[data-level]").first().getAttribute("data-level"));
+    await page.locator(".react-flow__controls-zoomin").click();
+    await page.waitForTimeout(300);
+  }
+  expect([...levels]).toEqual(["overview", "near", "detail"]);
+});
+
 test("cards keep to their place in the grid at every zoom, on wide and narrow screens", async ({ page, request }) => {
+  test.setTimeout(90_000);
   const long = "这段摘要写得很长：先读现有实现，再对比三种做法的读写开销，最后写一份结论和下一步建议，附上测量数据和复现步骤。";
   // Decisions with a title of two lines and of one; most with three options, one with two that all fit.
   const stamp = Date.now();
@@ -381,6 +441,22 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
   const working = { workingFiles: { files: ["src/a.ts", "src/bb.ts", "src/ccc.ts", "d.md"].map((path) => ({ path })), live: true } };
   expect((await request.patch(`/api/board/items/${files}`, { data: { payload: working } })).ok()).toBe(true);
   await expect.poll(() => page.locator(".react-flow__node-item", { hasText: title }).count()).toBe(4);
+  // Members told of a decision look at it for a few seconds, and the board is read again when they
+  // finish, which would undo the state set below: wait until everyone is done and nothing new comes in.
+  let before = -1;
+  await expect
+    .poll(async () => {
+      await page.waitForTimeout(1500);
+      const now = await page.evaluate(async () => {
+        const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
+        const { running, lastSeq } = society.getState();
+        return { running: Object.keys(running).length, lastSeq };
+      });
+      const quiet = now.running === 0 && now.lastSeq === before;
+      before = now.lastSeq;
+      return quiet;
+    }, { timeout: 40_000 })
+    .toBe(true);
   await page.evaluate(
     async ({ stuck, visited, noted, free }) => {
       const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
@@ -458,8 +534,7 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
         } else if (counts.length) found.push(`${id} shows a total with nothing hidden`);
         decisions.push(`${open ? "open" : "settled"} ${lines} ${far ? "far" : shown === total ? "all" : shown === 0 ? "none" : "some"}`);
       }
-      // Cards with a title; the one-line earlier goal is placed by the goal card above it.
-      return { found, decisions, at: Object.fromEntries(cards.filter((card) => card.node.querySelector(".keel-title")).map((card) => [card.id, card.at])) };
+      return { found, decisions, at: Object.fromEntries(cards.map((card) => [card.id, card.at])) };
     }, totals);
 
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {

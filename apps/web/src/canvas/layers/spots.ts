@@ -12,6 +12,8 @@ export type Spot = {
   /** On a card: the card, and the place in its row of members counted from the right (the holder first). */
   card?: Rect;
   seat?: number;
+  /** The card keeps no room for members (a decision, a goal): they stand in the open just right of it. */
+  beside?: boolean;
 };
 
 /** From a card's bottom-right corner to the centre of the first token in its bottom row: the card's padding plus half a token. */
@@ -29,6 +31,8 @@ export const TOKEN_MIN_PX = 24;
 export const SEAT_MAX = 80;
 /** Between two tokens side by side on a card zoomed far out. */
 export const SEAT_GAP = 4;
+/** From a card's right edge to the first token standing beside it. */
+export const BESIDE_GAP = 10;
 /** Zoomed far out, at most this many tokens stand beside a title; any more would leave no title to read. */
 export const FAR_SEATS = 2;
 
@@ -40,6 +44,11 @@ export function farSeatSize(zoom: number): number {
 /** Where the token in a given place of a card's bottom row stands (see the owner row on the card). */
 function seatAt(rect: Rect, seat: number): { x: number; y: number } {
   return { x: rect.x + rect.w - SEAT_INSET - seat * SEAT_STEP, y: rect.y + rect.h - SEAT_INSET };
+}
+
+/** Where the token in a given place stands beside a card, counted from the card outwards. */
+export function besideAt(rect: Rect, seat: number, size: number = TOKEN_SIZE): { x: number; y: number } {
+  return { x: rect.x + rect.w + BESIDE_GAP + size / 2 + seat * (size + SEAT_GAP), y: rect.y + size / 2 };
 }
 
 /** How many members sit on each card: its holder when at it, and whoever is running on it. */
@@ -103,7 +112,9 @@ export function computeSpots(
   });
   for (const [cardId, row] of onCard) {
     const rect = rectOf(cardId)!;
-    row.forEach(({ agent, mode }, seat) => spots.set(agent.id, { ...seatAt(rect, seat), mode, sliceId: cardId, card: rect, seat }));
+    const zone = items.get(cardId)?.zone;
+    const beside = zone === "divergences" || zone === "intent";
+    row.forEach(({ agent, mode }, seat) => spots.set(agent.id, { ...(beside ? besideAt(rect, seat) : seatAt(rect, seat)), mode, sliceId: cardId, card: rect, seat, beside }));
   }
   // Those resting close up, so nobody leaves a hole when they go to work.
   resting.forEach((agent, index) => {

@@ -11,7 +11,7 @@ import { activityOf } from "./activity";
 import { statusText, todayText } from "./MemberBar";
 import { MemberTipContent, Tip } from "../../app/Tip";
 import { dayKey } from "../../store/member-tally";
-import { FAR_SEATS, SEAT_GAP, farSeatSize, type Rect, type Spot } from "./spots";
+import { FAR_SEATS, SEAT_GAP, besideAt, farSeatSize, type Rect, type Spot } from "./spots";
 import { WALK_EASE, arcBetween, idleRhythm, walkSeconds } from "./walk";
 import { BREATHE_PERIOD, phaseFromId } from "../../lib/phase";
 
@@ -167,6 +167,10 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
   const farShift = (spot: Spot) => {
     if (!far || !spot.card || spot.seat === undefined) return STILL;
     const { card, seat } = spot;
+    if (spot.beside) {
+      const at = besideAt(card, seat, seatSize);
+      return { x: at.x - spot.x, y: at.y - spot.y };
+    }
     const x = card.x + card.w - CARD_PAD - seatSize / 2 - seat * (seatSize + SEAT_GAP);
     const belowStatus = card.y + CARD_PAD + HEADER_H * keyScale + 3 + seatSize / 2;
     const y = Math.max(card.y + card.h - 8 - seatSize / 2, belowStatus);
