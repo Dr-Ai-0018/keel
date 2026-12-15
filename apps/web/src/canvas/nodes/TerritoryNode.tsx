@@ -18,11 +18,11 @@ function TerritoryNodeImpl({ data }: NodeProps<TerritoryNodeType>) {
       style={{ width: data.w, height: data.h }}
     >
       <div
-        className={`flex items-center gap-1.5 px-5 pt-4 text-ink-3 ${level === "overview" ? "text-title" : "text-body"}`}
+        className={`flex items-center gap-1.5 px-5 pt-4 text-ink-2 ${level === "overview" ? "text-title" : "text-heading"}`}
       >
-        <Icon size={level === "overview" ? 22 : 15} strokeWidth={1.6} />
-        <span className="font-medium">{data.label}</span>
-        {data.count > 0 && <span className="font-normal text-ink-3/80 tabular-nums">{formatNumber(data.count)}</span>}
+        <Icon size={level === "overview" ? 22 : 16} strokeWidth={1.75} />
+        <span className="font-semibold text-ink">{data.label}</span>
+        {data.count > 0 && <span className="font-normal text-ink-2 tabular-nums">{formatNumber(data.count)}</span>}
       </div>
     </div>
   );

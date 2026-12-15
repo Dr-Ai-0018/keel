@@ -45,6 +45,21 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
   const reason = blockedReasons.get(item.id);
   const stuck = reason !== undefined;
 
+  // An earlier goal is history: one line to open it, not half a card hanging under the goal.
+  if (item.zone === "intent") {
+    return (
+      <div
+        className={`keel-node relative flex h-10 items-center gap-1.5 rounded-[var(--radius-card)] border border-dashed border-line-strong bg-surface-muted px-3 text-label text-ink-2 ${selected ? "keel-selected" : ""}`}
+        style={{ width: NODE_W }}
+      >
+        <SideHandles />
+        <Icon size={13} strokeWidth={1.75} className="shrink-0 text-ink-3" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate">{item.title}</span>
+        {chip && <Chip tone={chip.tone}>{chip.text}</Chip>}
+      </div>
+    );
+  }
+
   return (
     <div
       className={`keel-node relative rounded-[var(--radius-card)] border px-3 pt-2.5 pb-3 transition-[border-color,box-shadow] duration-150 ${
@@ -95,12 +110,17 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
       {level === "detail" && (
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-line pt-2 text-meta text-ink-3">
           <span>{t("itemNode.createdBy", { author: actorName(item.author, [...agentsById.values()]) })}</span>
-          {item.owner && <span>· {actorName(item.owner, [...agentsById.values()])} {t("itemNode.assigned")}</span>}
           {item.filePath && <span className="w-full truncate font-mono text-meta">{item.filePath}</span>}
         </div>
       )}
       {briefing && !stuck && level !== "overview" && (
         <div className="mt-2 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
+      )}
+      {/* Who holds it: the name here, the member's own token stands in the space kept on the right. */}
+      {item.owner && item.status === "active" && (
+        <div data-owner-row className="mt-2 flex h-7 items-center pr-9 text-label text-ink-2">
+          <span className="truncate">{actorName(item.owner, [...agentsById.values()])}</span>
+        </div>
       )}
     </div>
   );

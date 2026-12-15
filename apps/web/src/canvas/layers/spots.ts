@@ -6,6 +6,9 @@ import { restSpot } from "../layout";
 export type Rect = { x: number; y: number; w: number; h: number };
 export type Spot = { x: number; y: number; mode: "owner" | "visiting" | "reviewing" | "resting"; sliceId: string | null };
 
+/** From a card's bottom-right corner to the centre of its holder's token: the card's padding plus half the token. */
+const OWNER_INSET = 26;
+
 const MEMBER_ORDER = ["codex-member", "claude-member", "agy-member", "grok-member", "dsh-member", "pi-member"];
 
 export function membersOf(agents: AgentDescriptor[]): AgentDescriptor[] {
@@ -56,7 +59,8 @@ export function computeSpots(
     }
     const ownRect = ownId ? rectOf(ownId) : null;
     if (ownId && ownRect) {
-      spots.set(agent.id, { x: ownRect.x + ownRect.w - 4, y: ownRect.y + 2, mode: "owner", sliceId: ownId });
+      // Inside the card's bottom row, at its right end (see the owner row on the card).
+      spots.set(agent.id, { x: ownRect.x + ownRect.w - OWNER_INSET, y: ownRect.y + ownRect.h - OWNER_INSET, mode: "owner", sliceId: ownId });
       return;
     }
     resting.push(agent);

@@ -416,7 +416,8 @@ export function SocietyCanvas({
     const room = insets();
     const left = Math.max(side, room.left);
     const right = Math.max(side, room.right);
-    const top = Math.max(edge, room.top);
+    // A little more at the top, so the area titles above the first row clear the top bar.
+    const top = Math.max(edge, room.top) + (narrow ? 0 : 16);
     const bottom = Math.max(edge, room.bottom);
     const roomW = Math.max(1, width - left - right);
     const roomH = Math.max(1, height - top - bottom);

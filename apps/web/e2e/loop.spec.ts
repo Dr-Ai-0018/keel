@@ -131,16 +131,17 @@ test("sending back without a comment is announced, and Esc closes the drawer fro
   await expect(drawer).toHaveCount(0);
 });
 
-test("a stuck card moves next to the goal and the goal card, activity bar and assistant count it alike", async ({ page }) => {
+test("a stuck card moves next to the goal, the goal card counts it and what needs you is counted once", async ({ page }) => {
   await open(page);
   const title = `接口受阻 ${Date.now()}`;
   const drawer = await createCard(page, title);
   await assign(drawer, "Claude");
   await page.keyboard.press("Escape");
   const progress = page.locator(".react-flow__node-intent").getByRole("group", { name: "任务进度" });
-  await expect(progress).toContainText(/卡住 1\s*·\s*等你 1/, { timeout: 15_000 });
+  await expect(progress).toContainText(/卡住 1/, { timeout: 15_000 });
+  // The count of what needs you lives in one place; the assistant only says something is waiting.
   await expect(page.getByRole("region", { name: "活动记录" }).getByRole("button", { name: "有 1 件事需要你处理，打开调度助手" })).toBeVisible();
-  await expect(page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first()).toContainText("1");
+  await expect(page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first()).toContainText("有事等你处理");
   // Nearest the goal: no other card in the task area sits closer to it (allow the slide to finish).
   await page.waitForTimeout(600);
   const area = (await page.locator('[data-id="territory:tasks"]').boundingBox())!;

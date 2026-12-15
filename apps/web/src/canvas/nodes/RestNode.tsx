@@ -11,10 +11,10 @@ function RestNodeImpl({ data }: NodeProps<RestNodeType>) {
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none flex items-end justify-center rounded-full border border-dashed border-ink/[0.1] pb-1.5"
+      className="pointer-events-none flex items-start justify-center"
       style={{ width: data.w, height: data.h }}
     >
-      <span className="flex items-center gap-1 text-label text-ink-3">
+      <span className="flex items-center gap-1 text-label font-medium text-ink-2">
         <Coffee size={12} strokeWidth={1.75} />
         {t("restNode.idleMembers")}
       </span>

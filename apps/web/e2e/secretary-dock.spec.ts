@@ -20,13 +20,12 @@ test("the assistant lists what waits on you one line each, grouped by kind, and 
   await page.goto("/");
   const dock = page.getByRole("complementary", { name: "调度助手" });
   const header = dock.getByRole("button").first();
-  // The header counts the same things the list shows, and no longer talks about running members when none are.
-  // Something waiting unfolds the dock on its own.
-  await expect(header).toContainText(/\d+ 件等你处理/);
+  // The header says something waits, without repeating the count shown at the bottom right,
+  // and no longer talks about running members when none are. Something waiting unfolds the dock on its own.
+  await expect(header).toContainText("有事等你处理");
   await expect(header).toHaveAttribute("aria-expanded", "true");
   const status = await header.textContent();
-  const shown = Number(/(\d+) 件等你处理/.exec(status ?? "")?.[1]);
-  expect(shown).toBeGreaterThanOrEqual(APPROVALS.length);
+  expect(status).not.toMatch(/\d+ 件/);
   expect(status).not.toContain("名成员在运行");
 
   const group = dock.getByRole("button", { name: /^子任务待你确认，\d+ 件，收起$/ });
@@ -46,7 +45,7 @@ test("the assistant lists what waits on you one line each, grouped by kind, and 
   await page.keyboard.press("Escape");
   await page.getByRole("group", { name: "界面语言" }).getByRole("button", { name: "English" }).click();
   const dockEn = page.getByRole("complementary", { name: "Scheduling assistant" });
-  await expect(dockEn.getByRole("button").first()).toContainText(/\d+ waiting on you/);
+  await expect(dockEn.getByRole("button").first()).toContainText("Something is waiting on you");
   await expect(dockEn.getByRole("button").first()).not.toContainText("Active members");
   await expect(dockEn.getByRole("button", { name: /^Subtask approval required, \d+ items, collapse$/i })).toBeVisible();
   // A board refresh still on its way must not fail the test as the page closes.

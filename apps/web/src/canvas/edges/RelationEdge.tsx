@@ -23,7 +23,8 @@ function RelationEdgeImpl({ id, data, markerEnd, ...position }: EdgeProps<Relati
   const [path, labelX, labelY] = getBezierPath({ ...position, curvature: 0.32 });
   const style = STYLE[data?.relation ?? "derives"];
   const emphasis = data?.emphasis ?? "rest";
-  const opacity = emphasis === "focus" ? 1 : emphasis === "dim" ? 0.18 : data?.tier === "secondary" ? 0.42 : 0.9;
+  // Faint at rest so the cards read first; hovering or opening a card brings out its own lines.
+  const opacity = emphasis === "focus" ? 1 : emphasis === "dim" ? 0.12 : data?.tier === "secondary" ? 0.22 : 0.5;
   const stroke = emphasis === "focus" && data?.relation === "derives" ? "var(--color-intent)" : style.stroke;
   const count = data?.count ?? 1;
   return (

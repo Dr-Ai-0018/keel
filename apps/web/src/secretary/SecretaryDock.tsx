@@ -83,7 +83,7 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
   // panel is still there to take focus back when it closes.
   // On a phone the open dock covers most of the screen: it stays a pill with its count until tapped.
   const folded = userFolded ?? (narrow || (pending === 0 && connection !== "offline"));
-  const waiting = pending > 0 ? t("secretaryDock.pendingItems", { value1: pending }) : t("secretaryDock.nothingPending");
+  const waiting = pending > 0 ? t("secretaryDock.pendingItems") : t("secretaryDock.nothingPending");
   const working = busy === 0 ? null : busy === 1 ? t("secretaryDock.membersWorkingOne") : t("secretaryDock.membersWorking", { value1: busy });
   const status = connection === "offline" ? t("secretaryDock.disconnected") : working ? `${waiting} · ${working}` : waiting;
 
@@ -169,11 +169,8 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
           <span className="block text-body font-semibold">{PRODUCT_LABEL.assistant}</span>
           <span className={`block truncate text-label ${connection === "offline" ? "text-danger" : "text-ink-3"}`}>{status}</span>
         </span>
-        {folded && pending > 0 && (
-          <span className="chip chip-attention tabular-nums" aria-hidden="true">
-            {formatNumber(pending)}
-          </span>
-        )}
+        {/* The count itself is shown once, in "needs you" at the bottom right; folded, a dot says there is something. */}
+        {folded && pending > 0 && <span className="size-2 shrink-0 rounded-full bg-attention" aria-hidden="true" />}
         {folded ? (
           <ChevronDown size={15} strokeWidth={1.75} className="text-ink-3" aria-hidden="true" />
         ) : (

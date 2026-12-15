@@ -293,7 +293,7 @@ test("the member bar stays in the corner, says what each member is doing and bri
   await expect.poll(() => viewport.getAttribute("style")).not.toBe(before);
 });
 
-test("finished tasks fold into a pile, one click opens a card, and every count of what needs you agrees", async ({ page }) => {
+test("finished tasks fold into a pile, one click opens a card, and what needs you is counted once", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await waitLive(page);
@@ -308,17 +308,19 @@ test("finished tasks fold into a pile, one click opens a card, and every count o
   await page.getByRole("button", { name: /^收起已完成的 \d+ 张任务$/ }).dispatchEvent("click");
   await expect(done).toHaveCount(0);
 
-  // The goal card, the activity bar and the assistant count the same things.
+  // What waits on you is counted in one place, "needs you" at the bottom right; the goal card and
+  // the assistant's header do not repeat the number.
   const goal = page.locator(".react-flow__node-intent");
   const progress = goal.getByRole("group", { name: "任务进度" });
-  await expect(progress).toContainText(/完成 \d+\/\d+\s*·\s*进行中 \d+\s*·\s*卡住 \d+\s*·\s*等你 \d+/);
-  const waiting = Number(/等你 (\d+)/.exec((await progress.textContent()) ?? "")![1]);
+  await expect(progress).toContainText(/完成 \d+\/\d+\s*·\s*进行中 \d+\s*·\s*卡住 \d+/);
+  await expect(progress).not.toContainText("等你");
   const activityCount = page.getByRole("region", { name: "活动记录" }).getByRole("button", { name: /件事需要你处理/ });
-  if (waiting > 0) {
-    await expect(activityCount).toHaveAccessibleName(`有 ${waiting} 件事需要你处理，打开调度助手`);
-    await expect(page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first()).toContainText(String(waiting));
+  const header = page.getByRole("complementary", { name: "调度助手" }).getByRole("button").first();
+  if (await activityCount.count()) {
+    await expect(activityCount).toHaveAccessibleName(/^有 \d+ 件事需要你处理，打开调度助手$/);
+    await expect(header).toContainText("有事等你处理");
+    await expect(header).not.toContainText(/\d/);
   } else {
-    await expect(activityCount).toHaveCount(0);
     await expect(page.getByRole("complementary", { name: "调度助手" })).toContainText("暂无待办事项");
   }
 

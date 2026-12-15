@@ -42,7 +42,7 @@ function IntentNodeImpl({ data, selected }: NodeProps<IntentNodeType>) {
   );
 }
 
-/** "Done 10/21 · in progress 6 · stuck 1 · waiting on you 2"; the last two take you to those cards. */
+/** "Done 10/21 · in progress 6 · stuck 1"; the stuck count takes you to those cards. */
 function ProgressLine() {
   const { progress } = useScene();
   const ui = useUi();
@@ -75,16 +75,7 @@ function ProgressLine() {
           t("intentNode.visitBlocked", { value1: progress.blocked.length }),
         )}
       </span>
-      <span>
-        {sep}
-        {link(
-          progress.needsYou,
-          progress.waiting,
-          "text-attention",
-          t("intentNode.waitingOnYou", { value1: formatNumber(progress.needsYou) }),
-          t("intentNode.visitWaiting", { value1: progress.needsYou }),
-        )}
-      </span>
+      {/* What waits on you is counted once, in "needs you" at the bottom right, not here as well. */}
     </div>
   );
 }

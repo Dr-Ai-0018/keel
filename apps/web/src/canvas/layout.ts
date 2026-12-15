@@ -121,6 +121,8 @@ export function clearManualPositions(): void {
 
 /** The pile finished tasks fold into; it takes one card's slot in the task area. */
 export const DONE_STACK_ID = "done-stack";
+/** How tall the pile is drawn: one line, at the foot of its slot. */
+export const DONE_STACK_H = 44;
 
 /** Rank of finished tasks: after every other kind of task. */
 export const DONE_RANK = 9;

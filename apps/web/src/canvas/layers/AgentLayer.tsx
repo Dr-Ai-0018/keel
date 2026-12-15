@@ -105,7 +105,8 @@ const Walker = memo(function Walker({ agent, spot, label, name, status, today, r
     >
       <motion.span
         className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
-        style={{ width: SIZE, height: SIZE, scale: grow, borderColor: spot.mode === "resting" ? "var(--color-line-strong)" : agentColor(agent.id) }}
+        // On a card it holds, the token sits inside the card's bottom row, so it is drawn a size smaller.
+        style={{ width: SIZE, height: SIZE, scale: spot.mode === "owner" ? grow * 0.75 : grow, borderColor: spot.mode === "resting" ? "var(--color-line-strong)" : agentColor(agent.id) }}
         initial={false}
         animate={idle ? swayTo : STILL}
         transition={idle ? swayFor : SETTLE}
@@ -128,7 +129,7 @@ const Walker = memo(function Walker({ agent, spot, label, name, status, today, r
           />
         )}
       </motion.span>
-      {showName && (
+      {showName && spot.mode !== "owner" && (
         <span className="rounded bg-canvas/80 px-1 text-meta whitespace-nowrap text-ink-2" style={{ marginTop: 4 + (SIZE * (grow - 1)) / 2 }}>
           {actorName(agent.id) === agent.id ? agent.name : actorName(agent.id)}
         </span>
