@@ -1,7 +1,7 @@
 import { formatNumber, t } from "../../lib/i18n";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Compass } from "lucide-react";
-import { memo, useRef } from "react";
+import { memo, useRef, type ReactNode } from "react";
 import { useUi } from "../../app/ui";
 import { actorName, relativeTime } from "../../lib/labels";
 import { INTENT_W } from "../layout";
@@ -50,7 +50,6 @@ function ProgressLine() {
   if (progress.total === 0) return null;
   // One card per click, round the list; with no card behind it (a budget report), the assistant has it.
   const visit = (ids: string[]) => (ids.length ? ui.focusItem(ids[next.current++ % ids.length]!) : ui.openAssistant());
-  // Each part carries its own leading dot, so a wrapped line never starts or ends with a stray "·".
   const link = (count: number, ids: string[], tone: string, text: string, label: string) =>
     count > 0 ? (
       <button type="button" className={`nodrag rounded-[4px] underline-offset-2 hover:underline ${tone}`} aria-label={label} onClick={() => visit(ids)}>
@@ -59,23 +58,31 @@ function ProgressLine() {
     ) : (
       <span>{text}</span>
     );
-  const sep = <span aria-hidden="true" className="mr-1.5 text-ink-3">·</span>;
+  // The dot stands in the slot just left of its part. The row is pulled left by one slot and
+  // clipped, so the dot of whichever part starts a line, the first one included, is cut off.
+  const part = (children: ReactNode) => (
+    <span className="relative pl-3">
+      <span aria-hidden="true" className="absolute left-0 w-3 text-center text-ink-3">·</span>
+      {children}
+    </span>
+  );
 
   return (
-    <div className="keel-key mt-2 flex flex-wrap items-center gap-x-1.5 border-t whitespace-nowrap border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
-      <span>{t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) })}</span>
-      <span>{sep}{t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) })}</span>
-      <span>
-        {sep}
-        {link(
+    <div className="keel-key mt-2 overflow-x-clip border-t border-line pt-2 text-label text-ink-2 tabular-nums" aria-label={t("intentNode.progress")} role="group">
+      <div className="-ml-3 flex flex-wrap items-center whitespace-nowrap">
+      {part(t("intentNode.done", { value1: formatNumber(progress.done), value2: formatNumber(progress.total) }))}
+      {part(t("intentNode.inProgress", { value1: formatNumber(progress.inProgress) }))}
+      {part(
+        link(
           progress.blocked.length,
           progress.blocked,
           "text-danger",
           t("intentNode.blocked", { value1: formatNumber(progress.blocked.length) }),
           t("intentNode.visitBlocked", { value1: progress.blocked.length }),
-        )}
-      </span>
+        ),
+      )}
       {/* What waits on you is counted once, in "needs you" at the bottom right, not here as well. */}
+      </div>
     </div>
   );
 }

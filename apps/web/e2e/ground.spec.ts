@@ -277,6 +277,14 @@ test.describe("on a phone", () => {
         .filter((r) => (r.left < pane.left && r.right > pane.left) || (r.left < pane.right && r.right > pane.right)).length;
     });
     expect(cut).toBe(0);
+    // The goal's progress wraps on a phone; no line of it starts with a separating dot.
+    const strayDots = await page.locator(".react-flow__node-intent [role=group]").evaluate((group) => {
+      const left = group.getBoundingClientRect().left;
+      const dots = [...group.querySelectorAll<HTMLElement>("[aria-hidden]")].map((dot) => dot.getBoundingClientRect());
+      // A dot that starts a line must sit wholly outside the clipped box.
+      return dots.filter((dot, i) => (i === 0 || Math.abs(dots[i - 1]!.top - dot.top) > 2) && dot.right > left + 0.5).length;
+    });
+    expect(strayDots).toBe(0);
   });
 });
 
