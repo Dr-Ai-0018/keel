@@ -330,19 +330,32 @@ test("members on a card stand clear of its status and title, and of each other, 
 
 test("cards keep to their place in the grid at every zoom, on wide and narrow screens", async ({ page, request }) => {
   const long = "这段摘要写得很长：先读现有实现，再对比三种做法的读写开销，最后写一份结论和下一步建议，附上测量数据和复现步骤。";
-  const opened = await request.post("/api/divergences", {
-    data: {
-      actor: "codex-member",
-      topic: `存储用 OPFS 还是继续用 IndexedDB，迁移的成本由谁来承担 ${Date.now()}`,
-      summary: "两边各有理由",
-      options: [
-        { id: "a", label: "改用 OPFS，读写更快", rationale: "快", proposedBy: "codex-member" },
-        { id: "b", label: "继续用 IndexedDB，少改动", rationale: "稳", proposedBy: "claude-member" },
-        { id: "c", label: "先做一层抽象再决定", rationale: "缓", proposedBy: "agy-member" },
-      ],
-    },
-  });
-  expect(opened.ok()).toBe(true);
+  // Decisions, open and settled, with a title of two lines and of one; most with three options,
+  // one with two that all fit.
+  const stamp = Date.now();
+  const options = [
+    { id: "a", label: "改用 OPFS，读写更快", rationale: "快", proposedBy: "codex-member" },
+    { id: "b", label: "继续用 IndexedDB，少改动", rationale: "稳", proposedBy: "claude-member" },
+    { id: "c", label: "先做一层抽象再决定", rationale: "缓", proposedBy: "agy-member" },
+  ];
+  const decisions = [
+    { topic: `存储用 OPFS 还是继续用 IndexedDB，迁移的成本由谁来承担 ${stamp}`, options: 3, settle: false },
+    { topic: `存储选型 ${stamp}`, options: 3, settle: false },
+    { topic: `已定：日志放哪里，按天切还是按大小切，旧日志怎么搬 ${stamp}`, options: 3, settle: true },
+    { topic: `两个都放得下 ${stamp}`, options: 2, settle: true },
+  ];
+  const totals: Record<string, number> = {};
+  for (const decision of decisions) {
+    const opened = await request.post("/api/divergences", {
+      data: { actor: "codex-member", topic: decision.topic, summary: "两边各有理由", options: options.slice(0, decision.options) },
+    });
+    expect(opened.ok()).toBe(true);
+    const id = ((await opened.json()) as { item: { id: string } }).item.id;
+    totals[id] = decision.options;
+    if (!decision.settle) continue;
+    const decided = await request.post("/api/sovereign/decide", { data: { divergenceId: id, action: "adopt", chosenOptionId: "b", note: "少改动，先稳住" } });
+    expect(decided.ok()).toBe(true);
+  }
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");
   await waitLive(page);
@@ -385,8 +398,9 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
   );
   await expect(page.locator(".react-flow__node-item .text-danger", { hasText: "测试机" })).toBeVisible();
 
+  const seen = new Set<string>();
   const check = () =>
-    page.evaluate(() => {
+    page.evaluate((totals) => {
       const zoom = Number(/matrix\(([^,]+)/.exec(getComputedStyle(document.querySelector(".react-flow__viewport")!).transform)![1]);
       const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
       const inside = (a: DOMRect, b: DOMRect) => a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
@@ -408,15 +422,42 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
         for (const part of card.node.querySelectorAll(".keel-key, [data-owner-row], button")) if (!inside(part.getBoundingClientRect(), card.r)) found.push(`${card.id} cuts off a part`);
       }
       for (let i = 0; i < cards.length; i += 1) for (let j = i + 1; j < cards.length; j += 1) if (hit(cards[i]!.r, cards[j]!.r)) found.push(`${cards[i]!.id} overlaps ${cards[j]!.id}`);
-      const labels = [...document.querySelectorAll(".react-flow__node .keel-key, .react-flow__node .keel-title")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      const labels = [...document.querySelectorAll<HTMLElement>(".react-flow__node .keel-key, .react-flow__node .keel-title")]
+        .map((el) => ({ r: el.getBoundingClientRect(), on: `${el.closest<HTMLElement>(".react-flow__node")!.dataset.id} ${el.className.includes("keel-title") ? "title" : "label"}` }))
+        .filter((label) => label.r.width > 0);
       for (const token of document.querySelectorAll<HTMLElement>("[data-agent][data-card]")) {
         if (getComputedStyle(token).visibility === "hidden") continue;
         const r = token.firstElementChild!.getBoundingClientRect();
-        if (labels.some((label) => hit(r, label))) found.push(`${token.dataset.agent} covers a label`);
+        const covered = labels.find((label) => hit(r, label.r));
+        if (covered) found.push(`${token.dataset.agent} on ${token.dataset.card} covers ${covered.on} at zoom ${zoom.toFixed(2)}`);
+      }
+      // A decision that leaves options out says how many there are, on one line inside a row it
+      // already has, without pushing out its status; one that shows them all, or is zoomed far out, says nothing.
+      const decisions: string[] = [];
+      for (const [id, total] of Object.entries(totals)) {
+        const card = cards.find((c) => c.id === id);
+        if (!card) continue;
+        const shown = card.node.querySelectorAll("li").length;
+        const counts = [...card.node.querySelectorAll<HTMLElement>("[data-option-count]")];
+        const title = card.node.querySelector<HTMLElement>(".keel-title")!;
+        const lines = Math.round(title.getBoundingClientRect().height / zoom / parseFloat(getComputedStyle(title).lineHeight));
+        const open = Boolean(card.node.querySelector("button"));
+        const status = card.node.querySelector(".ml-auto")!.getBoundingClientRect();
+        if (shown < total && !far) {
+          if (counts.length !== 1 || !counts[0]!.textContent!.includes(String(total))) found.push(`${id} hides options without the total`);
+          for (const count of counts) {
+            const r = count.getBoundingClientRect();
+            if (count.getClientRects().length !== 1 || r.right > card.r.right + 0.5 || hit(r, status)) found.push(`${id} total wraps, spills or covers the status`);
+            const button = count.closest("button");
+            if (button && button.scrollWidth > button.clientWidth + 1) found.push(`${id} button text is cut`);
+          }
+          if (status.width === 0 || status.right > card.r.right + 0.5) found.push(`${id} status pushed out`);
+        } else if (counts.length) found.push(`${id} shows a total with nothing hidden`);
+        decisions.push(`${open ? "open" : "settled"} ${lines} ${far ? "far" : shown === total ? "all" : shown === 0 ? "none" : "some"}`);
       }
       // Cards with a title; the one-line earlier goal is placed by the goal card above it.
-      return { found, at: Object.fromEntries(cards.filter((card) => card.node.querySelector(".keel-title")).map((card) => [card.id, card.at])) };
-    });
+      return { found, decisions, at: Object.fromEntries(cards.filter((card) => card.node.querySelector(".keel-title")).map((card) => [card.id, card.at])) };
+    }, totals);
 
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
@@ -425,8 +466,17 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
       await page.locator("header button[data-segment=canvas]").click();
       for (let n = 0; n < 8; n += 1) await page.locator(".react-flow__controls-zoomout").click();
     } else await page.getByRole("button", { name: "适配全部" }).click();
-    await page.waitForTimeout(300);
-    const first = await check();
+    // Settling a decision brings follow-up cards a moment later; start once the board holds still.
+    let first = await check();
+    await expect
+      .poll(async () => {
+        await page.waitForTimeout(1000);
+        const again = await check();
+        const still = JSON.stringify(again.at) === JSON.stringify(first.at);
+        first = again;
+        return still;
+      }, { timeout: 15_000 })
+      .toBe(true);
     // Zoom in step by step until two steps into the closest level.
     let closest = 0;
     for (let step = 0; step < 12 && closest < 2; step += 1) {
@@ -436,12 +486,16 @@ test("cards keep to their place in the grid at every zoom, on wide and narrow sc
       }
       const now = await check();
       expect(now.found, `${size.width} wide, zoom step ${step}`).toEqual([]);
+      for (const kind of now.decisions) seen.add(kind);
       // Changing zoom never moves a card.
       expect(now.at).toEqual(first.at);
       if ((await page.locator("[data-level]").first().getAttribute("data-level")) === "detail") closest += 1;
     }
     expect(closest, `${size.width} wide reaches the closest level`).toBe(2);
   }
+  // Both title lengths came up with options left out, and a card showing them all.
+  console.log([...seen].sort().join(" | "));
+  for (const kind of ["open 1 none", "open 2 none", "settled 2 some", "settled 1 all"]) expect([...seen], kind).toContain(kind);
   for (const id of [files, stuck, visited]) await request.post(`/api/board/items/${id}/release`, { data: {} });
 });
 

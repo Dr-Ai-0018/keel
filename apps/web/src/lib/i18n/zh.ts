@@ -150,6 +150,8 @@ export const zh = {
   "keelRail.inProgress": "进行中",
   "divergenceNode.proposedBy": "{value1}提的方案",
   "divergenceNode.resolved": "已解决",
+  "divergenceNode.optionCountOne": "共 1 个方案",
+  "divergenceNode.optionCount": "共 {value1} 个方案",
   "status.superseded": "已被替代",
   "status.archived": "已归档",
   "itemNode.assistant": "调度助手：",

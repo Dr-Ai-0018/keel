@@ -152,6 +152,8 @@ export const en = {
   "keelRail.inProgress": "In progress",
   "divergenceNode.proposedBy": "Proposed by {value1}",
   "divergenceNode.resolved": "Resolved",
+  "divergenceNode.optionCountOne": "1 option in all",
+  "divergenceNode.optionCount": "{value1} options in all",
   "status.superseded": "Superseded",
   "status.archived": "Archived",
   "itemNode.assistant": "Assistant: ",

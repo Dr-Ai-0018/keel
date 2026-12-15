@@ -33,6 +33,19 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
   if (showNote) cut = Math.max(0, cut - 1);
   const shown = options.slice(0, Math.max(0, options.length - cut));
   const shortTitle = cut > options.length;
+  // When some options are left out, the card says how many there are, inside a row it already has:
+  // the button on an open card, else the end of the last option shown.
+  const total =
+    level !== "overview" && shown.length < options.length
+      ? options.length === 1
+        ? t("divergenceNode.optionCountOne")
+        : t("divergenceNode.optionCount", { value1: options.length })
+      : null;
+  const count = total && (
+    <span data-option-count className="ml-auto shrink-0 whitespace-nowrap text-meta text-ink-3">
+      {total}
+    </span>
+  );
 
   // Open and waiting on you: pale amber with a thin amber edge. Settled: an ordinary card.
   const shell = open ? "border-attention-line bg-attention-soft" : "border-line bg-surface shadow-[var(--shadow-card)]";
@@ -74,11 +87,13 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
                   </span>
                 </Tip>
                 <span className={`truncate ${isChosen ? "font-medium text-ink" : ""}`}>{option.label}</span>
+                {!open && index === shown.length - 1 && count}
               </li>
             );
           })}
         </ul>
       )}
+      {!open && shown.length === 0 && count && <div className="mt-2 flex">{count}</div>}
 
       {note && resolution && (
         <p className="mt-2 border-t border-line pt-2 text-label leading-relaxed text-ink-2">“{resolution.note}”</p>
@@ -87,10 +102,16 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
       {open && (
         <button
           type="button"
-          className="nodrag btn mt-2.5 w-full"
+          className="nodrag btn mt-2.5 w-full whitespace-nowrap"
           onClick={(event) => ui.openTheater(item.id, { returnFocus: event.currentTarget })}
         >
           {t("itemDrawer.viewDecision")}
+          {total && (
+            <span data-option-count className="text-ink-3">
+              {" · "}
+              {total}
+            </span>
+          )}
         </button>
       )}
     </div>
