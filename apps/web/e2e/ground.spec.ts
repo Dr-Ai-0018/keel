@@ -204,8 +204,13 @@ test("the member bar stays in the corner, says what each member is doing and bri
   const bar = page.locator('section[aria-label="成员"]');
   await expect(bar).toBeInViewport({ ratio: 0.999 });
   await expect(bar).toContainText("Codex");
-  // The bar says what each member is doing; how today went is in the hover hint, not on every line.
-  await expect(bar.getByText(/^今天/)).toHaveCount(0);
+  // Under what each member is doing, one quiet line on how today went, naming only what is not zero.
+  const todayLines = bar.locator("[data-member-today]");
+  await expect(todayLines.first()).toBeVisible();
+  for (const line of await todayLines.allTextContents()) {
+    expect(line).toMatch(/^今天/);
+    expect(line).not.toMatch(/ 0\b/);
+  }
   // Hovering a member, in the bar or on the canvas, shows who, what and how today went.
   const tip = page.locator("[data-tip]");
   const first = bar.locator("[data-member]").first();

@@ -54,6 +54,17 @@ export function todayText(tally: MemberTally, agentId: string, today: string): s
     : t("memberBar.todayNone");
 }
 
+/** The same day in a few words, naming only what is not zero; empty when nothing happened. */
+export function todayBrief(tally: MemberTally, agentId: string, today: string): string {
+  const day = tallyOn(tally, agentId, today);
+  const parts = [
+    day.done > 0 && t("memberBar.briefDone", { value1: day.done }),
+    day.reviewed > 0 && t("memberBar.briefReviewed", { value1: day.reviewed }),
+    day.sentBack > 0 && t("memberBar.briefSentBack", { value1: day.sentBack }),
+  ].filter(Boolean);
+  return parts.length > 0 ? t("memberBar.brief", { value1: parts.join(" · ") }) : "";
+}
+
 /** Green and breathing while a member is busy, red when stuck; nothing otherwise (the words say the rest). */
 const DOT: Partial<Record<Activity["kind"], string>> = {
   working: "bg-write keel-breathe",
@@ -100,6 +111,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
     const queued = queues.get(agent.id) ?? 0;
     const status = `${statusText(activity, title)}${queued > 0 ? t("agentLayer.moreQueued", { value1: queued }) : ""}`;
     const stats = todayText(tally, agent.id, today);
+    const brief = todayBrief(tally, agent.id, today);
     const name = nameOf(agent);
     const avatar = (
       <span
@@ -130,6 +142,7 @@ export function MemberBar({ members, onPick }: { members: AgentDescriptor[]; onP
             <span className="min-w-0 flex-1">
               <span className="block truncate text-body leading-tight font-medium text-ink">{name}</span>
               <span className={`line-clamp-2 text-label leading-snug ${stuck ? "font-medium text-danger" : "text-ink-2"}`}>{status}</span>
+              {brief && <span data-member-today className="mt-0.5 block truncate text-meta leading-tight text-ink-3">{brief}</span>}
             </span>
           )}
         </button>
