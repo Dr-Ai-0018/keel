@@ -99,11 +99,19 @@ export function App() {
     if (!overlay) return;
     const { returnFocus, id } = overlay;
     setOverlay(null);
-    // The opener may have unmounted (the dock hides while the theater is up);
-    // fall back to the card on the ground, so focus never drops to <body>.
+    // The opener may be gone (its row was handled); fall back to the card on the ground, so
+    // focus never drops to <body>. A card taking keyboard focus pans the canvas to it, so only
+    // a card already in view is used.
     requestAnimationFrame(() => {
-      const fallback = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
-      (returnFocus?.isConnected ? returnFocus : fallback)?.focus();
+      if (returnFocus?.isConnected) {
+        returnFocus.focus();
+        return;
+      }
+      const card = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+      const pane = card?.closest(".react-flow")?.getBoundingClientRect();
+      const box = card?.getBoundingClientRect();
+      const inView = !!pane && !!box && box.left >= pane.left && box.right <= pane.right && box.top >= pane.top && box.bottom <= pane.bottom;
+      (inView ? card : document.getElementById("activity-toggle"))?.focus();
     });
   }, [overlay]);
 

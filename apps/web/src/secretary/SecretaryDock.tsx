@@ -73,7 +73,14 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
   useEffect(() => {
     if (openRequest > 0) setUserFolded(false);
   }, [openRequest]);
-  if (hidden) return null;
+  // A row that had focus goes away once it is handled; keep focus in the dock instead of the page.
+  const focusInside = useRef(false);
+  const headRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusInside.current && !hidden && document.activeElement === document.body) headRef.current?.focus();
+  });
+  // While a panel is open the dock is only hidden, not removed: the button that opened the
+  // panel is still there to take focus back when it closes.
   // On a phone the open dock covers most of the screen: it stays a pill with its count until tapped.
   const folded = userFolded ?? (narrow || (pending === 0 && connection !== "offline"));
   const waiting = pending > 0 ? t("secretaryDock.pendingItems", { value1: pending }) : t("secretaryDock.nothingPending");
@@ -132,9 +139,22 @@ export function SecretaryDock({ hidden, openRequest = 0 }: { hidden: boolean; /*
   return (
     <aside
       aria-label={PRODUCT_LABEL.assistant}
-      className={`panel pointer-events-auto absolute top-3 right-3 z-20 flex max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col ${folded ? "w-auto rounded-full" : "w-[320px]"}`}
+      hidden={hidden}
+      onFocus={() => (focusInside.current = true)}
+      onBlur={(event) => {
+        const aside = event.currentTarget;
+        const left = event.target;
+        const to = event.relatedTarget as Node | null;
+        if (to && aside.contains(to)) return;
+        // Focus that went elsewhere stays there; only a row removed while focused is caught above.
+        setTimeout(() => {
+          if (left.isConnected) focusInside.current = false;
+        });
+      }}
+      className={`panel pointer-events-auto absolute top-3 right-3 z-20 max-h-[calc(100%-24px)] max-w-[calc(100%-24px)] flex-col ${hidden ? "hidden" : "flex"} ${folded ? "w-auto rounded-full" : "w-[320px]"}`}
     >
       <button
+        ref={headRef}
         type="button"
         aria-expanded={!folded}
         aria-controls={bodyId}

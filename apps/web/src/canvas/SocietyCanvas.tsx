@@ -496,26 +496,42 @@ export function SocietyCanvas({
     return () => cancelAnimationFrame(frame);
   }, [nodes, flow, homeFrame]);
 
-  // The window changed size (a wide screen turned narrow, a panel opened): frame again,
-  // unless the person has already moved the view themselves.
+  // The window itself changed size (a wide screen turned narrow): frame again, unless the
+  // person has already moved the view. The canvas growing or shrinking inside the page (the
+  // activity log opening, a panel) leaves the view alone, so no card moves under the pointer.
   const homeFrameRef = useRef(homeFrame);
   homeFrameRef.current = homeFrame;
   useEffect(() => {
     const pane = paneRef.current;
     if (!pane) return;
     let frame = 0;
-    let last = { w: pane.clientWidth, h: pane.clientHeight };
-    const observer = new ResizeObserver(() => {
-      const now = { w: pane.clientWidth, h: pane.clientHeight };
-      if (now.w === last.w && now.h === last.h) return;
-      last = now;
+    let lastWindow = { w: window.innerWidth, h: window.innerHeight };
+    let lastPane = { w: pane.clientWidth, h: pane.clientHeight };
+    // After the window changes, the page takes a moment to settle into its narrow or wide
+    // layout; the canvas resizing during that moment still counts as the window's doing.
+    let windowChangedAt = -Infinity;
+    const reframe = () => {
       if (!fitted.current || moved.current) return;
       cancelAnimationFrame(frame);
-      // Wait a frame so the narrow-screen layout (bars, panels) has settled.
       frame = requestAnimationFrame(() => requestAnimationFrame(() => homeFrameRef.current(false)));
+    };
+    const onWindow = () => {
+      const now = { w: window.innerWidth, h: window.innerHeight };
+      if (now.w === lastWindow.w && now.h === lastWindow.h) return;
+      lastWindow = now;
+      windowChangedAt = performance.now();
+      reframe();
+    };
+    const observer = new ResizeObserver(() => {
+      const now = { w: pane.clientWidth, h: pane.clientHeight };
+      if (now.w === lastPane.w && now.h === lastPane.h) return;
+      lastPane = now;
+      if (performance.now() - windowChangedAt < 600) reframe();
     });
+    window.addEventListener("resize", onWindow);
     observer.observe(pane);
     return () => {
+      window.removeEventListener("resize", onWindow);
       observer.disconnect();
       cancelAnimationFrame(frame);
     };

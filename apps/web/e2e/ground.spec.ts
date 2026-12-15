@@ -166,6 +166,61 @@ test("the first view keeps the goal and what waits on you, follows the window un
   await expect.poll(() => viewport.getAttribute("style")).toBe(wide);
 });
 
+test("opening a decision, the activity log or a card's details leaves every card where it was", async ({ page, request }) => {
+  const topic = `画布不动 ${Date.now()}`;
+  const opened = await request.post("/api/divergences", {
+    data: {
+      actor: "codex-member",
+      topic,
+      summary: "两位成员对重连策略意见不同",
+      options: [
+        { id: "a", label: "按 seq 补拉", rationale: "实现简单", proposedBy: "codex-member" },
+        { id: "b", label: "整页重载", rationale: "状态最干净", proposedBy: "claude-member" },
+      ],
+    },
+  });
+  expect(opened.ok()).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  const goal = page.locator(".react-flow__node-intent");
+  await expect.poll(() => inClearView(page, ".react-flow__node-intent")).toEqual([true]);
+  const where = () => goal.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return [Math.round(r.x), Math.round(r.y), Math.round(r.width)];
+  });
+  const start = await where();
+  const stays = async () => {
+    await page.waitForTimeout(500);
+    expect(await where()).toEqual(start);
+  };
+
+  await page.getByRole("complementary", { name: "调度助手" }).getByRole("button", { name: `查看决策：${topic}` }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await stays();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await stays();
+
+  const log = page.getByRole("button", { name: "活动记录", exact: true });
+  await log.click();
+  await expect(log).toHaveAttribute("aria-expanded", "true");
+  await stays();
+  await log.click();
+  await expect(log).toHaveAttribute("aria-expanded", "false");
+  await stays();
+
+  await page.locator(await nearestTask(page)).click();
+  const details = page.getByRole("dialog");
+  await expect(details).toBeVisible();
+  for (const group of await details.locator("summary").all()) await group.click();
+  await stays();
+  for (const group of await details.locator("summary").all()) await group.click();
+  await stays();
+  await page.keyboard.press("Escape");
+  await stays();
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 } });
   test("the canvas opens on the goal and the most pressing card", async ({ page }) => {

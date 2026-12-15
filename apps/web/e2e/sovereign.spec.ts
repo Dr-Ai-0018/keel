@@ -47,6 +47,7 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
   await page.keyboard.press("Enter");
   await expect(first).toHaveAttribute("aria-checked", "true");
 
+  const view = await page.locator(".react-flow__viewport").getAttribute("style");
   await theater.getByRole("button", { name: "采纳所选方案" }).focus();
   await page.keyboard.press("Enter");
 
@@ -62,6 +63,7 @@ test("secretary beacon → keyboard into the theater → adopt → briefing hand
   expect(mine.length).toBeGreaterThan(0);
   expect(mine.every((b: { status: string }) => b.status !== "open")).toBe(true);
 
-  // Focus lands back on the shared ground, on the card that was decided.
-  await expect(page.locator(`.react-flow__node[data-id="${divergence.id}"]`)).toBeFocused();
+  // Focus lands back on the page, on the decided card when it is in view, and the canvas stays where it was.
+  await expect.poll(() => page.evaluate(() => document.activeElement !== document.body)).toBe(true);
+  expect(await page.locator(".react-flow__viewport").getAttribute("style")).toBe(view);
 });
