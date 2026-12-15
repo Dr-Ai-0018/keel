@@ -1,9 +1,10 @@
 import { formatNumber, t } from "../lib/i18n";
-import { Check, Eye } from "lucide-react";
 import { useMemo } from "react";
 import { Tip } from "../app/Tip";
 import { agentColor, initialsOf } from "../lib/labels";
+import { LANE_COLOR } from "./bones";
 import { describeNode } from "./describe";
+import { Bone } from "./RoadmapNodes";
 import { countDone, currentIndex, walk, type KeelNode, type KeelTree } from "./model";
 import { CURRENT_ID } from "./source";
 
@@ -13,11 +14,14 @@ const SHOWN = 5;
 export function KeelRail({
   tree,
   focus,
+  top,
   onLocate,
   onRevealLoose,
 }: {
   tree: KeelTree;
   focus: KeelNode;
+  /** Room left above the rail for what floats over it. */
+  top: number;
   onLocate(id: string): void;
   onRevealLoose(): void;
 }) {
@@ -45,7 +49,8 @@ export function KeelRail({
   return (
     <aside
       aria-label={t("keelRail.roadmapOverview")}
-      className="flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3 pb-3 md:mt-20"
+      className="flex min-h-0 flex-col gap-2.5 overflow-y-auto overscroll-contain px-3 pb-3"
+      style={{ marginTop: top }}
     >
 
       <section className="panel py-3" aria-label={t("keelRail.roadmapProgress")}>
@@ -117,28 +122,14 @@ export function KeelRail({
 
       <div className="flex-1" />
       <section className="panel grid grid-cols-2 gap-x-2.5 gap-y-2 px-3 py-2.5 text-meta text-ink-2" aria-label={t("keelRail.legend")}>
-        <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-ink-3/70" />} text={t("status.unassigned")} />
-        <Legend dot={<span className="size-3.5 rounded-full" style={{ background: agentColor("codex-member"), boxShadow: `0 0 0 3px color-mix(in srgb, ${agentColor("codex-member")} 25%, transparent)` }} />} text={t("keelRail.inProgress")} />
-        <Legend
-          dot={
-            <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-write/55 bg-progress-complete text-write">
-              <Check size={8} strokeWidth={3} />
-            </span>
-          }
-          text={t("keelRail.completedApproved")}
-        />
-        <Legend
-          dot={
-            <span className="grid size-3.5 place-items-center rounded-full border-[1.5px] border-attention bg-attention-soft text-attention">
-              <Eye size={8} strokeWidth={3} />
-            </span>
-          }
-          text={t("labels.pendingReview")}
-        />
-        <Legend dot={<span className="size-3.5 rounded-full border-[1.5px] border-dashed border-experiment bg-attention-soft" />} text={t("keelRail.experiment")} />
+        <Legend dot={<LegendBone state="todo" />} text={t("status.unassigned")} />
+        <Legend dot={<LegendBone state="claimed" owner="codex-member" />} text={t("keelRail.inProgressOwnerColor")} />
+        <Legend dot={<LegendBone state="done" />} text={t("keelRail.completedApproved")} />
+        <Legend dot={<LegendBone state="review" />} text={t("labels.pendingReview")} />
+        <Legend dot={<LegendBone state="todo" lane="experiment" />} text={t("keelRail.experiment")} />
         <span className="col-span-2 flex items-center gap-1.5">
           <svg width="28" height="10" aria-hidden="true">
-            <path d="M0 9 C8 9,8 1,16 1 H28" fill="none" stroke="var(--color-intent)" strokeWidth="1.6" />
+            <path d="M0 9 C8 9,8 1,16 1 H28" fill="none" stroke={LANE_COLOR.side} strokeWidth="1.6" />
           </svg>
           {t("keelRail.branchDivergesFromMainThenMerges")}
         </span>
@@ -167,6 +158,11 @@ function branchSummary(node: KeelNode): string {
   const experiments = node.branches.filter((b) => b.lane === "experiment").length;
   const sides = node.branches.length - experiments;
   return [experiments && t("keelRail.experiments", { value1: experiments }), sides && t("keelRail.branches", { value1: sides })].filter(Boolean).join(" · ");
+}
+
+/** A legend mark is the very bone drawn on the roadmap, so the two never disagree. */
+function LegendBone({ state, lane = "main", owner }: { state: KeelNode["state"]; lane?: KeelNode["lane"]; owner?: string }) {
+  return <Bone node={{ id: `legend-${state}-${lane}`, state, lane, owner } as KeelNode} size={14} highlighted={false} />;
 }
 
 function Legend({ dot, text }: { dot: React.ReactNode; text: string }) {

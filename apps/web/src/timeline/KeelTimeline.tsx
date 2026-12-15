@@ -63,7 +63,8 @@ export function KeelTimeline() {
   const agents = useSociety((s) => s.agents);
   const needs = useNeedsYou();
   // Folded by default: one line of the latest event, and what is waiting on you.
-  const [open, setOpen] = useState(false);
+  const { activityOpen: open, setActivityOpen } = ui;
+  const setOpen = (next: boolean | ((was: boolean) => boolean)) => setActivityOpen(typeof next === "function" ? next(open) : next);
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
   const target = ui.activityTarget;
   useEffect(() => {

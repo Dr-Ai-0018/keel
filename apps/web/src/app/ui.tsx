@@ -10,6 +10,9 @@ export interface UiActions {
   /** The card whose details panel is open, if any. */
   openedItem: string | null;
   openActivity(target: ActivityTarget | null): void;
+  /** Whether the activity log at the bottom is unfolded; views make room for it. */
+  activityOpen: boolean;
+  setActivityOpen(open: boolean): void;
   /** Open the reading drawer for a board item (and fly to it on the canvas). */
   openItem(itemId: string, opts?: { returnFocus?: HTMLElement | null }): void;
   /** Open the member panel: bypass the secretary and talk to an agent directly. */

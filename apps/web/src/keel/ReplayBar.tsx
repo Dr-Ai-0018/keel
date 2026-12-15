@@ -13,6 +13,7 @@ const PLAY_MS = 9000;
  * rebuilds the keel as it stood after that event; "回到现在" returns to live.
  */
 export function ReplayBar({
+  hidden = false,
   disabled,
   history,
   loading,
@@ -21,6 +22,7 @@ export function ReplayBar({
   onActivate,
   onSeek,
 }: {
+  hidden?: boolean;
   disabled: boolean;
   history: LedgerEvent[] | null;
   loading: boolean;
@@ -74,6 +76,7 @@ export function ReplayBar({
   const at = value === null ? null : (history?.findLast((e) => e.seq <= value) ?? null);
   const position = value === null ? 1 : (value - first) / Math.max(1, last - first);
 
+  if (hidden) return null;
   if (disabled) {
     return (
       <footer className="col-span-full flex min-h-11 shrink-0 items-center gap-3 border-t border-line bg-surface px-4 py-1 text-body text-ink-3">

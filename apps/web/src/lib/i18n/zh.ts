@@ -148,6 +148,7 @@ export const zh = {
   "societyCanvas.backToProgress": "回到当前进展",
   "societyCanvas.minimap": "全局小地图",
   "keelRail.inProgress": "进行中",
+  "keelRail.inProgressOwnerColor": "进行中（圈色是负责人）",
   "divergenceNode.proposedBy": "{value1}提的方案",
   "divergenceNode.resolved": "已解决",
   "status.superseded": "已被替代",

@@ -4,10 +4,10 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../app/Tip";
 import { SegmentedControl } from "../ui/SegmentedControl";
-import { useUi } from "../app/ui";
+import { useNarrow, useUi } from "../app/ui";
 import { useSociety } from "../store/society";
 import { DragonAtlas } from "./atlas/DragonAtlas";
-import { BoneDefs, DragonHead, KeyVertebra, Knuckle, Pearl, Spine, boneLook } from "./bones";
+import { BoneDefs, DragonHead, KeyVertebra, Knuckle, LANE_COLOR, Pearl, Spine, boneLook } from "./bones";
 import { describeNode } from "./describe";
 import { KeelRail } from "./KeelRail";
 import { layoutKeel, type LStage } from "./layout";
@@ -20,7 +20,7 @@ import { useRoadmapCamera } from "./useRoadmapCamera";
 import { useRoadmapReplay } from "./useRoadmapReplay";
 
 const growDelay = (order: number, depth: number) => Math.min(order, 10) * 0.045 + Math.max(0, depth - 1) * 0.14;
-const MARK = { main: "var(--color-ink)", side: "var(--color-intent)", experiment: "var(--color-ink-3)" };
+const MARK = LANE_COLOR;
 /** Two ways to look at the same keel: the working structure, or the whole dragon at a glance. */
 type Look = "structure" | "atlas";
 const LOOK_KEY = "keel.look";
@@ -86,6 +86,19 @@ export function KeelView() {
   }, [path, goTo]);
 
   const { stageRef, cam, setCam, fit, onPointerDown, onPointerMove, onPointerUp } = useRoadmapCamera(layout, focus.id, look);
+
+  // The assistant floats over the right column; the overview starts below it instead of under it.
+  const narrow = useNarrow();
+  const [railTop, setRailTop] = useState(80);
+  useEffect(() => {
+    const dock = ui.secretaryAnchor.current?.closest("aside");
+    if (!dock) return;
+    const place = () => setRailTop(dock.hidden ? 12 : dock.offsetTop + dock.offsetHeight + 12);
+    const observer = new ResizeObserver(place);
+    observer.observe(dock);
+    place();
+    return () => observer.disconnect();
+  }, [ui.secretaryAnchor]);
 
   const locate = useCallback(
     (id: string) => {
@@ -203,7 +216,6 @@ export function KeelView() {
             />
           </div>
         )}
-        {look === "structure" && <Breadcrumb path={path} onPick={goTo} />}
         {look === "structure" && (
         <AnimatePresence mode="popLayout" initial={false}>
           <motion.div
@@ -310,7 +322,8 @@ export function KeelView() {
         </AnimatePresence>
         )}
 
-        <div className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
+        {/* Kept at the top so the bottom edge has room for the replay bar and the activity log. */}
+        <div className="absolute top-3 left-3 z-10 flex max-w-[calc(100%-24px)] flex-wrap items-center gap-2">
           <span className="rounded-[var(--radius-control)] bg-surface shadow-[var(--shadow-float)]">
             <SegmentedControl
               aria-label={t("keelView.roadmapDisplay")}
@@ -333,12 +346,14 @@ export function KeelView() {
               {t("keelView.locateCurrentTasks")}
             </button>
           )}
+          {look === "structure" && <Breadcrumb path={path} onPick={goTo} />}
         </div>
 
       </div>
-      <KeelRail tree={tree} focus={focus} onLocate={locate} onRevealLoose={revealLoose} />
+      <KeelRail tree={tree} focus={focus} top={narrow ? 0 : railTop} onLocate={locate} onRevealLoose={revealLoose} />
 
-      <ReplayBar disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
+      {/* With the activity log open the roadmap keeps its height: the replay bar folds away until it closes. */}
+      <ReplayBar hidden={ui.activityOpen && replaySeq === null} disabled={sample} history={ledger} loading={loadingHistory} lastSeq={lastSeq} value={replaySeq} onActivate={loadHistory} onSeek={setReplaySeq} />
     </div>
   );
 }

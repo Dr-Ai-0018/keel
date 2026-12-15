@@ -29,6 +29,13 @@ export function useRoadmapCamera(layout: KeelLayout, focusId: string, look: stri
       const to = Math.min(maxX, (Number.isNaN(l.head) ? l.now : l.head) + SKULL + 40);
       k = Math.max(FIT_MIN, Math.min(1, (h - 40) / (maxY - minY), (w - 48) / Math.max(1, to - from)));
       x = 24 - from * k;
+      // A stage capsule is shown whole or not at all, never cut at the left edge: bring it in
+      // when "now" still fits, otherwise push it out.
+      const cut = l.stages.find((s) => x + s.x * k < 0 && x + (s.x + s.width) * k > 0);
+      if (cut) {
+        const showWhole = 24 - (x + cut.x * k);
+        x += x + showWhole + to * k <= w - 24 ? showWhole : -(x + (cut.x + cut.width) * k) - 8;
+      }
     }
     const y = h / 2 - ((minY + maxY) / 2) * k;
     setCam({ x, y, k });

@@ -42,6 +42,7 @@ export function App() {
   const [overlay, setOverlay] = useState<Overlay>(null);
   const [activityTarget, setActivityTarget] = useState<ActivityTarget | null>(null);
   const [assistantRequest, setAssistantRequest] = useState(0);
+  const [activityOpen, setActivityOpen] = useState(false);
   const openedItem = overlay?.kind === "item" ? overlay.id : null;
   const sample = view === "keel" && new URLSearchParams(window.location.search).get("keel") === "sample";
   const empty = useSociety((state) => state.loaded && !state.demo && state.items.size === 0) && !sample;
@@ -59,6 +60,8 @@ export function App() {
       setView,
       activityTarget,
       openedItem,
+      activityOpen,
+      setActivityOpen,
       openActivity(target) {
         setOverlay(null);
         setActivityTarget(target);
@@ -92,7 +95,7 @@ export function App() {
       },
       secretaryAnchor,
     }),
-    [view, activityTarget, openedItem],
+    [view, activityTarget, openedItem, activityOpen],
   );
 
   const closeOverlay = useCallback(() => {

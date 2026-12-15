@@ -65,7 +65,7 @@ export function Grow({
 export function StageBone({ s, live, transition, onPress, onDrill }: { s: LStage; live: boolean; transition: object; onPress(): void; onDrill(): void }) {
   const look =
     s.when === "current"
-      ? "bg-intent text-white shadow-[var(--shadow-stage)]"
+      ? "bg-ink text-white shadow-[0_0_0_4px_color-mix(in_srgb,var(--color-ink)_10%,transparent)]"
       : s.when === "past"
         ? "border border-write/45 bg-surface text-ink-2"
         : "border border-dashed border-ink-3/60 bg-surface text-ink-2";
@@ -135,12 +135,12 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
       className={`absolute top-0 left-0 flex h-5 items-center gap-1.5 rounded-[6px] bg-canvas/85 px-1 whitespace-nowrap hover:bg-ink/[0.05] ${highlighted ? "outline-2 outline-intent" : ""}`}
       style={{ translate: l.anchor === "right" ? "0 -50%" : l.anchor === "above" ? "-50% calc(-100% - 6px)" : "-50% 6px" }}
     >
-      <span className={`max-w-[240px] truncate ${l.depth === 1 ? "text-body font-semibold" : "text-meta font-medium"} ${color}`}>
+      <span className={`max-w-[240px] truncate ${l.depth === 1 ? "text-body font-semibold" : "text-label font-medium"} ${color}`}>
         {prefix}
         {node.title}
       </span>
       {node.isNew && <span className="rounded-[4px] bg-intent px-1 text-meta leading-[15px] font-bold text-white">{t("roadmapNodes.new")}</span>}
-      <span className="text-meta text-ink-3">{describeNode(node)}</span>
+      <span className="text-label text-ink-2">{describeNode(node)}</span>
     </motion.button>
     </Tip>
   );
@@ -149,7 +149,7 @@ export function LaneLabel({ l, transition, appear, highlighted, onPress }: { l: 
 export function Breadcrumb({ path, onPick }: { path: KeelNode[]; onPick(id: string): void }) {
   if (path.length < 2) return null;
   return (
-    <nav aria-label={t("roadmapNodes.roadmapHierarchy")} className="panel absolute top-3 left-3 z-10 flex items-center gap-1 rounded-full px-2 py-1 text-body">
+    <nav aria-label={t("roadmapNodes.roadmapHierarchy")} className="panel flex h-8 items-center gap-1 rounded-full px-2 text-body shadow-[var(--shadow-float)]">
       <CornerUpLeft size={13} strokeWidth={1.75} className="mx-1 text-ink-3" aria-hidden="true" />
       {path.map((node, i) => {
         const last = i === path.length - 1;
@@ -224,7 +224,7 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
       <Bone node={node} size={size} highlighted={highlighted} />
       {label && (
         <span
-          className={`absolute truncate text-meta leading-[14px] whitespace-nowrap ${label.muted ? "text-ink-3" : "text-ink-2"} group-hover:text-ink`}
+          className={`absolute truncate rounded-[4px] bg-canvas/85 px-0.5 text-label leading-[16px] whitespace-nowrap ${label.muted ? "text-ink-2" : "font-medium text-ink"} group-hover:text-ink`}
           style={{ ...place, maxWidth: label.width }}
         >
           {label.text}
@@ -236,8 +236,8 @@ export function Vertebra({ v, transition, appear, highlighted, onPress }: { v: L
   );
 }
 
-/** A vertebra: a rounded bone, not a dot. Who holds it rides on it in their colour. */
-function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highlighted: boolean }) {
+/** A vertebra: a rounded bone, not a dot. Who holds it rides on it in their colour. The legend draws the same thing. */
+export function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highlighted: boolean }) {
   const ring = highlighted ? "outline-2 outline-offset-2 outline-intent" : "";
   const base = `relative grid shrink-0 place-items-center rounded-full ${ring}`;
   const style = { width: size, height: size };
@@ -281,7 +281,7 @@ function Bone({ node, size, highlighted }: { node: KeelNode; size: number; highl
   }
   const todo =
     node.lane === "experiment"
-      ? "border-[1.5px] border-dashed border-experiment bg-attention-soft"
+      ? "border-[1.5px] border-dashed border-experiment bg-surface-muted"
       : node.lane === "side"
         ? "border-[1.5px] border-dashed border-side bg-surface"
         : "border-[1.5px] border-dashed border-ink-3/70 bg-surface";

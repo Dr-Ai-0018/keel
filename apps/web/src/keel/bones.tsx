@@ -12,6 +12,9 @@ const HEAD_SCALE = SKULL / 172;
 
 const LINE = "var(--color-bone-line)";
 
+/** One colour per lane, shared by the drawing, its end marks and the legend. */
+export const LANE_COLOR = { main: "var(--color-ink)", side: "var(--color-side)", experiment: "var(--color-experiment)" } as const;
+
 export function BoneDefs({ id }: { id: string }) {
   return (
     <defs>
@@ -53,15 +56,15 @@ export function BoneDefs({ id }: { id: string }) {
   );
 }
 
-/** Outline colour per tone: walked bones are ink, the stage at work is the intent colour. */
+/** Outline colour per tone: walked bones are ink, planned ones and the lanes off the keel grey. */
 const EDGE: Record<Tone, string> = {
   "rib-done": LINE,
   rib: LINE,
   "rib-plan": "var(--color-ink-3)",
   "spine-future": "var(--color-ink-3)",
-  side: "var(--color-intent)",
-  "side-plan": "var(--color-intent)",
-  experiment: "var(--color-ink-3)",
+  side: LANE_COLOR.side,
+  "side-plan": LANE_COLOR.side,
+  experiment: LANE_COLOR.experiment,
 };
 
 /** SVG attributes for one laid-out path. */

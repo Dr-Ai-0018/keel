@@ -57,6 +57,9 @@
   --color-bone-shade: #c9c5bb;
   --color-bone-deep: #8f8a7f;
   --color-bone-line: #3b3934;
+  /* Lanes off the main keel are grey; a branch is drawn solid, an experiment dashed. */
+  --color-side: #7c7870;
+  --color-experiment: #7c7870;
 
   --radius-card: 10px;
   --shadow-stage: 0 0 0 4px color-mix(in srgb, var(--color-intent) 12%, transparent);
