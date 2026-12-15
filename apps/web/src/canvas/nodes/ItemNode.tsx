@@ -1,18 +1,22 @@
 import { t } from "../../lib/i18n";
 import type { Node, NodeProps } from "@xyflow/react";
 import { Lock } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { actorName, kindLabel, zoneOf } from "../../lib/labels";
 import { Tip } from "../../app/Tip";
 import { SelfClaimMark } from "../../loop/AutonomyPanel";
 import { cardStatus } from "../../loop/status";
-import { NODE_W } from "../layout";
+import { NODE_H, NODE_W } from "../layout";
+import { useFit } from "./fit";
 import { useScene, type NodeData } from "../scene";
 import { Beacon, Chip, SideHandles, WorkGlow, ZONE_ICON } from "./parts";
 import { FileBubbles } from "./FileBubbles";
 import { FAR_SEATS, SEAT_GAP, SEAT_INSET, SEAT_STEP } from "../layers/spots";
 
 export type ItemNodeType = Node<NodeData, "item">;
+
+type Cut = "byline" | "summary" | "note" | "files" | "title" | "gap";
+const SUMMARY_CLAMP = ["", "line-clamp-1", "line-clamp-2", "line-clamp-3", "line-clamp-4"];
 
 function ProposalSupport({ payload }: { payload: Record<string, unknown> }) {
   const support = Array.isArray(payload.support) ? payload.support.length : 0;
@@ -49,6 +53,17 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
   const reason = blockedReasons.get(item.id);
   const stuck = reason !== undefined;
 
+  // Zoomed in, a card stays within its place in the grid so it never runs into the next one.
+  // What gives way first: the byline, then summary lines, the assistant's note, the files, the
+  // title's second line, and last the gap above the members. The status, the stuck reason and
+  // the holder always show in full; the details panel has the rest.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const summaryMax = level === "detail" ? 4 : 2;
+  const cuts: Cut[] = level === "overview" ? [] : [...(level === "detail" ? (["byline"] as const) : []), ...Array<Cut>(summaryMax).fill("summary"), "note", "files", "title", "gap"];
+  const content = `${level}|${seated}|${reason}|${briefing?.headline}|${chip?.text}|${JSON.stringify(item)}`;
+  const cut = cuts.slice(0, useFit(cardRef, NODE_H, cuts.length, content));
+  const summaryLines = summaryMax - cut.filter((c) => c === "summary").length;
+
   // An earlier goal is history: one line to open it, not half a card hanging under the goal.
   if (item.zone === "intent") {
     return (
@@ -66,6 +81,7 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
 
   return (
     <div
+      ref={cardRef}
       className={`keel-node relative rounded-[var(--radius-card)] border px-3 pt-2.5 pb-3 transition-[border-color,box-shadow] duration-150 ${
         stuck
           ? "border-2 border-danger bg-danger-soft shadow-[var(--shadow-card)]"
@@ -96,38 +112,36 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
           )}
         </span>
       </div>
-      {/* Zoomed far out, the members on this card stand at the end of the title line. */}
+      {/* Zoomed far out, the members on this card stand at the end of the title line, clear of the title and of any stuck reason. */}
       <div style={level === "overview" && seated > 0 ? { paddingRight: `calc(${Math.min(seated, FAR_SEATS)} * (var(--seat) + ${SEAT_GAP}px))` } : undefined}>
-        <div className={`keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
+        <div className={`keel-title mt-1 ${cut.includes("title") ? "line-clamp-1" : "line-clamp-2"} text-heading leading-snug font-medium ${faded ? "text-ink-2" : "text-ink"}`}>
           {item.title}
         </div>
+        {/* The reason keeps the same room clear, so a member standing at the bottom of a tall stuck card never covers it. */}
+        {stuck && (
+          <p className="keel-key mt-1.5 line-clamp-2 text-label leading-snug font-medium text-danger">
+            {reason ? t("itemNode.stuckBecause", { value1: reason }) : t("itemNode.stuckNoReason")}
+          </p>
+        )}
       </div>
-      {stuck && (
-        <p className="keel-key mt-1.5 line-clamp-2 text-label leading-snug font-medium text-danger">
-          {reason ? t("itemNode.stuckBecause", { value1: reason }) : t("itemNode.stuckNoReason")}
-        </p>
-      )}
-      {level !== "overview" && item.summary && (
-        // A card with members on it gives one summary line to their row, so it still fits its place in the grid.
-        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : memberRow ? "line-clamp-1" : "line-clamp-2"}`}>
-          {item.summary}
-        </p>
+      {level !== "overview" && item.summary && summaryLines > 0 && (
+        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${SUMMARY_CLAMP[summaryLines]}`}>{item.summary}</p>
       )}
       {item.zone === "proposals" && level !== "overview" && <ProposalSupport payload={item.payload} />}
-      {item.zone === "tasks" && level !== "overview" && <FileBubbles item={item} />}
-      {level === "detail" && (
+      {item.zone === "tasks" && level !== "overview" && !cut.includes("files") && <FileBubbles item={item} />}
+      {level === "detail" && !cut.includes("byline") && (
         <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-0.5 border-t border-line pt-2 text-meta text-ink-3">
           <span>{t("itemNode.createdBy", { author: actorName(item.author, [...agentsById.values()]) })}</span>
           {item.filePath && <span className="w-full truncate font-mono text-meta">{item.filePath}</span>}
         </div>
       )}
-      {briefing && !stuck && level !== "overview" && (
-        <div className="mt-2 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
+      {briefing && !stuck && level !== "overview" && !cut.includes("note") && (
+        <div className="mt-2 line-clamp-1 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
       )}
       {/* Who holds it: the name here; the holder's token and any visitors' stand in the space kept on the right.
           Zoomed far out the row goes, and the tokens move up beside the title. */}
       {memberRow && (
-        <div data-owner-row className="mt-2 flex h-7 items-center text-label text-ink-2" style={{ paddingRight: SEAT_INSET + 10 + Math.max(0, seated - 1) * SEAT_STEP }}>
+        <div data-owner-row className={`${cut.includes("gap") ? "mt-0.5" : "mt-2"} flex h-7 items-center text-label text-ink-2`} style={{ paddingRight: SEAT_INSET + 10 + Math.max(0, seated - 1) * SEAT_STEP }}>
           {held && <span className="truncate">{actorName(item.owner!, [...agentsById.values()])}</span>}
         </div>
       )}

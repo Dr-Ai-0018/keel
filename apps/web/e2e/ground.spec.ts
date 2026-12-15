@@ -328,6 +328,123 @@ test("members on a card stand clear of its status and title, and of each other, 
   }
 });
 
+test("cards keep to their place in the grid at every zoom, on wide and narrow screens", async ({ page, request }) => {
+  const long = "这段摘要写得很长：先读现有实现，再对比三种做法的读写开销，最后写一份结论和下一步建议，附上测量数据和复现步骤。";
+  const opened = await request.post("/api/divergences", {
+    data: {
+      actor: "codex-member",
+      topic: `存储用 OPFS 还是继续用 IndexedDB，迁移的成本由谁来承担 ${Date.now()}`,
+      summary: "两边各有理由",
+      options: [
+        { id: "a", label: "改用 OPFS，读写更快", rationale: "快", proposedBy: "codex-member" },
+        { id: "b", label: "继续用 IndexedDB，少改动", rationale: "稳", proposedBy: "claude-member" },
+        { id: "c", label: "先做一层抽象再决定", rationale: "缓", proposedBy: "agy-member" },
+      ],
+    },
+  });
+  expect(opened.ok()).toBe(true);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await waitLive(page);
+  // Four open tasks, each with more than fits: a holder and files, a holder and a stuck reason,
+  // a holder and visitors, an assistant's note; every one with a long title and summary.
+  // Earlier tests may have left members holding cards; use the free ones.
+  const free = await page.evaluate(async () => {
+    const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
+    const holding = new Set([...society.getState().items.values()].filter((i) => i.owner && i.status === "active").map((i) => i.owner));
+    return ["codex-member", "claude-member", "pi-member", "dsh-member", "agy-member", "grok-member"].filter((id) => !holding.has(id));
+  });
+  expect(free.length).toBeGreaterThanOrEqual(5);
+  const title = "把下一阶段要做的事排出先后顺序，并写清楚每一步怎么验收";
+  const ids: string[] = [];
+  for (let n = 0; n < 4; n += 1) {
+    const made = await request.post("/api/board/items", { data: { zone: "tasks", kind: "task", title, summary: long, author: "codex-member" } });
+    expect(made.ok()).toBe(true);
+    ids.push(((await made.json()) as { item: { id: string } }).item.id);
+  }
+  const [files, stuck, visited, noted] = ids as [string, string, string, string];
+  for (const [id, holder] of [[files, free[0]!], [stuck, free[1]!], [visited, free[2]!]] as const) {
+    expect((await request.post(`/api/board/items/${id}/claim`, { data: { agentId: holder } })).ok()).toBe(true);
+  }
+  const working = { workingFiles: { files: ["src/a.ts", "src/bb.ts", "src/ccc.ts", "d.md"].map((path) => ({ path })), live: true } };
+  expect((await request.patch(`/api/board/items/${files}`, { data: { payload: working } })).ok()).toBe(true);
+  await expect.poll(() => page.locator(".react-flow__node-item", { hasText: title }).count()).toBe(4);
+  await page.evaluate(
+    async ({ stuck, visited, noted, free }) => {
+      const { society } = (await import("/src/store/society.ts" as string)) as typeof import("../src/store/society");
+      const state = society.getState();
+      const items = Object.assign(new Map(state.items), { keelNodes: state.items.keelNodes });
+      items.set(stuck, { ...state.items.get(stuck)!, ownerState: "waiting" });
+      const at = new Date().toISOString();
+      const blocked = { seq: 1e9, kind: "task.blocked", refId: stuck, actor: free[1], payload: { reason: "要等你确认先做哪一块，测试机的登录也过期了，重新登录后才能继续跑" }, at };
+      const note = { id: "note", triggerEventSeq: 1, triggerKind: "highlight.flagged", refItemId: noted, headline: "这张卡的结论和上周的测量对不上，建议先看一眼再往下做", summary: "", suggestedActions: [], status: "open", createdAt: at };
+      const running = { ...state.running, [free[3]!]: { runId: "look-a", sliceId: visited, startedAt: at }, [free[4]!]: { runId: "look-b", sliceId: visited, startedAt: at } };
+      (society as unknown as { set(patch: object): void }).set({ items, events: [...state.events, blocked], briefings: [...state.briefings, note], running });
+    },
+    { stuck, visited, noted, free },
+  );
+  await expect(page.locator(".react-flow__node-item .text-danger", { hasText: "测试机" })).toBeVisible();
+
+  const check = () =>
+    page.evaluate(() => {
+      const zoom = Number(/matrix\(([^,]+)/.exec(getComputedStyle(document.querySelector(".react-flow__viewport")!).transform)![1]);
+      const hit = (a: DOMRect, b: DOMRect) => a.left < b.right - 0.5 && a.right > b.left + 0.5 && a.top < b.bottom - 0.5 && a.bottom > b.top + 0.5;
+      const inside = (a: DOMRect, b: DOMRect) => a.top >= b.top - 0.5 && a.bottom <= b.bottom + 0.5;
+      const cards = [...document.querySelectorAll<HTMLElement>(".react-flow__node-item, .react-flow__node-divergence")].map((node) => ({
+        id: node.dataset.id!,
+        node,
+        r: node.getBoundingClientRect(),
+        at: node.style.transform,
+        slot: node.classList.contains("react-flow__node-divergence") ? 136 : 112,
+        stuck: Boolean(node.querySelector(".border-danger")),
+      }));
+      const found: string[] = [];
+      // Zoomed far out the words are drawn larger than the card, so there only overlaps count.
+      const far = document.querySelector("[data-level]")?.getAttribute("data-level") === "overview";
+      for (const card of cards) {
+        // A stuck card keeps its reason and its holder whole, so it may reach into the gap below, never further.
+        const room = card.stuck ? 142 : card.slot;
+        if (!far && card.r.height / zoom > room + 0.5) found.push(`${card.id} is ${Math.round(card.r.height / zoom)} tall`);
+        for (const part of card.node.querySelectorAll(".keel-key, [data-owner-row], button")) if (!inside(part.getBoundingClientRect(), card.r)) found.push(`${card.id} cuts off a part`);
+      }
+      for (let i = 0; i < cards.length; i += 1) for (let j = i + 1; j < cards.length; j += 1) if (hit(cards[i]!.r, cards[j]!.r)) found.push(`${cards[i]!.id} overlaps ${cards[j]!.id}`);
+      const labels = [...document.querySelectorAll(".react-flow__node .keel-key, .react-flow__node .keel-title")].map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+      for (const token of document.querySelectorAll<HTMLElement>("[data-agent][data-card]")) {
+        if (getComputedStyle(token).visibility === "hidden") continue;
+        const r = token.firstElementChild!.getBoundingClientRect();
+        if (labels.some((label) => hit(r, label))) found.push(`${token.dataset.agent} covers a label`);
+      }
+      // Cards with a title; the one-line earlier goal is placed by the goal card above it.
+      return { found, at: Object.fromEntries(cards.filter((card) => card.node.querySelector(".keel-title")).map((card) => [card.id, card.at])) };
+    });
+
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    if (size.width < 600) {
+      // On a phone "fit everything" sits in a menu; zooming all the way out does the same here.
+      await page.locator("header button[data-segment=canvas]").click();
+      for (let n = 0; n < 8; n += 1) await page.locator(".react-flow__controls-zoomout").click();
+    } else await page.getByRole("button", { name: "适配全部" }).click();
+    await page.waitForTimeout(300);
+    const first = await check();
+    // Zoom in step by step until two steps into the closest level.
+    let closest = 0;
+    for (let step = 0; step < 12 && closest < 2; step += 1) {
+      if (step > 0) {
+        await page.locator(".react-flow__controls-zoomin").click();
+        await page.waitForTimeout(300);
+      }
+      const now = await check();
+      expect(now.found, `${size.width} wide, zoom step ${step}`).toEqual([]);
+      // Changing zoom never moves a card.
+      expect(now.at).toEqual(first.at);
+      if ((await page.locator("[data-level]").first().getAttribute("data-level")) === "detail") closest += 1;
+    }
+    expect(closest, `${size.width} wide reaches the closest level`).toBe(2);
+  }
+  for (const id of [files, stuck, visited]) await request.post(`/api/board/items/${id}/release`, { data: {} });
+});
+
 test("the member bar stays in the corner, says what each member is doing and brings one into view", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/");

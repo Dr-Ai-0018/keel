@@ -2,11 +2,12 @@ import { t } from "../../lib/i18n";
 import type { DivergencePayload } from "@keel/shared";
 import type { Node, NodeProps } from "@xyflow/react";
 import { GitFork, Scale } from "lucide-react";
-import { memo } from "react";
+import { memo, useRef } from "react";
 import { Tip } from "../../app/Tip";
 import { useUi } from "../../app/ui";
 import { PRODUCT_LABEL, SOVEREIGN_LABEL, actorName, agentInitials } from "../../lib/labels";
-import { DIVERGENCE_W } from "../layout";
+import { DIVERGENCE_W, nodeSize } from "../layout";
+import { useFit } from "./fit";
 import { useScene, type NodeData } from "../scene";
 import { Chip, SideHandles } from "./parts";
 
@@ -21,12 +22,24 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
   const open = item.status === "active";
   const debating = open && resolution?.action === "debate";
   const chosen = options.find((option) => option.id === resolution?.chosenOptionId);
+  // Zoomed in, the card stays within its place in the grid: the decision note goes first, then
+  // options from the bottom, then the title's second line. The status and the button always stay;
+  // the decision view lists every option.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const showNote = !open && Boolean(resolution?.note) && level === "detail";
+  const steps = level === "overview" ? 0 : (showNote ? 1 : 0) + options.length + 1;
+  let cut = useFit(cardRef, nodeSize(item).h, steps, `${level}|${JSON.stringify(item)}`);
+  const note = showNote && cut === 0;
+  if (showNote) cut = Math.max(0, cut - 1);
+  const shown = options.slice(0, Math.max(0, options.length - cut));
+  const shortTitle = cut > options.length;
 
   // Open and waiting on you: pale amber with a thin amber edge. Settled: an ordinary card.
   const shell = open ? "border-attention-line bg-attention-soft" : "border-line bg-surface shadow-[var(--shadow-card)]";
 
   return (
     <div
+      ref={cardRef}
       className={`keel-node relative rounded-[var(--radius-card)] border px-3 pt-2.5 pb-3 ${shell} ${selected ? "keel-selected" : ""}`}
       style={{ width: DIVERGENCE_W }}
     >
@@ -42,11 +55,11 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
           )}
         </span>
       </div>
-      <div className="keel-title mt-1 line-clamp-2 text-heading leading-snug font-medium text-ink">{item.title}</div>
+      <div className={`keel-title mt-1 ${shortTitle ? "line-clamp-1" : "line-clamp-2"} text-heading leading-snug font-medium text-ink`}>{item.title}</div>
 
-      {level !== "overview" && (
+      {level !== "overview" && shown.length > 0 && (
         <ul className="mt-2 space-y-1">
-          {options.map((option, index) => {
+          {shown.map((option, index) => {
             const agent = agentsById.get(option.proposedBy);
             const isChosen = chosen?.id === option.id;
             return (
@@ -67,7 +80,7 @@ function DivergenceNodeImpl({ data, selected }: NodeProps<DivergenceNodeType>) {
         </ul>
       )}
 
-      {!open && resolution?.note && level === "detail" && (
+      {note && resolution && (
         <p className="mt-2 border-t border-line pt-2 text-label leading-relaxed text-ink-2">“{resolution.note}”</p>
       )}
 
