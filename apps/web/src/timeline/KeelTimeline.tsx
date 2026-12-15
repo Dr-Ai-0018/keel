@@ -3,11 +3,11 @@ import { ChevronDown, ChevronUp } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Tip } from "../app/Tip";
 import { useUi } from "../app/ui";
-import type { LedgerEvent } from "@keel/shared";
 import { PRODUCT_LABEL, actorName, describeEvent, relativeTime } from "../lib/labels";
 import { useNeedsYou } from "../loop/needs-you";
 import { useSociety } from "../store/society";
 import { SegmentedControl } from "../ui/SegmentedControl";
+import { mergeRepeats } from "./merge";
 
 const FILTERS = localized(() => ([
   { key: "all", label: t("keelTimeline.all"), kinds: null },
@@ -41,19 +41,6 @@ const DOT: Partial<Record<string, string>> = {
   "divergence.resolved": "bg-write",
 };
 
-type Entry = { event: LedgerEvent; text: string; times: number };
-
-/** The same sentence several times in a row becomes one line with "×3". */
-function mergeRepeats(events: LedgerEvent[], describe: (event: LedgerEvent) => string): Entry[] {
-  const out: Entry[] = [];
-  for (const event of events) {
-    const text = describe(event);
-    const last = out.at(-1);
-    if (last && last.text === text && last.event.refId === event.refId) last.times += 1;
-    else out.push({ event, text, times: 1 });
-  }
-  return out;
-}
 
 /** The keel: the append-only ledger, newest first. Nothing here is ever rewritten. */
 export function KeelTimeline() {

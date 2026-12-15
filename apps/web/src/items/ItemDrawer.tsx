@@ -13,6 +13,7 @@ import { useLatestRuns } from "../loop/hooks";
 import { ItemLoopPanel } from "../loop/ItemLoopPanel";
 import { peerReviewing } from "../loop/status";
 import { society, useSociety } from "../store/society";
+import { mergeRepeats } from "../timeline/merge";
 import { Field, Sheet } from "../ui/Sheet";
 
 const STATUS_LABEL = localized(() => ({ active: t("keelRail.inProgress"), resolved: t("divergenceNode.resolved"), superseded: t("status.superseded"), archived: t("status.archived") } as const));
@@ -27,7 +28,7 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
   const item = items.get(itemId);
   const latestRun = useLatestRuns().get(itemId);
 
-  const history = useMemo(() => events.filter((event) => event.refId === itemId && event.kind !== "run.output").slice(-3).reverse(), [events, itemId]);
+  const history = useMemo(() => events.filter((event) => event.refId === itemId && event.kind !== "run.output").slice(-20).reverse(), [events, itemId]);
   const children = useMemo(
     () => [...items.values()].filter((other) => readItemLinks(other).derivedFrom?.includes(itemId)),
     [items, itemId],
@@ -157,9 +158,10 @@ export function ItemDrawer({ itemId, onClose }: { itemId: string; onClose: () =>
         <p className="text-body text-ink-3">{t("itemDrawer.noRelatedActivityInTheRecentEventWindow")}</p>
       ) : (
         <ol className="space-y-1.5 border-l border-line pl-3">
-          {history.map((event) => (
+          {mergeRepeats(history, (event) => describeEvent(event, items, agents)).slice(0, 3).map(({ event, text, times }) => (
             <li key={event.seq} className="text-body leading-snug">
-              {describeEvent(event, items, agents)}
+              {text}
+              {times > 1 && <span className="chip chip-neutral ml-1.5 tabular-nums">×{formatNumber(times)}</span>}
               <span className="ml-1.5 text-meta text-ink-3">{relativeTime(event.at)}</span>
             </li>
           ))}
