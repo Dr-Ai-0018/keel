@@ -101,7 +101,8 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
         </p>
       )}
       {level !== "overview" && item.summary && (
-        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : "line-clamp-2"}`}>
+        // A held card gives one summary line to the owner row, so it still fits its place in the grid.
+        <p className={`mt-1 text-body leading-relaxed text-ink-2 ${level === "detail" ? "line-clamp-4" : item.owner && item.status === "active" ? "line-clamp-1" : "line-clamp-2"}`}>
           {item.summary}
         </p>
       )}
@@ -116,8 +117,9 @@ function ItemNodeImpl({ data, selected, positionAbsoluteX, positionAbsoluteY }: 
       {briefing && !stuck && level !== "overview" && (
         <div className="mt-2 text-label text-ink-2">{t("itemNode.assistant")}{briefing.headline}</div>
       )}
-      {/* Who holds it: the name here, the member's own token stands in the space kept on the right. */}
-      {item.owner && item.status === "active" && (
+      {/* Who holds it: the name here, the member's own token stands in the space kept on the right.
+          Zoomed far out the enlarged title takes the room, and the token alone says who. */}
+      {item.owner && item.status === "active" && level !== "overview" && (
         <div data-owner-row className="mt-2 flex h-7 items-center pr-9 text-label text-ink-2">
           <span className="truncate">{actorName(item.owner, [...agentsById.values()])}</span>
         </div>

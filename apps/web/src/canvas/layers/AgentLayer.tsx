@@ -106,7 +106,7 @@ const Walker = memo(function Walker({ agent, spot, label, name, status, today, r
       <motion.span
         className={`relative grid place-items-center rounded-full bg-surface text-label font-semibold text-ink shadow-[var(--shadow-float)] ${ring} group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-intent`}
         // On a card it holds, the token sits inside the card's bottom row, so it is drawn a size smaller.
-        style={{ width: SIZE, height: SIZE, scale: spot.mode === "owner" ? grow * 0.75 : grow, borderColor: spot.mode === "resting" ? "var(--color-line-strong)" : agentColor(agent.id) }}
+        style={{ width: SIZE, height: SIZE, scale: grow, borderColor: spot.mode === "resting" ? "var(--color-line-strong)" : agentColor(agent.id) }}
         initial={false}
         animate={idle ? swayTo : STILL}
         transition={idle ? swayFor : SETTLE}
@@ -150,6 +150,8 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
   // However far out the canvas is zoomed, a member stays at least MIN_ON_SCREEN pixels across.
   const { zoom } = useViewport();
   const grow = Math.round(Math.max(1, MIN_ON_SCREEN / (SIZE * zoom)) * 50) / 50;
+  // A holder's token sits inside its card, a size smaller, but never below that minimum either.
+  const ownerGrow = Math.round(Math.max(0.75, MIN_ON_SCREEN / (SIZE * zoom)) * 50) / 50;
 
   return (
     <ViewportPortal>
@@ -173,7 +175,7 @@ export function AgentLayer({ members, spots, cards }: { members: AgentDescriptor
             error={agent.status === "error"}
             queued={queued}
             showName={level !== "overview"}
-            grow={grow}
+            grow={spot.mode === "owner" ? ownerGrow : grow}
             cards={cards}
             onOpen={(el) => ui.openAgent(agent.id, { returnFocus: el })}
           />
